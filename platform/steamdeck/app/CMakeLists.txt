@@ -70,6 +70,7 @@ set_source_files_properties(src/deck_life.cpp PROPERTIES COMPILE_OPTIONS "-fno-p
 
 add_executable(rommdeck
 	src/main.cpp
+	src/arc4random.c
 	src/deck_kit.cpp
 	src/deck_life.cpp
 	src/deck_steam.cpp
