@@ -2240,7 +2240,8 @@ syncnow
 [[ "$(nxsv 945)" == *crossing-2* && "$(nxsv 946)" == "['crossing-1']" ]] || fail "the game's save goes up to the game alone: $(nxsv 945)/$(nxsv 946)"
 # Closed: the update moves where the emulator takes updates, its record with it.
 rm "$T/data/foreground"
-for _ in $(seq 1 30); do [[ -f "$NX/updates/$CRU" ]] && break; sleep 0.5; done
+# The file moves first, its record a moment later, when the state is saved.
+for _ in $(seq 1 30); do [[ -f "$NX/updates/$CRU" && "$(nxrec "$NX/roms/$CRU")" == None ]] && break; sleep 0.5; done
 [[ -f "$NX/updates/$CRU" && ! -e "$NX/roms/$CRU" ]] || fail "closed, the update must move to updates: $(find "$NX" -name 'Crossing*')"
 [[ "$(nxrec "$NX/updates/$CRU")/$(nxrec "$NX/roms/$CRU")" == "(946, '', 945, '0100C0DE0A000800')/None" ]] \
   || fail "the update's record must follow it: $(nxrec "$NX/updates/$CRU")/$(nxrec "$NX/roms/$CRU")"
