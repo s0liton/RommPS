@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "2026.11.15.1",
+  "version": "2026.12.03.1",
   "console": "steamdeck",
   "emulators": [
     {
@@ -587,7 +587,6 @@
             "save_layout": "switch",
             "bundle_dirs": "{saves}/user/save/0000000000000000/{switch_user}",
             "switch_users": "{nand}/system/save/8000000000000010/su/avators/profiles.dat",
-            "switch_user_index": "{cfg}/qt-config.ini",
             "config_writes": [
               {
                 "file": "{cfg}/qt-config.ini",
@@ -696,7 +695,6 @@
             "save_layout": "switch",
             "bundle_dirs": "{saves}/user/save/0000000000000000/{switch_user}",
             "switch_users": "{nand}/system/save/8000000000000010/su/avators/profiles.dat",
-            "switch_user_index": "{cfg}/qt-config.ini",
             "config_writes": [
               {
                 "file": "{cfg}/qt-config.ini",
@@ -804,7 +802,6 @@
             "save_layout": "switch",
             "bundle_dirs": "{saves}/user/save/0000000000000000/{switch_user}",
             "switch_users": "{nand}/system/save/8000000000000010/su/avators/profiles.dat",
-            "switch_user_index": "{cfg}/qt-config.ini",
             "config_writes": [
               {
                 "file": "{cfg}/qt-config.ini",
@@ -907,7 +904,6 @@
             "save_layout": "switch",
             "bundle_dirs": "{saves}/user/save/0000000000000000/{switch_user}",
             "switch_users": "{nand}/system/save/8000000000000010/su/avators/profiles.dat",
-            "switch_user_index": "{cfg}/qt-config.ini",
             "config_writes": [
               {
                 "file": "{cfg}/qt-config.ini",
@@ -3142,7 +3138,8 @@
             ],
             "dir": "atari2600",
             "emulator": "stella",
-            "rom_dir": "{games}/atari2600"
+            "rom_dir": "{games}/atari2600",
+            "no_saves": true
           }
         ]
       }
