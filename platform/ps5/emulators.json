@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026.11.22.1",
+  "version": "2026.11.30.1",
   "console": "ps5",
   "emulators": [
   {
@@ -307,6 +307,17 @@
       }
     },
     {
+      "id": "xps360", "name": "XPS360",
+      "title_ids": ["PPSA93442"],
+      "detect": ["/data/xps360", "/data/homebrew/PPSA93442"],
+      "note": "Xbox 360. Games go in /data/xps360/games, a folder each; saves sync for its player.",
+      "profile": {
+        "root": "/data/xps360", "rom_dir": "{root}/games", "bios_dir": "{root}", "sync_saves": true, "state_exts": "", "mount_games": "data",
+        "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
+          "save_layout": "x360", "bundle_dirs": "{root}/content/{xuid}"}]
+      }
+    },
+    {
       "id": "ps5cemu", "name": "PS5-ECAM",
       "title_ids": ["PPSA99360"],
       "detect": ["/data/ps5cemu", "/data/homebrew/PPSA99360"],
@@ -362,6 +373,111 @@
         "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "eglantineps5", "flat_games": true,
           "save_layout": "switch", "bundle_dirs": "{root}/user/nand/user/save/0000000000000000/{switch_user}",
           "switch_users": "{root}/config/eglantineps5.json", "switch_sync": "{root}/config/remote/save-sync.json"}]
+      }
+    },
+    {
+      "id": "fceuxs5", "name": "Fceuxs5",
+      "title_ids": ["PPSA51855"],
+      "detect": ["/data/fceuxs5", "/data/homebrew/PPSA51855"],
+      "note": "NES and Famicom Disk System. NES battery saves sync; a disk game's save is its whole disk (saves/FDS/<game>.fds), so only a disk image comes down for it.",
+      "profile": {
+        "root": "/data/fceuxs5", "bios_dir": "{root}/bios", "state_exts": "",
+        "platforms": [
+          {"romm": ["nes", "famicom"], "dir": "nes", "rom_dir": "{root}/roms/NES", "save_dir": "{root}/saves/NES",
+           "save_exts": ".sav", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}"},
+          {"romm": ["fds"], "dir": "fds", "rom_dir": "{root}/roms/FDS", "save_dir": "{root}/saves/FDS",
+           "save_exts": ".fds", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}", "save_format": "fds-disk"}
+        ]
+      }
+    },
+    {
+      "id": "furry5zx", "name": "Furry5ZX",
+      "title_ids": ["PPSA58201"],
+      "detect": ["/data/Furry5ZX", "/data/homebrew/PPSA58201"],
+      "note": "Games only: the ZX Spectrum keeps no saves, and its save states don't sync.",
+      "profile": {
+        "root": "/data/Furry5ZX", "rom_dir": "{root}/roms", "sync_saves": false, "state_exts": "",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["zxs", "zx-spectrum"], "dir": "zxs"}]
+      }
+    },
+    {
+      "id": "stellaps5", "name": "Stella PS5",
+      "title_ids": ["PPSA99927"],
+      "detect": ["/data/stella", "/data/homebrew/PPSA99927"],
+      "note": "Atari 2600, 5200, 7800 and Lynx. Only Lynx cartridges keep saves; the others are games only.",
+      "profile": {
+        "root": "/data/stella", "bios_dir": "{root}/bios", "state_exts": "",
+        "platforms": [
+          {"romm": ["atari2600"], "dir": "atari2600", "rom_dir": "{root}/roms/Atari2600", "sync_saves": false},
+          {"romm": ["atari5200"], "dir": "atari5200", "rom_dir": "{root}/roms/Atari5200", "sync_saves": false},
+          {"romm": ["atari7800"], "dir": "atari7800", "rom_dir": "{root}/roms/Atari7800", "sync_saves": false},
+          {"romm": ["lynx"], "dir": "lynx", "rom_dir": "{root}/roms/AtariLynx", "save_dir": "{root}/saves/AtariLynx",
+           "save_exts": ".srm", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}"}
+        ]
+      }
+    },
+    {
+      "id": "psgopher", "name": "PSGopher",
+      "title_ids": ["PPSA99280"],
+      "detect": ["/data/psgopher", "/data/homebrew/PPSA99280"],
+      "note": "N64 (gopher64). Finds games anywhere under /data. Its saves (.eep, .sra, .fla and .mpk, named after the game's header and a hash of the game file) are shared with the other N64 emulators as one .srm.",
+      "profile": {
+        "root": "/data/psgopher", "rom_dir": "{root}/roms", "mount_games": "finds",
+        "save_dir": "{data}/n64/psgopher", "save_exts": ".srm", "save_format": "n64-srm",
+        "n64_split_dir": "{root}/data/saves", "state_exts": "",
+        "fixed": ["save_dir"],
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["n64"], "dir": "n64", "emulator": "gopher64"}]
+      }
+    },
+    {
+      "id": "px360", "name": "PX360",
+      "title_ids": ["PPSA50360"],
+      "detect": ["/data/homebrew/PPSA50360"],
+      "note": "Xbox 360. Plays the games in /data/xbox360, a folder each; saves sync for the player signed in first.",
+      "profile": {
+        "root": "/data/homebrew/PPSA50360", "rom_dir": "/data/xbox360", "bios_dir": "{root}", "sync_saves": true, "state_exts": "",
+        "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
+          "save_layout": "x360", "bundle_dirs": "{root}/saves/{xuid}", "x360_users": "{root}/saves/local-players.txt"}]
+      }
+    },
+    {
+      "id": "trinityx360", "name": "TrinityX360",
+      "title_ids": ["PPSA83600"],
+      "detect": ["/data/homebrew/PPSA83600"],
+      "note": "Xbox 360. Plays the games in /data/xbox360, a folder each; saves sync for the player signed in first, from the PS5's own storage only (not a USB drive).",
+      "profile": {
+        "root": "/data/homebrew/PPSA83600", "rom_dir": "/data/xbox360", "bios_dir": "{root}", "sync_saves": true, "state_exts": "",
+        "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
+          "save_layout": "x360", "bundle_dirs": "{root}/saves/{xuid}", "x360_users": "{root}/saves/local-players.txt"}]
+      }
+    },
+    {
+      "id": "ogbox", "name": "OGBox",
+      "title_ids": ["PPSA99251"],
+      "detect": ["/data/ogbox", "/data/homebrew/PPSA99251"],
+      "note": "Xbox. Finds games anywhere under /data. Saves sync from its hard disk, wherever Settings > Storage put it, in a slot of their own: OGBox's saves load only in OGBox.",
+      "profile": {
+        "root": "/data/ogbox", "rom_dir": "{root}/games", "mount_games": "finds", "sync_saves": true, "state_exts": "",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["xbox"], "dir": "xbox", "emulator": "ogbox", "save_layout": "xbox", "apart": true,
+          "user_dir": "{root}", "bundle_dirs": "{user_dir}/hdd",
+          "named_in": {"user_dir": {"file": "{root}/storage.txt", "format": "line", "key": "/"},
+                       "bundle_dirs": {"file": "{root}/boot.txt", "key": "hdd"}}}]
+      }
+    },
+    {
+      "id": "ymirps5", "name": "YmirPS5",
+      "title_ids": ["PPSA98567"],
+      "detect": ["/data/YmirPS5", "/data/homebrew/PPSA98567"],
+      "note": "Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced whole as a RomM memory card while YmirPS5 is closed.",
+      "profile": {
+        "root": "/data/YmirPS5", "rom_dir": "{root}/games", "bios_dir": "{root}/bios", "state_exts": "",
+        "memcards": "{root}/backup.bin", "memcards_closed": true,
+        "firmware": {"only_named": true, "names": {"3240872c70984b6cbfda1586cab68dbe": "bios.bin",
+                                                   "85ec9ca47d8f6807718151cbcca8b964": "bios.bin"}},
+        "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "shared", "modes": "shared"}}]
       }
     }
   ]

@@ -177,6 +177,14 @@ Xbox 360 (Xenia). Games go in /data/xbox360, a folder each; saves sync for the p
 |---|---|---|---|---|---|---|---|
 | xbox360 | `/data/xbox360` | `{rom_dir}` | a zip per game (x360), from `{root}/saves/{xuid}` |  | `{rom_dir}` | `.state*` |  |
 
+### XPS360
+
+Xbox 360. Games go in /data/xps360/games, a folder each; saves sync for its player.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| xbox360 | `{root}/games` | `{rom_dir}` | a zip per game (x360), from `{root}/content/{xuid}` |  | not synced |  |  |
+
 ### PS5-ECAM
 
 Wii U (Cemu), 3DS (Azahar), DS (melonDS) and Switch (Eden). Saves sync for all four; 3DS and DS save states load only in PS5-ECAM.
@@ -205,6 +213,76 @@ Switch 2 games (.nup), keys and saves: one user's, its first unless you pick ano
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
 | switch-2 | `{root}/roms` | `{rom_dir}` | a zip per game (switch), from `{root}/user/nand/user/save/0000000000000000/{switch_user}` |  | `{rom_dir}` | `.state*` |  |
+
+### Fceuxs5
+
+NES and Famicom Disk System. NES battery saves sync; a disk game's save is its whole disk (saves/FDS/<game>.fds), so only a disk image comes down for it.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| nes, famicom | `{root}/roms/NES` | `{root}/saves/NES` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| fds | `{root}/roms/FDS` | `{root}/saves/FDS` | `.fds` | `{rom_stem}{ext}` | not synced |  |  |
+
+### Furry5ZX
+
+Games only: the ZX Spectrum keeps no saves, and its save states don't sync.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| zxs, zx-spectrum | `{root}/roms` | not synced |  |  | not synced |  |  |
+
+### Stella PS5
+
+Atari 2600, 5200, 7800 and Lynx. Only Lynx cartridges keep saves; the others are games only.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| atari2600 | `{root}/roms/Atari2600` | not synced |  |  | not synced |  |  |
+| atari5200 | `{root}/roms/Atari5200` | not synced |  |  | not synced |  |  |
+| atari7800 | `{root}/roms/Atari7800` | not synced |  |  | not synced |  |  |
+| lynx | `{root}/roms/AtariLynx` | `{root}/saves/AtariLynx` | `.srm` | `{rom_stem}{ext}` | not synced |  |  |
+
+### PSGopher
+
+N64 (gopher64). Finds games anywhere under /data. Its saves (.eep, .sra, .fla and .mpk, named after the game's header and a hash of the game file) are shared with the other N64 emulators as one .srm.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| n64 | `{root}/roms` | `{data}/n64/psgopher` | `.srm` | `{rom_stem}{ext}` | not synced |  |  |
+
+### PX360
+
+Xbox 360. Plays the games in /data/xbox360, a folder each; saves sync for the player signed in first.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| xbox360 | `/data/xbox360` | `{rom_dir}` | a zip per game (x360), from `{root}/saves/{xuid}` |  | not synced |  |  |
+
+### TrinityX360
+
+Xbox 360. Plays the games in /data/xbox360, a folder each; saves sync for the player signed in first, from the PS5's own storage only (not a USB drive).
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| xbox360 | `/data/xbox360` | `{rom_dir}` | a zip per game (x360), from `{root}/saves/{xuid}` |  | not synced |  |  |
+
+### OGBox
+
+Xbox. Finds games anywhere under /data. Saves sync from its hard disk, wherever Settings > Storage put it, in a slot of their own: OGBox's saves load only in OGBox.
+
+`{user_dir}` for xbox: the folder `{root}/storage.txt` names (the first line starting with `/`), else `{root}`, the first that's there.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| xbox | `{root}/games` | E:\UDATA on its hard disk | a zip per game (xbox), from its hard disk's folders, the folder `{root}/boot.txt` names (`hdd`), else `{user_dir}/hdd`, when there; else the hard disk image `xemu.toml` names |  | not synced |  |  |
+
+### YmirPS5
+
+Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced whole as a RomM memory card while YmirPS5 is closed.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| saturn | `{root}/games` | `{rom_dir}` | `.srm,.sav` | `{rom_stem}{ext}` | not synced |  | shared by every game. Shared cards (synced whole, while the system uses shared cards): `{root}/backup.bin`, only while the emulator is closed |
 
 ## PS4
 

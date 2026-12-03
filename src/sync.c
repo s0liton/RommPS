@@ -189,10 +189,20 @@ static void bundle_slot(const scan_ctx *c, const profile_map *m, char *out, size
     else str_copy(out, n, c->slot);
 }
 
-static int ignored_rom_file(const char *name, const profile_map *m) {
+/* Whether an emulator's saves can sit among the games in dir: its save folder
+ * is dir or inside it, or isn't one plain folder. Fceuxs5's FDS saves are
+ * .fds disks like the games, but in a folder of their own. */
+static int saves_among_games(const profile_map *m, const char *dir) {
+    if (!m->save_dir[0] || strchr(m->save_dir, '{')) return 1;
+    const size_t n = strlen(dir);
+    return !strncmp(m->save_dir, dir, n) && (m->save_dir[n] == 0 || m->save_dir[n] == '/');
+}
+
+static int ignored_rom_file(const char *name, const profile_map *m, const char *dir) {
     if (name[0] == '.') return 1;
     if (ext_in_list(name, IGNORED_EXTS)) return 1;
-    if (ext_in_list(name, m->save_exts) || ext_in_list(name, m->state_exts)) return 1;
+    if (ext_in_list(name, m->save_exts) && saves_among_games(m, dir)) return 1;
+    if (ext_in_list(name, m->state_exts)) return 1;
     return 0;
 }
 
@@ -787,7 +797,7 @@ static void scan_games_in(scan_ctx *c, const profile_map *m, const char *dir) {
      * PS1 games take minutes on a PS5 with a big library. */
     int changed = 0;
     while ((de = readdir(d))) {
-        if (ignored_rom_file(de->d_name, m)) continue;
+        if (ignored_rom_file(de->d_name, m, dir)) continue;
         char path[PATH_MAX_LEN];
         path_join(path, sizeof path, dir, de->d_name);
         int is_dir = dir_exists(path);
@@ -1155,11 +1165,28 @@ static void dsv_type(size_t n, uint32_t *type, uint32_t *addr) {
     *addr = n <= 512 ? 1 : n <= 65536 ? 2 : 3;
 }
 
+/* Fceuxs5 keeps a Famicom Disk System game's save as the whole disk, played
+ * instead of the game's own: a save another emulator made (a .sav of the
+ * changes) would be a broken disk there. Only a disk image goes in: 65500
+ * bytes a side, each starting with its "*NINTENDO-HVC*" block, after an
+ * optional 16-byte "FDS" header. */
+static int fds_disk_ok(const char *path, const char *dest) {
+    size_t len = 0;
+    unsigned char *b = (unsigned char *)read_file(path, &len);
+    size_t at = b && len >= 16 && !memcmp(b, "FDS\x1a", 4) ? 16 : 0;
+    int ok = b && len > at && (len - at) % 65500 == 0;
+    for (size_t side = at; ok && side < len; side += 65500) ok = b[side] == 0x01 && !memcmp(b + side + 1, "*NINTENDO-HVC*", 14);
+    if (b && !ok) LOGW("RomM's save for %s isn't a Famicom Disk System disk: not using it", dest ? path_basename(dest) : "a disk game");
+    free(b);
+    return ok;
+}
+
 /* A save made ready for an emulator keeping it in format: footer off (one
  * DeSmuME sent), and DeSmuME's put on for "nds-dsv": the one dest has when
  * the size matches, else one made for the size. In place; 0 when done or
  * nothing needed doing. */
 static int fit_save(const char *format, const char *path, const char *dest) {
+    if (!strcmp(format, "fds-disk")) return fds_disk_ok(path, dest) ? 0 : -1;
     if (strcmp(profiles_save_family(format), "nds-raw") != 0) return 0;
     size_t len = 0;
     char *b = read_file(path, &len);
@@ -1671,10 +1698,12 @@ static void ps2_cards_for(const local_rom *r, ps2_cards *out) {
 /* Whether the emulator is closed, so its cards, settings or hard disk can
  * change: none of its processes runs (a console resting with it open still
  * has them). */
-static int emulator_closed(const profile_map *m) {
-    const int alive = m->app_title[0] ? plat_app_alive(m->app_title) : -1;
+int sync_app_closed(const char *app_title) {
+    const int alive = app_title[0] ? plat_app_alive(app_title) : -1;
     return alive == 0 || (alive < 0 && !g_game_running);
 }
+
+static int emulator_closed(const profile_map *m) { return sync_app_closed(m->app_title); }
 
 /* One card per game: a game whose settings name no card for slot 1 gets its
  * own ("Tekken 5 (USA).ps2"), with its saves from the card it played on so

@@ -1002,6 +1002,29 @@ syncnow
 [[ -e "$XA/data/states/Test_Quest__USA_.resume" ]] || fail "the emulator whose save went out must keep its resume state"
 rm -f "$XA/data/states/"*.resume
 
+echo "16c1. an extra that finds games all over /data itself (PSGopher, OGBox): no copies, no mount, its saves matched to the main's games"
+XF="$T/psxfinds"; mkdir -p "$XF/games" "$XF/saves"
+python3 - "$T/catalog.json" "$XF" <<'PY'
+import json, sys
+cat = json.load(open(sys.argv[1]))
+cat.append({"id": "psxfinds", "name": "PSX-finds", "title_ids": ["TEST00003"], "detect": [sys.argv[2]],
+            "profile": {"root": sys.argv[2], "rom_dir": "{root}/games", "save_dir": "{root}/saves", "mount_games": "finds",
+                        "save_exts": ".mcd", "save_name": "{rom_stem}_1{ext}", "save_stems": "{rom_stem}_1",
+                        "platforms": [{"romm": ["psx", "ps1"], "dir": "psx", "save_format": "psx-card"}]}})
+json.dump(cat, open(sys.argv[1], "w"))
+PY
+post /api/setup/emulators "{\"roots\":[\"$HB\",\"$T/psxemu\",\"$T/n64emu\",\"$T/n64b\",\"$T/ps2emu\",\"$T/nope\",\"$T/gcA\",\"$T/gcB\",\"$XF\"],
+  \"choices\":{\"psx\":\"$T/psxemu\",\"n64\":\"$T/n64emu\",\"ps2\":\"$T/ps2emu\",\"ngc\":\"$T/gcA\",\"wii\":\"$T/gcA\"},
+  \"also\":{\"n64\":[\"$T/n64b\"],\"ngc\":[\"$T/gcB\"],\"wii\":[\"$T/gcB\"],\"psx\":[\"$XF\"]}}" >/dev/null || fail "setup with a finding extra refused"
+m=$(curl -sf "$API/api/paths" | python3 -c "import json,sys; print([(m['rom_dir'], m.get('own_rom_dir'), m.get('mount')) for m in json.load(sys.stdin) if m['profile'] == 'PSX-finds'])")
+[[ "$m" == "[('$T/psxemu/games', None, None)]" ]] \
+  || fail "an extra that finds games itself must play the main emulator's folder, with no mount: $m"
+syncnow
+sleep 1
+[[ -z "$(ls "$XF/games")" ]] || fail "an extra that finds games itself must get no copies: $(ls "$XF/games")"
+! grep -q "^TEST00003|" "$T/data/mounts.txt" 2>/dev/null || fail "an extra that finds games itself must get no mount"
+[[ -s "$XF/saves/Test Quest (USA)_1.mcd" ]] || fail "the main emulator's card must reach the extra that finds games itself: $(ls "$XF/saves")"
+setup16c
 echo "16d. BIOS files reach every emulator of the platform, named as each one needs, and nobody's own files are replaced"
 md5s() { printf '%s' "$1" | md5sum | cut -d' ' -f1; }
 # PS2 BIOS are 4 MB; the files beside them in a dump (.nvm, .mec, rom1) are small.
@@ -2371,6 +2394,92 @@ sleep 3   # the watcher sees the downloads settle
 syncnow
 [[ "$(last uploaded)$(last downloaded)" == 00 ]] || fail "XPSemu's saves must end in step with RomM: $(last uploaded) up, $(last downloaded) down"
 
+echo "28c6b. OGBox: the hard disk's folders where its storage.txt (or boot.txt's hdd=) puts them, in a slot of its own; the rest of the disk stays as it is"
+OG="$T/ogbox"; OD="$T/ogdata"; mkdir -p "$OG/games" "$OG/hdd/Partition1/UDATA/4d530004/decoy"
+cp "$XB/games/Halo (USA).xiso.iso" "$OG/games/"
+printf 'left-behind' > "$OG/hdd/Partition1/UDATA/4d530004/decoy/x.bin"   # the default folder: not OGBox's once it moved
+ogdisk() { # an OGBox hard disk: its partitions, eeprom, raw images, journal and a game's cache
+  mkdir -p "$1"/Partition{0,1,2,3,4,5} "$1/Partition1/TDATA/4d530004"
+  head -c 256 /dev/urandom > "$1/eeprom.bin"; head -c 4096 /dev/urandom > "$1/raw-partition0.bin"; head -c 4096 /dev/urandom > "$1/raw-partition5.bin"
+  : > "$1/.overwrite"; printf 'journal' > "$1/.ogbox-cache-journal"; printf 'cache' > "$1/Partition1/TDATA/4d530004/cache.bin"
+}
+ogsum() { (cd "$1" && find . ! -path './Partition1/UDATA*' -printf '%y %p\n' | LC_ALL=C sort; \
+  find . -type f ! -path './Partition1/UDATA/*' -printf '%T@ %s %p\n' | LC_ALL=C sort -k3; \
+  find . -type f ! -path './Partition1/UDATA/*' -print0 | LC_ALL=C sort -z | xargs -0 md5sum); }   # what's there, files' times and contents
+ogdisk "$OD/hdd"
+OS="$OD/hdd/Partition1/UDATA/4d530004/0123456789AB"; mkdir -p "$OS"
+printf 'og-halo-1' > "$OS/savegame.bin"; printf 'meta' > "$OS/SaveMeta.xbx"; printf 'title' > "$OD/hdd/Partition1/UDATA/4d530004/TitleMeta.xbx"
+printf "# OGBox's data folder: the Xbox hard disk, the caches, the covers, the screenshots.\n# Chosen at OGBox's first start; change it in Settings > Storage, which moves the data too.\n%s\n" "$OD" > "$OG/storage.txt"
+: > "$OG/boot.txt"
+disk1=$(ogsum "$OD/hdd"); decoy=$(ogsum "$OG/hdd"; cat "$OG/hdd/Partition1/UDATA/4d530004/decoy/x.bin")
+python3 - "$API" "$OG" <<'PY' >/dev/null
+import json, sys, urllib.request
+api, root = sys.argv[1], sys.argv[2]
+cfg = json.load(urllib.request.urlopen(api + "/api/config"))
+profiles = [p for p in cfg["profiles"] if p.get("id") != "ogboxlike"] + [{
+    "id": "ogboxlike", "name": "OGBox-like", "enabled": True, "root": root, "rom_dir": "{root}/games", "bios_dir": "{root}",
+    "sync_saves": True, "platforms": [{"romm": ["xbox"], "dir": "xbox", "emulator": "ogbox", "save_layout": "xbox", "apart": True,
+    "user_dir": "{root}", "bundle_dirs": "{user_dir}/hdd",
+    "named_in": {"user_dir": {"file": "{root}/storage.txt", "format": "line", "key": "/"},
+                 "bundle_dirs": {"file": "{root}/boot.txt", "key": "hdd"}}}]}]
+req = urllib.request.Request(api + "/api/config", json.dumps({"profiles": profiles}).encode(), {"Content-Type": "application/json"})
+urllib.request.urlopen(req)
+PY
+ogunits() { curl -skf "$SV/_admin/dump" | python3 -c "
+import json,sys,io,ssl,zipfile,urllib.request
+d=json.load(sys.stdin); out={}; tls=ssl._create_unverified_context()
+for s in sorted(d['saves'], key=lambda s: s['updated_at']):
+    if s['rom_id'] != 960: continue
+    z=zipfile.ZipFile(io.BytesIO(urllib.request.urlopen('$SV/_admin/save_content?id=%d' % s['id'], context=tls).read()))
+    out[s['slot']] = (s['emulator'], sorted((n, z.read(n).decode()) for n in z.namelist()))
+print(sorted(out.items()))"; }
+syncnow
+units=$(ogunits)
+[[ "$units" == *"('autosave-ogbox', ('ogbox', [('4d530004/0123456789AB/SaveMeta.xbx', 'meta'), ('4d530004/0123456789AB/savegame.bin', 'og-halo-1'), ('4d530004/TitleMeta.xbx', 'title')]))"* ]] \
+  || fail "OGBox's save must go up from the data folder storage.txt names, in a slot of its own: $units"
+[[ "$units" == *"('autosave', ('xemu', [('4d530004/006412E217B6/savegame.bin', 'halo-save-4'), ('4d530004/TitleMeta.xbx', 'meta')]))"* ]] \
+  || fail "xemu's save must stay xemu's: $units"
+[[ "$(find "$OD/hdd/Partition1/UDATA" -type f | LC_ALL=C sort | tr '\n' ' ')" == "$OS/SaveMeta.xbx $OS/savegame.bin $OD/hdd/Partition1/UDATA/4d530004/TitleMeta.xbx " ]] \
+  || fail "xemu's save must not come down onto OGBox's disk: $(find "$OD/hdd/Partition1/UDATA" -type f)"
+[[ "$(cat "$XB/xpsemu/hdd/Partition1/UDATA/4d530004/006412E217B6/savegame.bin")" == halo-save-4 ]] || fail "OGBox's save must not reach XPSemu's disk"
+[[ "$(ogsum "$OD/hdd")" == "$disk1" ]] || fail "nothing on OGBox's disk but its saves may change: $(diff <(echo "$disk1") <(ogsum "$OD/hdd"))"
+# The data folder moved (Settings > Storage) to a disk with no saves on it yet: OGBox's own comes down there.
+OD2="$T/ogdata2"; ogdisk "$OD2/hdd"; disk2=$(ogsum "$OD2/hdd")
+sed -i "s|^/.*|$OD2/|" "$OG/storage.txt"
+syncnow
+[[ "$(cat "$OD2/hdd/Partition1/UDATA/4d530004/0123456789AB/savegame.bin" 2>/dev/null)" == og-halo-1 && "$(cat "$OD2/hdd/Partition1/UDATA/4d530004/TitleMeta.xbx")" == title ]] \
+  || fail "OGBox's save must come down into the data folder it moved to: $(find "$OD2/hdd/Partition1" -type f)"
+[[ "$(ogsum "$OD2/hdd")" == "$disk2" ]] || fail "only UDATA may change on a fresh disk: $(diff <(echo "$disk2") <(ogsum "$OD2/hdd"))"
+[[ "$(cat "$OD/hdd/Partition1/UDATA/4d530004/0123456789AB/savegame.bin")" == og-halo-1 && "$(ogsum "$OD/hdd")" == "$disk1" ]] \
+  || fail "the folder OGBox left must stay as it was"
+syncnow
+[[ "$(last uploaded)$(last downloaded)" == 00 ]] || fail "the save placed in the moved folder must be RomM's to the byte: $(last uploaded) up, $(last downloaded) down"
+# boot.txt's hdd= puts the disk somewhere else again; a relative one counts for nothing.
+OH="$T/oghdd"; ogdisk "$OH"; disk3=$(ogsum "$OH")
+printf 'hdd=ogbox/hdd\n' > "$OG/boot.txt"
+syncnow
+[[ ! -e "$OH/Partition1/UDATA" && ! -e "$OG/ogbox" ]] || fail "a relative hdd= must change nothing"
+printf '# moved\nhdd=%s\n' "$OH" > "$OG/boot.txt"
+syncnow
+[[ "$(cat "$OH/Partition1/UDATA/4d530004/0123456789AB/savegame.bin" 2>/dev/null)" == og-halo-1 ]] \
+  || fail "OGBox's save must come down onto the disk boot.txt names: $(find "$OH/Partition1" -type f)"
+sleep 1.1; printf 'og-halo-2' > "$OH/Partition1/UDATA/4d530004/0123456789AB/savegame.bin"
+syncnow
+units=$(ogunits)
+[[ "$units" == *"'4d530004/0123456789AB/savegame.bin', 'og-halo-2'"* && "$units" == *"'4d530004/006412E217B6/savegame.bin', 'halo-save-4'"* ]] \
+  || fail "a save made on the disk boot.txt names must go up in OGBox's slot, xemu's staying: $units"
+[[ "$(ogsum "$OH")" == "$disk3" && "$(cat "$OD2/hdd/Partition1/UDATA/4d530004/0123456789AB/savegame.bin")" == og-halo-1 ]] \
+  || fail "nothing else may change: $(diff <(echo "$disk3") <(ogsum "$OH"))"
+[[ "$(ogsum "$OG/hdd"; cat "$OG/hdd/Partition1/UDATA/4d530004/decoy/x.bin")" == "$decoy" ]] || fail "the default folder, no longer in use, must stay as it was"
+python3 - "$API" <<'PY' >/dev/null
+import json, sys, urllib.request
+api = sys.argv[1]
+cfg = json.load(urllib.request.urlopen(api + "/api/config"))
+profiles = [p for p in cfg["profiles"] if p.get("id") != "ogboxlike"]
+req = urllib.request.Request(api + "/api/config", json.dumps({"profiles": profiles}).encode(), {"Content-Type": "application/json"})
+urllib.request.urlopen(req)
+PY
+
 echo "28c2. DS saves: melonDS's .sav and the melonDS DS core's .srm are one raw save, shared between a main emulator and an extra"
 curl -skf -X POST "$SV/_admin/platform" -d '{"id":98,"slug":"nds","name":"Nintendo DS"}' >/dev/null
 curl -skf -X POST "$SV/_admin/rom" -d '{"id":980,"platform_id":98,"name":"Pocket Test","fs_name":"Pocket Test (USA).nds"}' >/dev/null
@@ -2403,6 +2512,39 @@ import json,sys; print([s['content'] for s in sorted((s for s in json.load(sys.s
 [[ "$ds" == *ds-extra-2* ]] || fail "RomM must have the DS save made last: $ds"
 syncnow
 [[ "$(last uploaded)" == 0 && "$(last downloaded)" == 0 ]] || fail "two DS emulators in step kept moving saves: $(last uploaded) up, $(last downloaded) down"
+
+echo "28c2a. A disk game kept whole as its save (Fceuxs5's FDS): only a disk image comes down for it, never another emulator's .sav"
+curl -skf -X POST "$SV/_admin/platform" -d '{"id":71,"slug":"fds","name":"Famicom Disk System"}' >/dev/null
+curl -skf -X POST "$SV/_admin/rom" -d '{"id":715,"platform_id":71,"name":"Disk Test","fs_name":"Disk Test (Japan).fds"}' >/dev/null
+FE="$T/fdsemu"; mkdir -p "$FE/games" "$FE/saves"
+printf 'ROM:disk' > "$FE/games/Disk Test (Japan).fds"
+fdsprofile() { python3 - "$API" "$FE" "$1" <<'PY' >/dev/null
+import json, sys, urllib.request
+api, fe, on = sys.argv[1], sys.argv[2], sys.argv[3] == "on"
+cfg = json.load(urllib.request.urlopen(api + "/api/config"))
+profiles = [p for p in cfg["profiles"] if p.get("id") != "fdsemu"]
+if on:
+    profiles.append({"id": "fdsemu", "name": "FDS-like", "enabled": True, "root": fe, "rom_dir": "{root}/games", "save_dir": "{root}/saves",
+                     "save_exts": ".fds", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}", "state_exts": "", "sync_saves": True,
+                     "platforms": [{"romm": ["fds"], "dir": "fds", "save_format": "fds-disk"}]})
+req = urllib.request.Request(api + "/api/config", json.dumps({"profiles": profiles}).encode(), {"Content-Type": "application/json"})
+urllib.request.urlopen(req)
+PY
+}
+fdsprofile on
+fdsid() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['roms'].get(sys.argv[2], {}).get('rom_id'))" "$T/data/state.json" "$FE/games/Disk Test (Japan).fds" 2>/dev/null; }
+for _ in $(seq 1 20); do syncnow; [[ "$(fdsid)" == 715 ]] && break; sleep 0.25; done
+[[ "$(fdsid)" == 715 ]] || fail "the disk game wasn't matched: $(fdsid)"
+curl -skf -X POST "$SV/_admin/save" -d '{"rom_id":715,"slot":"autosave","file_name":"Disk Test (Japan).sav","content":"diff-from-another-emulator"}' >/dev/null
+syncnow
+[[ ! -e "$FE/saves/Disk Test (Japan).fds" ]] || fail "a save that isn't a disk image must not land as the disk game's save"
+grep -q "RomM's save for Disk Test (Japan).fds isn't a Famicom Disk System disk" "$T/daemon.log" || fail "a save refused for a disk game must be logged"
+DISK=$(python3 -c "import base64; print(base64.b64encode(b'FDS\x1a' + bytes(12) + b'\x01*NINTENDO-HVC*' + bytes(65500 - 15)).decode())")
+sleep 1.1
+curl -skf -X POST "$SV/_admin/save" -d "{\"rom_id\":715,\"slot\":\"autosave\",\"file_name\":\"Disk Test (Japan).fds\",\"content_b64\":\"$DISK\"}" >/dev/null
+syncnow
+[[ "$(stat -c %s "$FE/saves/Disk Test (Japan).fds" 2>/dev/null)" == 65516 ]] || fail "a disk image from RomM must land as the disk game's save: $(ls -l "$FE/saves")"
+fdsprofile off
 
 echo "28c4. RetroArch's other cores for a system (\"cores\") keep the save too; DeSmuME's .dsv carries the same save plus its footer"
 RL="$T/ralike"; mkdir -p "$RL/games" "$RL/saves"

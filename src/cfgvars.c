@@ -175,6 +175,23 @@ static int lookup_xml(const char *text, const char *key, char *out, size_t n) {
     return 1;
 }
 
+/* A file that's a value and its comments (OGBox's storage.txt: "#" lines,
+ * then its data folder): the first line that starts with key, all of it. */
+static int lookup_line(const char *text, const char *key, char *out, size_t n) {
+    const size_t kl = strlen(key);
+    if (!strncmp(text, "\xEF\xBB\xBF", 3)) text += 3;
+    for (const char *l = text; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        if (strncmp(l, key, kl) != 0) continue;
+        size_t ll = strcspn(l, "\n");
+        while (ll && (l[ll - 1] == ' ' || l[ll - 1] == '\t' || l[ll - 1] == '\r')) ll--;
+        if (ll >= n) ll = n - 1;
+        memcpy(out, l, ll);
+        out[ll] = 0;
+        return 1;
+    }
+    return 0;
+}
+
 int cfgvars_lookup(const char *text, const char *format, const char *section, const char *key, char *out, size_t n) {
     if (!text || !format || !key || !*key || !n) return 0;
     out[0] = 0;
@@ -183,6 +200,7 @@ int cfgvars_lookup(const char *text, const char *format, const char *section, co
     if (!strcmp(format, "space")) return lookup_lines(text, 1, 0, section, key, out, n);
     if (!strcmp(format, "yaml")) return lookup_yaml(text, section, key, out, n);
     if (!strcmp(format, "xml")) return lookup_xml(text, key, out, n);
+    if (!strcmp(format, "line")) return lookup_line(text, key, out, n);
     return 0;
 }
 

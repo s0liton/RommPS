@@ -27,6 +27,14 @@ def code(v):
     return "`%s`" % v if v else ""
 
 
+def named(o, key):
+    spec = o.get("named_in", {}).get(key)
+    if not spec:
+        return ""
+    what = "the first line starting with %s" % code(spec["key"]) if spec.get("format") == "line" else code(spec.get("key", ""))
+    return "the folder %s names (%s), else " % (code(spec["file"]), what)
+
+
 def cards_cell(c):
     cards = c.get("cards")
     if not cards:
@@ -44,6 +52,8 @@ def cards_cell(c):
         text += ". One per game: RomM Sync gives each game its own"
     if c.get("memcards"):
         text += ". Shared cards (synced whole, while the system uses shared cards): " + ", ".join(code(p) for p in c["memcards"].split(","))
+        if c.get("memcards_closed"):  # src/memcard.c: it keeps them mapped while it runs
+            text += ", only while the emulator is closed"
     return text
 
 
@@ -58,11 +68,12 @@ def section(console, path):
             lines.append(e["note"])
             lines.append("")
         # {user_dir}: the emulator's, or a system's own (PS5-ECAM keeps one folder per system)
+        # or the folder a file of its own names (src/profiles.c named_dir: OGBox's storage.txt)
         homes = [("", profile)] if "user_dir" in profile else []
         homes += [(" for " + ", ".join(p["romm"]), p) for p in profile.get("platforms", []) if "user_dir" in p]
         if homes:
-            lines.append("; ".join("`{user_dir}`%s: %s, the first %s" % (
-                who, ", else ".join(code(x) for x in o["user_dir"].split(",")),
+            lines.append("; ".join("`{user_dir}`%s: %s%s, the first %s" % (
+                who, named(o, "user_dir"), ", else ".join(code(x) for x in o["user_dir"].split(",")),
                 "with %s in it, else the first that's there" % code(o["user_dir_has"]) if o.get("user_dir_has") else "that's there") for who, o in homes) + ".")
             lines.append("")
         lines.append("| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |")
@@ -79,7 +90,7 @@ def section(console, path):
                 files = "its own card, %s, named in %s, synced as one 8 MB card of the game's saves" % (
                     code(pc.get("own_card", "")), code(pc.get("game_ini", "")))
             if layout == "xbox":  # src/sync.c bundle_bases: the hard disk's folders when there, else xemu's image
-                hdd = "its hard disk's folders, %s, when there; else " % code(c["bundle_dirs"]) if c.get("bundle_dirs") else ""
+                hdd = "its hard disk's folders, %s%s, when there; else " % (named(c, "bundle_dirs"), code(c["bundle_dirs"])) if c.get("bundle_dirs") else ""
                 files = "a zip per game (xbox), from %sthe hard disk image `xemu.toml` names" % hdd
                 saves = "E:\\UDATA on its hard disk" if sync else "not synced"
             games = code(c["rom_dir"])
