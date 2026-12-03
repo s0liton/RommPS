@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026.11.30.1",
+  "version": "2026.12.03.1",
   "console": "ps5",
   "emulators": [
   {
@@ -376,6 +376,21 @@
       }
     },
     {
+      "id": "fceuxs5", "name": "Fceuxs5",
+      "title_ids": ["PPSA51855"],
+      "detect": ["/data/fceuxs5", "/data/homebrew/PPSA51855"],
+      "note": "NES and Famicom Disk System. NES battery saves sync; a disk game's save is its whole disk (saves/FDS/<game>.fds), so only a disk image comes down for it.",
+      "profile": {
+        "root": "/data/fceuxs5", "bios_dir": "{root}/bios", "state_exts": "",
+        "platforms": [
+          {"romm": ["nes", "famicom"], "dir": "nes", "rom_dir": "{root}/roms/NES", "save_dir": "{root}/saves/NES",
+           "save_exts": ".sav", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}"},
+          {"romm": ["fds"], "dir": "fds", "rom_dir": "{root}/roms/FDS", "save_dir": "{root}/saves/FDS",
+           "save_exts": ".fds", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}", "save_format": "fds-disk"}
+        ]
+      }
+    },
+    {
       "id": "furry5zx", "name": "Furry5ZX",
       "title_ids": ["PPSA58201"],
       "detect": ["/data/Furry5ZX", "/data/homebrew/PPSA58201"],
@@ -403,6 +418,20 @@
       }
     },
     {
+      "id": "psgopher", "name": "PSGopher",
+      "title_ids": ["PPSA99280"],
+      "detect": ["/data/psgopher", "/data/homebrew/PPSA99280"],
+      "note": "N64 (gopher64). Finds games anywhere under /data. Its saves (.eep, .sra, .fla and .mpk, named after the game's header and a hash of the game file) are shared with the other N64 emulators as one .srm.",
+      "profile": {
+        "root": "/data/psgopher", "rom_dir": "{root}/roms", "mount_games": "finds",
+        "save_dir": "{data}/n64/psgopher", "save_exts": ".srm", "save_format": "n64-srm",
+        "n64_split_dir": "{root}/data/saves", "state_exts": "",
+        "fixed": ["save_dir"],
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["n64"], "dir": "n64", "emulator": "gopher64"}]
+      }
+    },
+    {
       "id": "px360", "name": "PX360",
       "title_ids": ["PPSA50360"],
       "detect": ["/data/homebrew/PPSA50360"],
@@ -422,6 +451,33 @@
         "root": "/data/homebrew/PPSA83600", "rom_dir": "/data/xbox360", "bios_dir": "{root}", "sync_saves": true, "state_exts": "",
         "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
           "save_layout": "x360", "bundle_dirs": "{root}/saves/{xuid}", "x360_users": "{root}/saves/local-players.txt"}]
+      }
+    },
+    {
+      "id": "ogbox", "name": "OGBox",
+      "title_ids": ["PPSA99251"],
+      "detect": ["/data/ogbox", "/data/homebrew/PPSA99251"],
+      "note": "Xbox. Finds games anywhere under /data. Saves sync from its hard disk, wherever Settings > Storage put it, in a slot of their own: OGBox's saves load only in OGBox.",
+      "profile": {
+        "root": "/data/ogbox", "rom_dir": "{root}/games", "mount_games": "finds", "sync_saves": true, "state_exts": "",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["xbox"], "dir": "xbox", "emulator": "ogbox", "save_layout": "xbox", "apart": true,
+          "user_dir": "{root}", "bundle_dirs": "{user_dir}/hdd",
+          "named_in": {"user_dir": {"file": "{root}/storage.txt", "format": "line", "key": "/"},
+                       "bundle_dirs": {"file": "{root}/boot.txt", "key": "hdd"}}}]
+      }
+    },
+    {
+      "id": "ymirps5", "name": "YmirPS5",
+      "title_ids": ["PPSA98567"],
+      "detect": ["/data/YmirPS5", "/data/homebrew/PPSA98567"],
+      "note": "Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced whole as a RomM memory card while YmirPS5 is closed.",
+      "profile": {
+        "root": "/data/YmirPS5", "rom_dir": "{root}/games", "bios_dir": "{root}/bios", "state_exts": "",
+        "memcards": "{root}/backup.bin", "memcards_closed": true,
+        "firmware": {"only_named": true, "names": {"3240872c70984b6cbfda1586cab68dbe": "bios.bin",
+                                                   "85ec9ca47d8f6807718151cbcca8b964": "bios.bin"}},
+        "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "shared", "modes": "shared"}}]
       }
     }
   ]

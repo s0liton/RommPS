@@ -35,6 +35,9 @@ void sync_add_play_session(time_t start, time_t end, const char *title_id);
 /* While a game runs, syncs only upload (except right after launch). */
 void sync_set_game_running(int running);
 int sync_game_running(void);
+/* Whether an app (its title id, "" if unknown) is closed: none of its
+ * processes runs, a resting console's included. Unknown, no game runs. */
+int sync_app_closed(const char *app_title);
 
 /* Syncs one game's saves and states now, e.g. once it's downloaded, and
  * notifies what came down. Waits for a sync already running. -1 when

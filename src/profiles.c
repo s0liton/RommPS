@@ -555,12 +555,21 @@ static void mount_main_saves(const profile_map *m, profile_map *x) {
 }
 
 static void mount_main_games(profile_map *maps, int n, profile_map *x) {
-    if (!x->extra || x->twin || !x->mount_games || !plat_info()->can_mount) return;
+    if (!x->extra || x->twin || !x->mount_games || (x->mount_games != 3 && !plat_info()->can_mount)) return;
     char sys[64], title[16], into[256];
     str_copy(sys, sizeof sys, x->romm_slugs);
     sys[strcspn(sys, ",")] = 0;
     const profile_map *m = profile_find_for_platform(maps, n, sys, NULL);
     if (!m || m == x || m->extra) return;
+    if (x->mount_games == 3) {
+        /* It finds the main one's games where they are: its saves are matched
+         * to those, and none are copied to it. */
+        if (strcmp(m->rom_dir, x->rom_dir) != 0) {
+            str_copy(x->own_rom_dir, sizeof x->own_rom_dir, x->rom_dir);
+            str_copy(x->rom_dir, sizeof x->rom_dir, m->rom_dir);
+        }
+        return;
+    }
     mount_main_saves(m, x);
     if (!strcmp(m->rom_dir, x->rom_dir)) return;
     if (x->mount_games == 2) {
@@ -878,13 +887,37 @@ static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const 
     }
 }
 
+/* The folder an emulator's own file says one of o's keys is in ("named_in":
+ * {"user_dir": {"file": "{root}/storage.txt", "format": "line", "key": "/"}}),
+ * read as the catalog's vars read a setting (cfgvars_lookup, "ini" unless
+ * said). Only a full path counts: no file, no such line or a relative path
+ * leaves the key as it is. 1 when named. */
+static int named_dir(const cJSON *o, const char *key, const char *const *vars, char *out, size_t n) {
+    const cJSON *spec = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(o, "named_in"), key);
+    if (!cJSON_IsObject(spec)) return 0;
+    char file[PATH_MAX_LEN], val[PATH_MAX_LEN];
+    str_template(file, sizeof file, jstr(spec, NULL, "file", ""), vars);
+    char *txt = file[0] == '/' ? read_file(file, NULL) : NULL;
+    const int have = txt && cfgvars_lookup(txt, jstr(spec, NULL, "format", "ini"), jstr(spec, NULL, "section", ""),
+                                           jstr(spec, NULL, "key", ""), val, sizeof val) && val[0] == '/';
+    free(txt);
+    if (!have) return 0;
+    cfgvars_normalize(val);
+    str_copy(out, n, val);
+    return 1;
+}
+
 /* Where an emulator (or one of its systems) keeps its own files: the folder
- * of "user_dir" with "user_dir_has" in it, else the first that exists, else
- * the last. PS5-ECAM 5.1 marks each system it moved out of /data/ps5cemu
- * (when the user says yes, and not for one that couldn't move), and leaves
- * empty folders behind for others. 1 when the mark picked it. */
+ * its own file names ("named_in": OGBox's storage.txt), there or not, as the
+ * emulator only looks there; else the folder of "user_dir" with
+ * "user_dir_has" in it, else the first that exists, else the last. PS5-ECAM
+ * 5.1 marks each system it moved out of /data/ps5cemu (when the user says
+ * yes, and not for one that couldn't move), and leaves empty folders behind
+ * for others. 1 when the mark (or the file, naming a folder that's there)
+ * picked it. */
 static int pick_user_dir(char *out, size_t n, const cJSON *o, const char *root) {
     const char *uvars[] = {"root", root, NULL};
+    if (named_dir(o, "user_dir", uvars, out, n)) return dir_exists(out);
     const char *has = jstr(o, NULL, "user_dir_has", "");
     char list[PATH_MAX_LEN], probe[PATH_MAX_LEN], there[PATH_MAX_LEN] = "", *save = NULL;
     str_template(list, sizeof list, jstr(o, NULL, "user_dir", "{root}"), uvars);
@@ -1295,6 +1328,10 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             /* {game_slug} is {game_id}: the folder is found however it's spelled (bundle.h). */
             const char *bvars[] = {"user_dir", sys_dir, "game_slug", "{game_id}", NULL};
             str_template(m->bundle_dirs, sizeof m->bundle_dirs, jstr(p, e, "bundle_dirs", ""), bvars);
+            /* Or wherever the emulator's own file moved them (OGBox's boot.txt, "hdd="). */
+            const char *nvars[] = {"root", root, "user_dir", sys_dir, NULL};
+            if (!named_dir(e, "bundle_dirs", nvars, m->bundle_dirs, sizeof m->bundle_dirs))
+                named_dir(p, "bundle_dirs", nvars, m->bundle_dirs, sizeof m->bundle_dirs);
 
             str_copy(m->save_exts, sizeof m->save_exts, jstr(p, e, "save_exts", ".srm,.sav"));
             str_copy(m->state_exts, sizeof m->state_exts, jstr(p, e, "state_exts", ".state*"));
@@ -1365,15 +1402,19 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             profile_card_dir(m, card_dir, sizeof card_dir);
             cvars[9] = card_dir;
             str_template(m->memcards, sizeof m->memcards, card_str(p, e, "memcards", ""), cvars);
+            m->memcards_closed = cJSON_IsTrue(card_setting(p, e, "memcards_closed"));
             str_template(m->game_ids, sizeof m->game_ids, jstr(p, e, "game_ids", ""), vars);
             str_copy(m->disc_id, sizeof m->disc_id, jstr(p, e, "disc_id", ""));
             m->extra = profile_lists(p, "extra", profiles_system_key(e));
             m->twin = jbool(e, NULL, "twin", 0);
-            m->apart = m->twin && jbool(e, NULL, "apart", 0);
+            m->apart = jbool(e, NULL, "apart", 0);
             /* How it reads its games was checked on the console: the preset's
              * call, as its cards are, never a saved copy's. */
             const cJSON *mg = card_setting(p, e, "mount_games");
-            m->mount_games = cJSON_IsTrue(mg) ? 1 : cJSON_IsString(mg) && !strcmp(mg->valuestring, "data") ? 2 : 0;
+            m->mount_games = cJSON_IsTrue(mg)                                       ? 1
+                             : cJSON_IsString(mg) && !strcmp(mg->valuestring, "data")  ? 2
+                             : cJSON_IsString(mg) && !strcmp(mg->valuestring, "finds") ? 3
+                                                                                       : 0;
             /* RetroArch reads its folders through its app folder (":/content",
              * ":/savefiles" in retroarch.cfg): an extra takes mounts there. */
             if (!mg && jstr(p, NULL, "retroarch_cfg", NULL)) m->mount_games = 1;
