@@ -306,6 +306,23 @@ int main(void) {
         got = read_file(sra, &len);
         CHECK(got && len == SRAM && !memcmp(got, blob + SRAM_AT, SRAM));
         free(got);
+        /* Flash the same way (Majora's Mask): .fla turned, the .srm's back. */
+        enum { FLASH_AT = SRAM_AT + SRAM, FLASH = 0x20000 };
+        memset(blob, 0xFF, BLOB);
+        memcpy(blob + FLASH_AT, "\x11\x22\x33\x44\x55\x66\x77\x88", 8);
+        put("saves/flash.srm", blob, BLOB);
+        str_copy(srm, sizeof srm, at("saves/flash.srm"));
+        char fla[PATH_MAX_LEN];
+        path_join(fla, sizeof fla, dir, "MM.fla");
+        CHECK(n64_unfold(dir, "MM", srm, 1, 1) == 1);
+        got = read_file(fla, &len);
+        CHECK(got && len == FLASH && !memcmp(got, "\x44\x33\x22\x11\x88\x77\x66\x55", 8));
+        free(got);
+        str_copy(srm, sizeof srm, at("saves/flash-back.srm"));
+        CHECK(n64_fold(dir, "MM", srm, 1) == 1);
+        got = read_file(srm, &len);
+        CHECK(got && len == BLOB && !memcmp(got + FLASH_AT, blob + FLASH_AT, FLASH));
+        free(got);
         free(blob);
     }
 
