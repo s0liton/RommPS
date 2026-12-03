@@ -583,13 +583,13 @@ done
 [[ "$up" == *"eden 0100ABCD00010000/save.bin,device/0100ABCD00010000/dev.bin nx-local"* ]] \
   || fail "the Switch save changed in Eden didn't go up as Eden's <title id>/ and device/<title id>/ unit: $up"
 
-echo "14. Eden's current user is the one its settings have open; no empty user folders left in its save tree"
+echo "14. Eden's settings opening another user changes nothing: its first user's saves sync, never another player's; no empty user folders left in its save tree"
 qt_config "$QT.new" "$NAND" 1 SDMC UserNAND SysNAND "$R/games"; mv "$QT.new" "$QT"
 nx2=$(python3 -c "import base64,io,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr('0100ABCD00020000/save.bin','nx2-from-server'); z.close(); print(base64.b64encode(b.getvalue()).decode())")
 curl -sf -X POST "$MURL/_admin/save" -d "{\"rom_id\":82,\"slot\":\"autosave\",\"file_name\":\"0100ABCD00020000.zip\",\"emulator\":\"eden\",\"content_b64\":\"$nx2\"}" >/dev/null
 post /api/sync >/dev/null
-wait_file "$SAVES/$FB/0100ABCD00020000/save.bin"
-[[ ! -e "$SAVES/$FA/0100ABCD00020000" ]] || fail "the save went to Eden's first user too"
+wait_file "$SAVES/$FA/0100ABCD00020000/save.bin"
+[[ ! -e "$SAVES/$FB/0100ABCD00020000" ]] || fail "the save went to the user Eden has open, not its first"
 [[ -z "$(find "$SAVES" -type d -empty)" ]] || fail "empty folders in Eden's save tree: $(find "$SAVES" -type d -empty)"
 
 echo "15. Eden's Flatpak allowed to see the games folder (flatpak override): its games go there, and the ones in its own folder follow"
@@ -719,12 +719,12 @@ EOF
 }
 RU1=00000000000000010000000000000000; RU2=8a9b2c3d4e5f60718293a4b5c6d7e8f9
 
-echo "19. Ryujinx's saves: the open user's (last_opened), placed where the index says, RomM's Eden save taken as it is, the user's and the device's up as one unit"
+echo "19. Ryujinx's saves: its first user's, never the one it has open (last_opened), placed where the index says, RomM's Eden save taken as it is, the user's and the device's up as one unit"
 cat > "$YC/system/Profiles.json" <<EOF
 {
   "profiles": [
     {
-      "user_id": "$RU1",
+      "user_id": "$RU2",
       "name": "RyuPlayer",
       "account_state": "Closed",
       "online_play_state": "Closed",
@@ -732,7 +732,7 @@ cat > "$YC/system/Profiles.json" <<EOF
       "image": "/9j/4AAQ"
     },
     {
-      "user_id": "$RU2",
+      "user_id": "$RU1",
       "name": "Second",
       "account_state": "Open",
       "online_play_state": "Closed",
@@ -740,7 +740,7 @@ cat > "$YC/system/Profiles.json" <<EOF
       "image": "/9j/4AAQ"
     }
   ],
-  "last_opened": "$RU2"
+  "last_opened": "$RU1"
 }
 EOF
 RS="$YC/bis/user/save"
@@ -752,7 +752,7 @@ wait_file "$YM/roms/switch/$G1"
 post /api/sync >/dev/null
 wait_file "$RS/0000000000000010/0/save.bin"
 [[ "$(cat "$RS/0000000000000010/0/save.bin")" == nx-local && "$(cat "$RS/0000000000000011/0/dev.bin")" == nx-device ]] \
-  || fail "RomM's save didn't come down into the open user's and the device's folders: $(find "$RS" -type f)"
+  || fail "RomM's save didn't come down into the first user's and the device's folders: $(find "$RS" -type f)"
 [[ "$(cat "$RS/0000000000000012/0/save.bin")" == first-user ]] || fail "the other user's save changed"
 sleep 1.1; printf 'ryu-local' > "$RS/0000000000000010/0/save.bin"
 post /api/sync >/dev/null
