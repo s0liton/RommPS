@@ -706,14 +706,14 @@ static profile_map *maps_grow(profile_map *old, size_t used, size_t count) {
 }
 
 /* A Switch emulator's user whose saves sync: the one the profile names
- * ("switch_user"), else its first (ProsperoEden, and PS5-ECAM's Eden, keep
- * profiles.first in their config: "switch_users"), or, from a yuzu fork's
- * profiles.dat (Eden, Citron), the one its config has open
- * ("switch_user_index": its qt-config.ini, [System] current_user), or
- * Ryujinx's Profiles.json's open one ("last_opened"). That
- * user's saves are left alone when the emulator syncs them itself
- * ("switch_sync": ProsperoEden's save-sync.json gives the user a server).
- * Never another user's. */
+ * ("switch_user"), else its first, the one that's been playing since it was
+ * set up: ProsperoEden's and PS5-ECAM's Eden's profiles.first ("switch_users"
+ * names their config), a yuzu fork's (Eden, Citron) first user in
+ * profiles.dat, Ryujinx's first in Profiles.json. Never the one it has open
+ * now (current_user, last_opened, profiles.current): one RomM user is one
+ * player, and another player's saves stay where they are. That user's saves
+ * are left alone when the emulator syncs them itself ("switch_sync":
+ * ProsperoEden's save-sync.json gives the user a server). */
 static cJSON *read_json(const char *path) {
     char *txt = path[0] ? read_file(path, NULL) : NULL;
     cJSON *j = txt ? cJSON_Parse(txt) : NULL;
@@ -721,26 +721,21 @@ static cJSON *read_json(const char *path) {
     return j;
 }
 
-/* The index'th user in a yuzu fork's profiles.dat (else its first), as its
- * save folder is named: a 0x10 header, then 0xC8 bytes a user, each starting
+/* The first user in a yuzu fork's profiles.dat, as its save folder is named: a 0x10 header, then 0xC8 bytes a user, each starting
  * with the user's UUID; the folder is those 16 bytes backwards in capitals
  * (savedata_factory.cpp formats the UUID's two halves as {:016X}{:016X}, high
  * one first; sigil's yuzu_profiles reads it the same way). Slots with no user
  * are all zeros and don't count. 1 if there's one. */
-static int yuzu_user(const char *path, long index, char *out, size_t n) {
+static int yuzu_user(const char *path, char *out, size_t n) {
     size_t len = 0;
     unsigned char *d = (unsigned char *)read_file(path, &len);
     int found = 0;
-    long at = 0;
-    for (size_t off = 0x10; d && off + 0xC8 <= len && n > 32; off += 0xC8) {
+    for (size_t off = 0x10; d && off + 0xC8 <= len && n > 32 && !found; off += 0xC8) {
         int empty = 1;
         for (int k = 0; k < 16 && empty; k++) empty = d[off + k] == 0;
         if (empty) continue;
-        if (!found || at == index) {
-            for (int k = 0; k < 16; k++) snprintf(out + 2 * k, 3, "%02X", d[off + 15 - k]);
-            found = 1;
-        }
-        if (at++ == index) break;
+        for (int k = 0; k < 16; k++) snprintf(out + 2 * k, 3, "%02X", d[off + 15 - k]);
+        found = 1;
     }
     free(d);
     return found;
@@ -752,27 +747,22 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
     str_template(path, sizeof path, jstr(p, e, "switch_users", ""), vars);
     const int dat = str_ieq(path_ext(path), ".dat");
     if (!m->switch_user[0] && dat) {
-        char cfg[PATH_MAX_LEN], v[32] = "";
-        str_template(cfg, sizeof cfg, jstr(p, e, "switch_user_index", ""), vars);
-        char *txt = cfg[0] ? read_file(cfg, NULL) : NULL;
-        const long index = txt && cfgvars_lookup(txt, "ini", "System", "current_user", v, sizeof v) ? strtol(v, NULL, 10) : 0;
-        free(txt);
-        yuzu_user(path, index, m->switch_user, sizeof m->switch_user);
+        yuzu_user(path, m->switch_user, sizeof m->switch_user);
     } else if (!m->switch_user[0]) {
         cJSON *cfg = read_json(path);
         const cJSON *list = cJSON_GetObjectItemCaseSensitive(cfg, "profiles"), *u;
         if (cJSON_IsArray(list)) {
-            /* Ryujinx's Profiles.json: the user it has open ("last_opened"),
-             * else its first, as "user_id" writes them. */
-            const char *last = jget_str(cfg, "last_opened", ""), *first = NULL, *open = NULL;
+            /* Ryujinx's Profiles.json: its first user, as "user_id" writes them. */
+            const char *first = NULL;
             cJSON_ArrayForEach(u, list) {
                 const char *id = jget_str(u, "user_id", "");
-                if (strlen(id) != 32) continue;
-                if (!first) first = id;
-                if (!open && !strcasecmp(id, last)) open = id;
+                if (!first && strlen(id) == 32) first = id;
             }
-            str_copy(m->switch_user, sizeof m->switch_user, open ? open : first ? first : "");
+            str_copy(m->switch_user, sizeof m->switch_user, first ? first : "");
         } else {
+            /* ProsperoEden's: "first" is the user made the first time it ran,
+             * the one that's been playing. "current" follows whichever PS5
+             * account played last: another player's saves never sync. */
             str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
         }
         cJSON_Delete(cfg);
@@ -790,7 +780,8 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
     cJSON *own = read_json(path);
     const cJSON *u;
     cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(own, "profiles"))
-        if (!strcmp(jget_str(u, "profile", ""), m->switch_user) && jget_str(u, "url", "")[0]) {
+        /* Its sync runs only with both a server type and a url. */
+        if (!strcmp(jget_str(u, "profile", ""), m->switch_user) && jget_str(u, "type", "")[0] && jget_str(u, "url", "")[0]) {
             m->sync_saves = m->base_sync_saves = 0;
             snprintf(m->off_note, sizeof m->off_note, "%s syncs this user's saves itself.", m->profile_name);
             str_copy(m->sync_note, sizeof m->sync_note, m->off_note);

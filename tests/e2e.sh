@@ -1713,7 +1713,8 @@ U1=AAAA0000000000000000000000000001; U2=BBBB0000000000000000000000000002; NS="$N
 mkdir -p "$NS/$U1/0100ABCD12340000" "$NS/$U2/0100ABCD12340000"
 printf 'sword-u1' > "$NS/$U1/0100ABCD12340000/SaveData.bin"
 printf 'sword-u2' > "$NS/$U2/0100ABCD12340000/SaveData.bin"
-printf '{"profiles": {"first": "%s", "users": {"1": "%s"}}}' "$U1" "$U1" > "$NX/users.json"
+# ProsperoEden: "current" follows whichever PS5 account played last; only "first" syncs.
+printf '{"profiles": {"current": "%s", "first": "%s", "users": {"1": "%s", "2": "%s"}}}' "$U2" "$U1" "$U1" "$U2" > "$NX/users.json"
 curl -skf -X POST "$SV/_admin/save" -d "{\"rom_id\":908,\"slot\":\"autosave\",\"file_name\":\"0100AAAA00000000.zip\",\"content_b64\":\"$(python3 -c "
 import base64,io,zipfile
 b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr('0100AAAA00000000/SaveData.bin','old-from-switch'); z.close()
@@ -1780,9 +1781,15 @@ python3 -c "import json,sys; sys.exit(1 if json.load(open(sys.argv[1])).get('too
 # RommPS keeps the 1 MB it learned for a day; the saves the rest of this test sends are bytes.
 curl -skf -X POST "$SV/_admin/max_upload" -d '{"bytes": 0}' >/dev/null
 # The emulator syncing this user's saves itself (ProsperoEden's save-sync.json): left alone, and said why.
-printf '{"profiles": [{"profile": "%s", "url": "https://elsewhere.example", "token": "x"}]}' "$U1" > "$NX/sync.json"
+# A url with no server type isn't a sync that runs: ours carries on.
+nxnote() { curl -sf "$API/api/paths" | python3 -c "import json,sys; print([m['sync_note'] for m in json.load(sys.stdin) if m['profile'] == 'NX-like'])"; }
+printf '{"profiles": [{"profile": "%s", "type": "", "url": "https://elsewhere.example", "token": "x"}]}' "$U1" > "$NX/sync.json"
 nxsaves "{root}/sync.json"
-note=$(curl -sf "$API/api/paths" | python3 -c "import json,sys; print([m['sync_note'] for m in json.load(sys.stdin) if m['profile'] == 'NX-like'])")
+note=$(nxnote)
+[[ "$note" != *"syncs this user's saves itself"* ]] || fail "a url without a server type must not stop our sync: $note"
+printf '{"profiles": [{"profile": "%s", "type": "webdav", "url": "https://elsewhere.example", "token": "x"}]}' "$U1" > "$NX/sync.json"
+nxsaves "{root}/sync.json"
+note=$(nxnote)
 [[ "$note" == *"syncs this user's saves itself"* ]] || fail "an emulator syncing its own saves must be left alone, and say so: $note"
 rm "$NX/sync.json"
 echo "    a game RomM gave a new id (a rescan): matched again, by name"
