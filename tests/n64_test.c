@@ -276,6 +276,39 @@ int main(void) {
     put("mario.7z", rom, ROM_SIZE);
     CHECK(!strcmp(name_of("mario.7z"), "-1"));
 
+    /* SRAM: gopher64's .sra has the console's byte order, the .srm each word
+     * turned around; the other way and back gives the same .srm. Mupen64Plus's
+     * .sra is the .srm's. (0x48800: EEPROM, four paks, SRAM, flash.) */
+    {
+        enum { BLOB = 0x48800, SRAM_AT = 0x800 + 4 * 0x8000, SRAM = 0x8000 };
+        unsigned char *blob = malloc(BLOB);
+        memset(blob, 0xFF, BLOB);
+        for (size_t i = 0; i < SRAM; i++) blob[SRAM_AT + i] = (unsigned char)(i * 13 + (i >> 7));
+        memcpy(blob + SRAM_AT, "\x98\x00\x00\x00\x5a\x21\x10\x09" "ADLE", 12);
+        put("saves/game.srm", blob, BLOB);
+        char dir[PATH_MAX_LEN], sra[PATH_MAX_LEN], srm[PATH_MAX_LEN];
+        str_copy(dir, sizeof dir, at("split"));
+        str_copy(srm, sizeof srm, at("saves/game.srm"));
+        path_join(sra, sizeof sra, dir, "NAME.sra");
+        CHECK(n64_unfold(dir, "NAME", srm, 1, 1) == 1);
+        size_t len = 0;
+        char *got = read_file(sra, &len);
+        CHECK(got && len == SRAM && !memcmp(got, "\x00\x00\x00\x98\x09\x10\x21\x5a" "ELDA", 12));
+        free(got);
+        /* Saved again by the emulator: back into a .srm that isn't there yet. */
+        str_copy(srm, sizeof srm, at("saves/back.srm"));
+        CHECK(n64_fold(dir, "NAME", srm, 1) == 1);
+        got = read_file(srm, &len);
+        CHECK(got && len == BLOB && !memcmp(got + SRAM_AT, blob + SRAM_AT, SRAM));
+        free(got);
+        str_copy(srm, sizeof srm, at("saves/game.srm"));
+        CHECK(n64_unfold(dir, "NAME", srm, 1, 0) == 1);
+        got = read_file(sra, &len);
+        CHECK(got && len == SRAM && !memcmp(got, blob + SRAM_AT, SRAM));
+        free(got);
+        free(blob);
+    }
+
     free(rom);
     free(v64);
     free(n64);

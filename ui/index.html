@@ -647,6 +647,9 @@ function emuCard(c) {
     return pill(p.dir, off(p) ? "off" : "ok");
   }).join("");
   var why = plats.filter(off).map(function (p) { return p.sync_note || prof.sync_note; }).filter(Boolean)[0];
+  // Systems that keep no saves at all (the preset's "no_saves"): said so, it isn't something missing here.
+  var none = plats.filter(function (p) { return p.no_saves === undefined ? prof.no_saves : p.no_saves; }).map(function (p) { return p.dir; });
+  if (none.length) why = (why ? why + " " : "") + (none.length === plats.length ? "" : none.join(", ") + ": ") + (none.length > 1 ? "These systems have no save files" : "This system has no save files");
   var on = wz.editing ? !!wz.current[c.root] : true;
   return '<div class="emu"><label class="head"><input type="checkbox" data-root="' + esc(c.root) + '"' + (on ? " checked" : "") + "><b>" + esc(c.name) + "</b>" +
     (c.title_id ? pill(c.title_id, "off") : "") + "</label>" +
@@ -654,7 +657,7 @@ function emuCard(c) {
     (c.cores.length ? '<div class="group"><small>Cores</small><div>' + c.cores.map(function (x) { return pill(x); }).join("") + "</div></div>" : "") +
     (plats.length ? '<div class="group"><small>Platforms</small><div>' + platPills +
       (why ? '<br><small class="muted">' + esc(why) + "</small>" : "") + "</div></div>" : "") +
-    ($("wzSaveSync").checked ? '<div class="group"><small>Save sync</small><div><select data-sync="' + esc(c.root) + '">' +
+    ($("wzSaveSync").checked && !(plats.length && none.length === plats.length) ? '<div class="group"><small>Save sync</small><div><select data-sync="' + esc(c.root) + '">' +
       [["all", "Saves and states"], ["saves", "Saves"], ["off", "Off"]].concat((wz.sync || {})[c.root] === "mixed" ? [["mixed", "Per platform"]] : []).map(function (o) {
         return '<option value="' + o[0] + '"' + (((wz.sync || {})[c.root] || "all") === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
       }).join("") + "</select></div></div>" : "") + "</div>";
@@ -1421,6 +1424,7 @@ function loadSettings() {
       // Saves that only sync as the emulator's shared memory cards (PS4SX2's).
       var shared = !m.save_dir && m.cards && m.cards.mode === "shared" && m.cards.active;
       var saves = shared ? pill("shared memory cards", "ok") + "<br><small class=muted>backed up to RomM as they are</small>"
+        : m.no_saves ? "<small class=muted>This system has no save files</small>"
         : !m.save_dir ? pill("not synced", "off") + (m.sync_note ? '<br><small class="warn">' + esc(m.sync_note) + "</small>" : "")
         : m.save_layout ? pill(layouts[m.save_layout] || m.save_layout, "ok") + "<br><small class=muted>synced as one " + (m.save_layout === "ps2" ? "card" : "zip") + " per game</small>"
         : "<code>" + esc(m.save_dir) + "</code>";

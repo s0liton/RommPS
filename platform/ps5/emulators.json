@@ -1,6 +1,6 @@
 {
-  "format": 1,
-  "version": "2026.12.03.1",
+  "format": 3,
+  "version": "2026.12.03.2",
   "console": "ps5",
   "emulators": [
   {
@@ -398,22 +398,21 @@
       "profile": {
         "root": "/data/Furry5ZX", "rom_dir": "{root}/roms", "sync_saves": false, "state_exts": "",
         "firmware": {"skip": true},
-        "platforms": [{"romm": ["zxs", "zx-spectrum"], "dir": "zxs"}]
+        "platforms": [{"romm": ["zxs", "zx-spectrum"], "dir": "zxs", "no_saves": true}]
       }
     },
     {
       "id": "stellaps5", "name": "Stella PS5",
       "title_ids": ["PPSA99927"],
       "detect": ["/data/stella", "/data/homebrew/PPSA99927"],
-      "note": "Atari 2600, 5200, 7800 and Lynx. Only Lynx cartridges keep saves; the others are games only.",
+      "note": "Atari 2600, 5200, 7800 and Lynx. Games only: their cartridges keep no saves.",
       "profile": {
         "root": "/data/stella", "bios_dir": "{root}/bios", "state_exts": "",
         "platforms": [
-          {"romm": ["atari2600"], "dir": "atari2600", "rom_dir": "{root}/roms/Atari2600", "sync_saves": false},
-          {"romm": ["atari5200"], "dir": "atari5200", "rom_dir": "{root}/roms/Atari5200", "sync_saves": false},
-          {"romm": ["atari7800"], "dir": "atari7800", "rom_dir": "{root}/roms/Atari7800", "sync_saves": false},
-          {"romm": ["lynx"], "dir": "lynx", "rom_dir": "{root}/roms/AtariLynx", "save_dir": "{root}/saves/AtariLynx",
-           "save_exts": ".srm", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}"}
+          {"romm": ["atari2600"], "dir": "atari2600", "rom_dir": "{root}/roms/Atari2600", "sync_saves": false, "no_saves": true},
+          {"romm": ["atari5200"], "dir": "atari5200", "rom_dir": "{root}/roms/Atari5200", "sync_saves": false, "no_saves": true},
+          {"romm": ["atari7800"], "dir": "atari7800", "rom_dir": "{root}/roms/Atari7800", "sync_saves": false, "no_saves": true},
+          {"romm": ["lynx"], "dir": "lynx", "rom_dir": "{root}/roms/AtariLynx", "sync_saves": false, "no_saves": true}
         ]
       }
     },

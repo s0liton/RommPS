@@ -91,7 +91,12 @@
  * (firmware.h).
  *
  * "sync" is the user's choice for the emulator: "all" (saves and states, the
- * default), "saves" (no states) or "off" (games only). */
+ * default), "saves" (no states) or "off" (games only).
+ *
+ * "no_saves" (a preset's, on a platform entry or the profile) says the system
+ * itself keeps no saves, an Atari 2600 or a ZX Spectrum: nothing of its syncs,
+ * and the UI says so instead of offering save sync. Not for saves that exist
+ * and don't sync yet: that is "sync_saves": false, with a "sync_note". */
 #ifndef ROMM_PROFILES_H
 #define ROMM_PROFILES_H
 
@@ -233,6 +238,7 @@ typedef struct {
     char cards_method[12];
     int cards_active;
     int sync_saves;
+    int no_saves;      /* 1: the system keeps no saves at all ("no_saves"): nothing to sync, and nothing missing */
     int sync_states;   /* 0: the user turned states off for this emulator */
     int sync_off;      /* 1: the user turned save sync off for this emulator */
     /* RetroArch folder rules, [0] for saves and [1] for states:
