@@ -28,9 +28,10 @@ int n64_mupen_name(const char *dir, const char *ini, const char *rom, const char
  * [a-zA-Z0-9_ -] kept, trimmed; nothing when it isn't UTF-8 by Rust's rules),
  * else the game id at 0x3B ("UNK" with a NUL in it), then "-" and the
  * SHA-256 of the ROM in .z64 order in capitals. A .zip is the first entry
- * with a ROM's extension in it, as gopher64 picks it. Its .eep, .fla and
- * .mpk are Mupen64Plus's; its .sra has the bytes in the console's order,
- * where Mupen64Plus turns each 32-bit word around (console_order below). 0,
+ * with a ROM's extension in it, as gopher64 picks it. Its .eep and .mpk
+ * are Mupen64Plus's; its .sra and .fla have the bytes in the console's
+ * order, where Mupen64Plus turns each 32-bit word around (console_order
+ * below). 0,
  * or -1 when it isn't an N64 ROM it can read (a .7z included). */
 int n64_gopher_name(const char *rom, char *out, size_t n);
 
