@@ -35,6 +35,18 @@ UPDATE="gh-releases-zsync|s0liton|RommDeck|latest|RommDeck-*-$ARCH.AppImage.zsyn
 for f in "$B/romm-sync" "$B/app/rommdeck" "$B/app/assets"; do
     [[ -e "$f" ]] || { echo "package.sh: $f isn't built" >&2; exit 1; }
 done
+# AppImageHub tests every AppImage on the oldest Ubuntu LTS still in support,
+# 22.04 with glibc 2.35, and anything wanting newer fails there. So does
+# anyone on an older distro. Raise this when 22.04 retires (April 2027).
+MAX_GLIBC=2.35
+for f in "$B/romm-sync" "$B/app/rommdeck"; do
+    need=$(objdump -T "$f" | grep -oE 'GLIBC_[0-9.]+' | cut -d_ -f2 | sort -Vu | tail -n1)
+    if [[ $(printf '%s\n' "$need" "$MAX_GLIBC" | sort -V | tail -n1) != "$MAX_GLIBC" ]]; then
+        echo "package.sh: $(basename "$f") needs glibc $need, newer than $MAX_GLIBC:" >&2
+        objdump -T "$f" | grep -E "GLIBC_$need\b" >&2
+        exit 1
+    fi
+done
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT"
