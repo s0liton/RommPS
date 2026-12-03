@@ -446,6 +446,10 @@ class H(BaseHTTPRequestHandler):
                 # A token from a pairing that didn't ask for collections.read.
                 DB["no_collections"] = not self.json_body().get("granted", True)
                 return self.reply(200, {"ok": True})
+            if p == "/_admin/slow_platforms" and method == "POST":
+                # The platform list takes this long from now on: a scan that lasts.
+                DB["slow_platforms"] = float(self.json_body().get("seconds", 0))
+                return self.reply(200, {"ok": True})
             if p == "/_admin/offline" and method == "POST":
                 # RomM stopped for a while: connections are refused, then it's back as it was.
                 OFFLINE["for"] = float(self.json_body().get("seconds", 5))
@@ -493,6 +497,7 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/users/me":
                 return self.reply(200, {"id": 1, "username": "tester"})
             if p == "/api/platforms":
+                time.sleep(DB.get("slow_platforms", 0))
                 return self.reply(200, [platform_public(x) for x in DB["platforms"]])
             if p == "/api/play-sessions" and method == "GET":
                 rid = int(qs("rom_id", 0) or 0)

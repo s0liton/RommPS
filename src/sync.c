@@ -1398,6 +1398,11 @@ static void scan_saves(scan_ctx *c) {
 
 static void nx_settle(const profile_map *maps, int n);
 
+/* How often the server's records were forgotten (a new pairing), and the
+ * count the last whole scan began at: until they agree, the games here are
+ * still being matched, and one not reached yet looks like it isn't here. */
+static int g_forgot, g_matched;
+
 static int scan_prepare(scan_ctx *c) {
     memset(c, 0, sizeof *c);
     g_nfresh = 0;
@@ -1422,8 +1427,16 @@ static int scan_prepare(scan_ctx *c) {
     cJSON_Delete(g_unmatched);
     g_unmatched = cJSON_CreateArray();
     state_unlock();
+    /* The records as they were forgotten last when the scan began: one that
+     * was under way when a pairing forgot them hasn't matched everything. */
+    const int forgot = __atomic_load_n(&g_forgot, __ATOMIC_RELAXED);
     for (int i = 0; i < c->nmaps; i++) scan_rom_dir(c, &c->maps[i]);
+    __atomic_store_n(&g_matched, forgot, __ATOMIC_RELAXED);
     return 0;
+}
+
+int sync_matching(void) {
+    return __atomic_load_n(&g_matched, __ATOMIC_RELAXED) != __atomic_load_n(&g_forgot, __ATOMIC_RELAXED);
 }
 
 static void scan_free(scan_ctx *c) {
@@ -4581,6 +4594,7 @@ static void forget_server_records(void) {
     }
     cJSON_DeleteItemFromObjectCaseSensitive(state_section("server"), "upload_limit");
     cJSON_DeleteItemFromObjectCaseSensitive(state_section("server"), "upload_limit_at");
+    __atomic_add_fetch(&g_forgot, 1, __ATOMIC_RELAXED);
 }
 
 void sync_new_pairing(void) {
