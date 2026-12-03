@@ -413,6 +413,9 @@ static void zip64_fields(const unsigned char *x, size_t xl, uint64_t *usize, uin
     }
 }
 
+/* The largest central directory read: some 150,000 entries' worth. */
+#define CD_MAX ((uint64_t)16 << 20)
+
 /* The central directory, read whole without loading the zip (zip64 too):
  * malloc'd, its size in *cd_size and its entry count in *count. NULL for a
  * zip it can't read. */
@@ -441,9 +444,13 @@ static unsigned char *central_dir(FILE *f, uint64_t size, uint64_t *count, uint6
         *cd_size = get64(z64 + 40);
         cd = get64(z64 + 48);
     }
-    if (*cd_size > 64u << 20 || cd > size || *cd_size > size - cd) goto out;
-    cdir = malloc(*cd_size ? (size_t)*cd_size : 1);
-    if (cdir && read_at64(f, cd, cdir, (size_t)*cd_size) != 0) {
+    /* The zip says how big its directory is: believed only up to CD_MAX, and
+     * only if it fits in the file. A ROM's zip needs a few KB of it. */
+    const uint64_t want = *cd_size;
+    if (want > CD_MAX || cd > size || want > size - cd) goto out;
+    const size_t n = (size_t)want;
+    cdir = malloc(n ? n : 1);
+    if (cdir && read_at64(f, cd, cdir, n) != 0) {
         free(cdir);
         cdir = NULL;
     }
