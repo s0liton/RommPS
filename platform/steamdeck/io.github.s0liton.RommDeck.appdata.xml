@@ -86,6 +86,12 @@
   </content_rating>
 
   <releases>
+    <release version="1.0.3" date="2026-12-03" type="stable">
+      <url type="details">https://github.com/s0liton/RommDeck/releases/tag/v1.0.3</url>
+      <description>
+        <p>Update Server Connection for a RomM server that moved, the AppImage runs on Ubuntu 22.04, and a few fixes.</p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-11-23" type="stable">
       <url type="details">https://github.com/s0liton/RommDeck/releases/tag/v1.0.2</url>
       <description>
