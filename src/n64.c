@@ -417,7 +417,20 @@ static time_t files_mtime(const char *dir, const char *name) {
     return newest;
 }
 
-int n64_fold(const char *dir, const char *name, const char *shadow) {
+/* gopher64 keeps SRAM as the console has it; mupen64plus, and so the .srm,
+ * keeps each 32-bit word turned around. Flash, EEPROM and the paks are the
+ * same bytes in both. */
+static void words_around(uint8_t *d, size_t len) {
+    for (size_t i = 0; i + 4 <= len; i += 4) {
+        const uint8_t a = d[i], b = d[i + 1];
+        d[i] = d[i + 3];
+        d[i + 1] = d[i + 2];
+        d[i + 2] = b;
+        d[i + 3] = a;
+    }
+}
+
+int n64_fold(const char *dir, const char *name, const char *shadow, int console_order) {
     const time_t files = files_mtime(dir, name), had = file_mtime(shadow);
     if (!files || files <= had) return 0;
     n64_save *s = calloc(1, sizeof *s);
@@ -435,8 +448,10 @@ int n64_fold(const char *dir, const char *name, const char *shadow) {
             if (i == 3) /* the paks, one after another */
                 for (size_t k = 0; k < N64_PAKS && len >= (k + 1) * N64_PAK_SIZE; k++)
                     n64_take(s, N64_PAK1 + (int)k, (const uint8_t *)data + k * N64_PAK_SIZE, N64_PAK_SIZE);
-            else
+            else {
+                if (i == 1 && console_order) words_around((uint8_t *)data, len);
                 n64_take(s, i == 0 ? N64_EEPROM : i == 1 ? N64_SRAM : N64_FLASH, (const uint8_t *)data, len);
+            }
             free(data);
         }
         n64_give_blob(s, (const uint8_t *)old, old_len, blob);
@@ -461,7 +476,7 @@ static int put(const char *dir, const char *name, const char *ext, const uint8_t
     return 0;
 }
 
-int n64_unfold(const char *dir, const char *name, const char *shadow, int force) {
+int n64_unfold(const char *dir, const char *name, const char *shadow, int force, int console_order) {
     const time_t had = file_mtime(shadow);
     if (!had || (!force && files_mtime(dir, name) >= had)) return 0;
     size_t len = 0;
@@ -477,6 +492,7 @@ int n64_unfold(const char *dir, const char *name, const char *shadow, int force)
         for (size_t i = 0; i < sizeof ONE / sizeof *ONE && rc == 0; i++) {
             if (!s->present[ONE[i].region]) continue;
             const size_t n = n64_give(s, ONE[i].region, buf);
+            if (ONE[i].region == N64_SRAM && console_order) words_around(buf, n);
             rc = put(dir, name, ONE[i].ext, buf, n, had);
             wrote += rc == 0;
         }

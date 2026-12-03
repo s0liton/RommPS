@@ -229,18 +229,18 @@ Games only: the ZX Spectrum keeps no saves, and its save states don't sync.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
-| zxs, zx-spectrum | `{root}/roms` | not synced |  |  | not synced |  |  |
+| zxs, zx-spectrum | `{root}/roms` | none: the system keeps no saves |  |  | not synced |  |  |
 
 ### Stella PS5
 
-Atari 2600, 5200, 7800 and Lynx. Only Lynx cartridges keep saves; the others are games only.
+Atari 2600, 5200, 7800 and Lynx. Games only: their cartridges keep no saves.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
-| atari2600 | `{root}/roms/Atari2600` | not synced |  |  | not synced |  |  |
-| atari5200 | `{root}/roms/Atari5200` | not synced |  |  | not synced |  |  |
-| atari7800 | `{root}/roms/Atari7800` | not synced |  |  | not synced |  |  |
-| lynx | `{root}/roms/AtariLynx` | `{root}/saves/AtariLynx` | `.srm` | `{rom_stem}{ext}` | not synced |  |  |
+| atari2600 | `{root}/roms/Atari2600` | none: the system keeps no saves |  |  | not synced |  |  |
+| atari5200 | `{root}/roms/Atari5200` | none: the system keeps no saves |  |  | not synced |  |  |
+| atari7800 | `{root}/roms/Atari7800` | none: the system keeps no saves |  |  | not synced |  |  |
+| lynx | `{root}/roms/AtariLynx` | none: the system keeps no saves |  |  | not synced |  |  |
 
 ### PSGopher
 

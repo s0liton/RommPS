@@ -4749,9 +4749,10 @@ static void n64_split_pass(const scan_ctx *c) {
             continue;
         }
         download_target(r, "", c->slot, c, shadow, sizeof shadow);
-        if (emulator_closed(m) && n64_unfold(m->n64_split_dir, name, shadow, is_fresh(shadow)) > 0)
+        const int console_order = !strcmp(m->emulator, "gopher64");
+        if (emulator_closed(m) && n64_unfold(m->n64_split_dir, name, shadow, is_fresh(shadow), console_order) > 0)
             LOGI("%s's save is in %s's files now (%s)", path_basename(file), emu_name(m), name);
-        if (!is_fresh(shadow) && n64_fold(m->n64_split_dir, name, shadow) > 0) LOGD("%s: %s's files joined into %s", name, emu_name(m), shadow);
+        if (!is_fresh(shadow) && n64_fold(m->n64_split_dir, name, shadow, console_order) > 0) LOGD("%s: %s's files joined into %s", name, emu_name(m), shadow);
     }
 }
 
