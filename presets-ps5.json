@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026.11.22.1",
+  "version": "2026.11.30.1",
   "console": "ps5",
   "emulators": [
   {
@@ -307,6 +307,17 @@
       }
     },
     {
+      "id": "xps360", "name": "XPS360",
+      "title_ids": ["PPSA93442"],
+      "detect": ["/data/xps360", "/data/homebrew/PPSA93442"],
+      "note": "Xbox 360. Games go in /data/xps360/games, a folder each; saves sync for its player.",
+      "profile": {
+        "root": "/data/xps360", "rom_dir": "{root}/games", "bios_dir": "{root}", "sync_saves": true, "state_exts": "", "mount_games": "data",
+        "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
+          "save_layout": "x360", "bundle_dirs": "{root}/content/{xuid}"}]
+      }
+    },
+    {
       "id": "ps5cemu", "name": "PS5-ECAM",
       "title_ids": ["PPSA99360"],
       "detect": ["/data/ps5cemu", "/data/homebrew/PPSA99360"],
@@ -362,6 +373,55 @@
         "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "eglantineps5", "flat_games": true,
           "save_layout": "switch", "bundle_dirs": "{root}/user/nand/user/save/0000000000000000/{switch_user}",
           "switch_users": "{root}/config/eglantineps5.json", "switch_sync": "{root}/config/remote/save-sync.json"}]
+      }
+    },
+    {
+      "id": "furry5zx", "name": "Furry5ZX",
+      "title_ids": ["PPSA58201"],
+      "detect": ["/data/Furry5ZX", "/data/homebrew/PPSA58201"],
+      "note": "Games only: the ZX Spectrum keeps no saves, and its save states don't sync.",
+      "profile": {
+        "root": "/data/Furry5ZX", "rom_dir": "{root}/roms", "sync_saves": false, "state_exts": "",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["zxs", "zx-spectrum"], "dir": "zxs"}]
+      }
+    },
+    {
+      "id": "stellaps5", "name": "Stella PS5",
+      "title_ids": ["PPSA99927"],
+      "detect": ["/data/stella", "/data/homebrew/PPSA99927"],
+      "note": "Atari 2600, 5200, 7800 and Lynx. Only Lynx cartridges keep saves; the others are games only.",
+      "profile": {
+        "root": "/data/stella", "bios_dir": "{root}/bios", "state_exts": "",
+        "platforms": [
+          {"romm": ["atari2600"], "dir": "atari2600", "rom_dir": "{root}/roms/Atari2600", "sync_saves": false},
+          {"romm": ["atari5200"], "dir": "atari5200", "rom_dir": "{root}/roms/Atari5200", "sync_saves": false},
+          {"romm": ["atari7800"], "dir": "atari7800", "rom_dir": "{root}/roms/Atari7800", "sync_saves": false},
+          {"romm": ["lynx"], "dir": "lynx", "rom_dir": "{root}/roms/AtariLynx", "save_dir": "{root}/saves/AtariLynx",
+           "save_exts": ".srm", "save_name": "{rom_stem}{ext}", "save_stems": "{rom_stem}"}
+        ]
+      }
+    },
+    {
+      "id": "px360", "name": "PX360",
+      "title_ids": ["PPSA50360"],
+      "detect": ["/data/homebrew/PPSA50360"],
+      "note": "Xbox 360. Plays the games in /data/xbox360, a folder each; saves sync for the player signed in first.",
+      "profile": {
+        "root": "/data/homebrew/PPSA50360", "rom_dir": "/data/xbox360", "bios_dir": "{root}", "sync_saves": true, "state_exts": "",
+        "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
+          "save_layout": "x360", "bundle_dirs": "{root}/saves/{xuid}", "x360_users": "{root}/saves/local-players.txt"}]
+      }
+    },
+    {
+      "id": "trinityx360", "name": "TrinityX360",
+      "title_ids": ["PPSA83600"],
+      "detect": ["/data/homebrew/PPSA83600"],
+      "note": "Xbox 360. Plays the games in /data/xbox360, a folder each; saves sync for the player signed in first, from the PS5's own storage only (not a USB drive).",
+      "profile": {
+        "root": "/data/homebrew/PPSA83600", "rom_dir": "/data/xbox360", "bios_dir": "{root}", "sync_saves": true, "state_exts": "",
+        "platforms": [{"romm": ["xbox360"], "dir": "xbox360", "emulator": "xenia", "game_folders": true,
+          "save_layout": "x360", "bundle_dirs": "{root}/saves/{xuid}", "x360_users": "{root}/saves/local-players.txt"}]
       }
     }
   ]
