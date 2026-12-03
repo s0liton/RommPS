@@ -555,12 +555,21 @@ static void mount_main_saves(const profile_map *m, profile_map *x) {
 }
 
 static void mount_main_games(profile_map *maps, int n, profile_map *x) {
-    if (!x->extra || x->twin || !x->mount_games || !plat_info()->can_mount) return;
+    if (!x->extra || x->twin || !x->mount_games || (x->mount_games != 3 && !plat_info()->can_mount)) return;
     char sys[64], title[16], into[256];
     str_copy(sys, sizeof sys, x->romm_slugs);
     sys[strcspn(sys, ",")] = 0;
     const profile_map *m = profile_find_for_platform(maps, n, sys, NULL);
     if (!m || m == x || m->extra) return;
+    if (x->mount_games == 3) {
+        /* It finds the main one's games where they are: its saves are matched
+         * to those, and none are copied to it. */
+        if (strcmp(m->rom_dir, x->rom_dir) != 0) {
+            str_copy(x->own_rom_dir, sizeof x->own_rom_dir, x->rom_dir);
+            str_copy(x->rom_dir, sizeof x->rom_dir, m->rom_dir);
+        }
+        return;
+    }
     mount_main_saves(m, x);
     if (!strcmp(m->rom_dir, x->rom_dir)) return;
     if (x->mount_games == 2) {
@@ -706,14 +715,14 @@ static profile_map *maps_grow(profile_map *old, size_t used, size_t count) {
 }
 
 /* A Switch emulator's user whose saves sync: the one the profile names
- * ("switch_user"), else its first (ProsperoEden, and PS5-ECAM's Eden, keep
- * profiles.first in their config: "switch_users"), or, from a yuzu fork's
- * profiles.dat (Eden, Citron), the one its config has open
- * ("switch_user_index": its qt-config.ini, [System] current_user), or
- * Ryujinx's Profiles.json's open one ("last_opened"). That
- * user's saves are left alone when the emulator syncs them itself
- * ("switch_sync": ProsperoEden's save-sync.json gives the user a server).
- * Never another user's. */
+ * ("switch_user"), else its first, the one that's been playing since it was
+ * set up: ProsperoEden's and PS5-ECAM's Eden's profiles.first ("switch_users"
+ * names their config), a yuzu fork's (Eden, Citron) first user in
+ * profiles.dat, Ryujinx's first in Profiles.json. Never the one it has open
+ * now (current_user, last_opened, profiles.current): one RomM user is one
+ * player, and another player's saves stay where they are. That user's saves
+ * are left alone when the emulator syncs them itself ("switch_sync":
+ * ProsperoEden's save-sync.json gives the user a server). */
 static cJSON *read_json(const char *path) {
     char *txt = path[0] ? read_file(path, NULL) : NULL;
     cJSON *j = txt ? cJSON_Parse(txt) : NULL;
@@ -721,26 +730,21 @@ static cJSON *read_json(const char *path) {
     return j;
 }
 
-/* The index'th user in a yuzu fork's profiles.dat (else its first), as its
- * save folder is named: a 0x10 header, then 0xC8 bytes a user, each starting
+/* The first user in a yuzu fork's profiles.dat, as its save folder is named: a 0x10 header, then 0xC8 bytes a user, each starting
  * with the user's UUID; the folder is those 16 bytes backwards in capitals
  * (savedata_factory.cpp formats the UUID's two halves as {:016X}{:016X}, high
  * one first; sigil's yuzu_profiles reads it the same way). Slots with no user
  * are all zeros and don't count. 1 if there's one. */
-static int yuzu_user(const char *path, long index, char *out, size_t n) {
+static int yuzu_user(const char *path, char *out, size_t n) {
     size_t len = 0;
     unsigned char *d = (unsigned char *)read_file(path, &len);
     int found = 0;
-    long at = 0;
-    for (size_t off = 0x10; d && off + 0xC8 <= len && n > 32; off += 0xC8) {
+    for (size_t off = 0x10; d && off + 0xC8 <= len && n > 32 && !found; off += 0xC8) {
         int empty = 1;
         for (int k = 0; k < 16 && empty; k++) empty = d[off + k] == 0;
         if (empty) continue;
-        if (!found || at == index) {
-            for (int k = 0; k < 16; k++) snprintf(out + 2 * k, 3, "%02X", d[off + 15 - k]);
-            found = 1;
-        }
-        if (at++ == index) break;
+        for (int k = 0; k < 16; k++) snprintf(out + 2 * k, 3, "%02X", d[off + 15 - k]);
+        found = 1;
     }
     free(d);
     return found;
@@ -752,27 +756,22 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
     str_template(path, sizeof path, jstr(p, e, "switch_users", ""), vars);
     const int dat = str_ieq(path_ext(path), ".dat");
     if (!m->switch_user[0] && dat) {
-        char cfg[PATH_MAX_LEN], v[32] = "";
-        str_template(cfg, sizeof cfg, jstr(p, e, "switch_user_index", ""), vars);
-        char *txt = cfg[0] ? read_file(cfg, NULL) : NULL;
-        const long index = txt && cfgvars_lookup(txt, "ini", "System", "current_user", v, sizeof v) ? strtol(v, NULL, 10) : 0;
-        free(txt);
-        yuzu_user(path, index, m->switch_user, sizeof m->switch_user);
+        yuzu_user(path, m->switch_user, sizeof m->switch_user);
     } else if (!m->switch_user[0]) {
         cJSON *cfg = read_json(path);
         const cJSON *list = cJSON_GetObjectItemCaseSensitive(cfg, "profiles"), *u;
         if (cJSON_IsArray(list)) {
-            /* Ryujinx's Profiles.json: the user it has open ("last_opened"),
-             * else its first, as "user_id" writes them. */
-            const char *last = jget_str(cfg, "last_opened", ""), *first = NULL, *open = NULL;
+            /* Ryujinx's Profiles.json: its first user, as "user_id" writes them. */
+            const char *first = NULL;
             cJSON_ArrayForEach(u, list) {
                 const char *id = jget_str(u, "user_id", "");
-                if (strlen(id) != 32) continue;
-                if (!first) first = id;
-                if (!open && !strcasecmp(id, last)) open = id;
+                if (!first && strlen(id) == 32) first = id;
             }
-            str_copy(m->switch_user, sizeof m->switch_user, open ? open : first ? first : "");
+            str_copy(m->switch_user, sizeof m->switch_user, first ? first : "");
         } else {
+            /* ProsperoEden's: "first" is the user made the first time it ran,
+             * the one that's been playing. "current" follows whichever PS5
+             * account played last: another player's saves never sync. */
             str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
         }
         cJSON_Delete(cfg);
@@ -790,7 +789,8 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
     cJSON *own = read_json(path);
     const cJSON *u;
     cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(own, "profiles"))
-        if (!strcmp(jget_str(u, "profile", ""), m->switch_user) && jget_str(u, "url", "")[0]) {
+        /* Its sync runs only with both a server type and a url. */
+        if (!strcmp(jget_str(u, "profile", ""), m->switch_user) && jget_str(u, "type", "")[0] && jget_str(u, "url", "")[0]) {
             m->sync_saves = m->base_sync_saves = 0;
             snprintf(m->off_note, sizeof m->off_note, "%s syncs this user's saves itself.", m->profile_name);
             str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
@@ -887,13 +887,37 @@ static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const 
     }
 }
 
+/* The folder an emulator's own file says one of o's keys is in ("named_in":
+ * {"user_dir": {"file": "{root}/storage.txt", "format": "line", "key": "/"}}),
+ * read as the catalog's vars read a setting (cfgvars_lookup, "ini" unless
+ * said). Only a full path counts: no file, no such line or a relative path
+ * leaves the key as it is. 1 when named. */
+static int named_dir(const cJSON *o, const char *key, const char *const *vars, char *out, size_t n) {
+    const cJSON *spec = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(o, "named_in"), key);
+    if (!cJSON_IsObject(spec)) return 0;
+    char file[PATH_MAX_LEN], val[PATH_MAX_LEN];
+    str_template(file, sizeof file, jstr(spec, NULL, "file", ""), vars);
+    char *txt = file[0] == '/' ? read_file(file, NULL) : NULL;
+    const int have = txt && cfgvars_lookup(txt, jstr(spec, NULL, "format", "ini"), jstr(spec, NULL, "section", ""),
+                                           jstr(spec, NULL, "key", ""), val, sizeof val) && val[0] == '/';
+    free(txt);
+    if (!have) return 0;
+    cfgvars_normalize(val);
+    str_copy(out, n, val);
+    return 1;
+}
+
 /* Where an emulator (or one of its systems) keeps its own files: the folder
- * of "user_dir" with "user_dir_has" in it, else the first that exists, else
- * the last. PS5-ECAM 5.1 marks each system it moved out of /data/ps5cemu
- * (when the user says yes, and not for one that couldn't move), and leaves
- * empty folders behind for others. 1 when the mark picked it. */
+ * its own file names ("named_in": OGBox's storage.txt), there or not, as the
+ * emulator only looks there; else the folder of "user_dir" with
+ * "user_dir_has" in it, else the first that exists, else the last. PS5-ECAM
+ * 5.1 marks each system it moved out of /data/ps5cemu (when the user says
+ * yes, and not for one that couldn't move), and leaves empty folders behind
+ * for others. 1 when the mark (or the file, naming a folder that's there)
+ * picked it. */
 static int pick_user_dir(char *out, size_t n, const cJSON *o, const char *root) {
     const char *uvars[] = {"root", root, NULL};
+    if (named_dir(o, "user_dir", uvars, out, n)) return dir_exists(out);
     const char *has = jstr(o, NULL, "user_dir_has", "");
     char list[PATH_MAX_LEN], probe[PATH_MAX_LEN], there[PATH_MAX_LEN] = "", *save = NULL;
     str_template(list, sizeof list, jstr(o, NULL, "user_dir", "{root}"), uvars);
@@ -1304,6 +1328,10 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             /* {game_slug} is {game_id}: the folder is found however it's spelled (bundle.h). */
             const char *bvars[] = {"user_dir", sys_dir, "game_slug", "{game_id}", NULL};
             str_template(m->bundle_dirs, sizeof m->bundle_dirs, jstr(p, e, "bundle_dirs", ""), bvars);
+            /* Or wherever the emulator's own file moved them (OGBox's boot.txt, "hdd="). */
+            const char *nvars[] = {"root", root, "user_dir", sys_dir, NULL};
+            if (!named_dir(e, "bundle_dirs", nvars, m->bundle_dirs, sizeof m->bundle_dirs))
+                named_dir(p, "bundle_dirs", nvars, m->bundle_dirs, sizeof m->bundle_dirs);
 
             str_copy(m->save_exts, sizeof m->save_exts, jstr(p, e, "save_exts", ".srm,.sav"));
             str_copy(m->state_exts, sizeof m->state_exts, jstr(p, e, "state_exts", ".state*"));
@@ -1374,15 +1402,19 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             profile_card_dir(m, card_dir, sizeof card_dir);
             cvars[9] = card_dir;
             str_template(m->memcards, sizeof m->memcards, card_str(p, e, "memcards", ""), cvars);
+            m->memcards_closed = cJSON_IsTrue(card_setting(p, e, "memcards_closed"));
             str_template(m->game_ids, sizeof m->game_ids, jstr(p, e, "game_ids", ""), vars);
             str_copy(m->disc_id, sizeof m->disc_id, jstr(p, e, "disc_id", ""));
             m->extra = profile_lists(p, "extra", profiles_system_key(e));
             m->twin = jbool(e, NULL, "twin", 0);
-            m->apart = m->twin && jbool(e, NULL, "apart", 0);
+            m->apart = jbool(e, NULL, "apart", 0);
             /* How it reads its games was checked on the console: the preset's
              * call, as its cards are, never a saved copy's. */
             const cJSON *mg = card_setting(p, e, "mount_games");
-            m->mount_games = cJSON_IsTrue(mg) ? 1 : cJSON_IsString(mg) && !strcmp(mg->valuestring, "data") ? 2 : 0;
+            m->mount_games = cJSON_IsTrue(mg)                                       ? 1
+                             : cJSON_IsString(mg) && !strcmp(mg->valuestring, "data")  ? 2
+                             : cJSON_IsString(mg) && !strcmp(mg->valuestring, "finds") ? 3
+                                                                                       : 0;
             /* RetroArch reads its folders through its app folder (":/content",
              * ":/savefiles" in retroarch.cfg): an extra takes mounts there. */
             if (!mg && jstr(p, NULL, "retroarch_cfg", NULL)) m->mount_games = 1;
@@ -1396,8 +1428,12 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             m->sync_off = !strcmp(mode, "off");
             m->sync_states = !m->sync_off && strcmp(mode, "saves") != 0;
             if (m->sync_off) m->sync_saves = m->base_sync_saves = 0;
+            /* A system with no saves at all: the preset's word too, and no reason to give. */
+            const cJSON *none = catalog_setting(p, e, "no_saves", &in_catalog);
+            m->no_saves = in_catalog ? cJSON_IsTrue(none) : jbool(p, e, "no_saves", 0);
+            if (m->no_saves) m->sync_saves = m->base_sync_saves = 0;
             /* Why the preset turns them off, for the user ("sync_note"). */
-            if (!m->sync_saves && !m->sync_off) {
+            if (!m->sync_saves && !m->sync_off && !m->no_saves) {
                 const cJSON *why = catalog_setting(p, e, "sync_note", &in_catalog);
                 str_copy(m->off_note, sizeof m->off_note, cJSON_IsString(why) ? why->valuestring : jstr(p, e, "sync_note", ""));
             }

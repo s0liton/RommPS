@@ -43,7 +43,10 @@
  *    "auto_card": "PS5/CardPerGame"             or: the emulator gives each game its own card
  *                                               while this setting isn't false (Crux2), named
  *    "game_db": "{root}/resources/GameIndex.yaml"}  as ps2card_db_card says
- * "memcards" can name the card folder as {card_dir}.
+ * "memcards" can name the card folder as {card_dir}. "memcards_closed": true
+ * syncs them only while the emulator is closed, either way: for one that
+ * keeps its card mapped while it runs and writes it back when it likes
+ * (YmirPS5's backup.bin), so the file is never whole until it quits.
  * A platform entry can override any profile key. "sync_requires_option"
  * ({"key", "value", "default", "hint"}) turns save sync on only while a core
  * option has that value. Paths can use {root}, {platform}, {rom_dir} and {data},
@@ -51,7 +54,12 @@
  * for an emulator that keeps its files elsewhere when a folder is there
  * (Crux2: "/data/crux2,{root}"). With "user_dir_has", the one with that in it
  * comes first (PS5-ECAM's ".ecam-separated-v2", in each system folder it moved
- * to). A platform entry's own "user_dir" is that system's.
+ * to). A platform entry's own "user_dir" is that system's. "named_in" takes
+ * "user_dir" or "bundle_dirs" from a file of the emulator's own, read as the
+ * catalog's vars read one ({"file", "format", "section", "key"}): OGBox's
+ * storage.txt names its data folder on the first line starting with "/", and
+ * its boot.txt can move the hard disk ("hdd="). A full path there wins over
+ * the key's own value; anything else leaves it.
  *
  * A system is named by the first slug of its platform entry ("psx", "genesis";
  * the first slugs of detect.c's DB_MAP). When several emulators play one, the
@@ -83,7 +91,12 @@
  * (firmware.h).
  *
  * "sync" is the user's choice for the emulator: "all" (saves and states, the
- * default), "saves" (no states) or "off" (games only). */
+ * default), "saves" (no states) or "off" (games only).
+ *
+ * "no_saves" (a preset's, on a platform entry or the profile) says the system
+ * itself keeps no saves, an Atari 2600 or a ZX Spectrum: nothing of its syncs,
+ * and the UI says so instead of offering save sync. Not for saves that exist
+ * and don't sync yet: that is "sync_saves": false, with a "sync_note". */
 #ifndef ROMM_PROFILES_H
 #define ROMM_PROFILES_H
 
@@ -161,7 +174,9 @@ typedef struct {
     int twin;
     /* A twin whose saves are a kind of their own ("apart" in its core's rule:
      * MAME's NVRAM folders): they sync in a slot of their own,
-     * "<slot>-<emulator>", never meeting the entry's .srm in one. */
+     * "<slot>-<emulator>", never meeting the entry's .srm in one. Also an
+     * emulator whose saves (save layouts only) no other one loads, "apart":
+     * true in its platform entry: OGBox's Xbox saves, "autosave-ogbox". */
     int apart;
     /* Mupen64Plus standalone's own N64 save files ("n64_split_dir"), and its
      * game database ("n64_ini"), for the names it gives them: the save the
@@ -187,7 +202,9 @@ typedef struct {
      * a mount in its sandbox (plat_mounts_set) instead of copies:
      * rom_dir is then the main emulator's folder, own_rom_dir its own, and
      * mount_title and mount_into say where the mount goes. mount_note says
-     * why one that could have a mount has copies instead. */
+     * why one that could have a mount has copies instead. 3 ("finds"): it
+     * looks for games all over /data itself (PSGopher, OGBox) and finds the
+     * main one's where they are: no copies, no mount. */
     int mount_games;
     int mount_blocked; /* games of its own in its folder, the only thing in the way (library.c moves RomM's to the main one) */
     char own_rom_dir[PATH_MAX_LEN];
@@ -202,6 +219,7 @@ typedef struct {
     /* Memory cards every game shares ("memcards": "{root}/Mcd001.ps2,..."),
      * backed up to RomM's memory cards (memcard.h). */
     char memcards[512];
+    int memcards_closed; /* "memcards_closed": they sync only while the emulator is closed */
     /* A front end's list of its games' ids ("game_ids": "{root}/data/game-ids.txt",
      * "<path>\t<id>" lines; PSFlyCast's), read before the disc: {game_id}. */
     char game_ids[PATH_MAX_LEN];
@@ -220,6 +238,7 @@ typedef struct {
     char cards_method[12];
     int cards_active;
     int sync_saves;
+    int no_saves;      /* 1: the system keeps no saves at all ("no_saves"): nothing to sync, and nothing missing */
     int sync_states;   /* 0: the user turned states off for this emulator */
     int sync_off;      /* 1: the user turned save sync off for this emulator */
     /* RetroArch folder rules, [0] for saves and [1] for states:

@@ -95,6 +95,18 @@ int main(void) {
     CHECK(GOT(mame, "space", NULL, "rompath", "/e/roms/arcade;/e/bios"));
     CHECK(GOT(mame, "space", NULL, "homepath", "$HOME/.mame"));
 
+    /* OGBox's storage.txt: comments, then its data folder, the first line
+     * starting with "/". A comment naming a folder doesn't count. */
+    const char *storage = "# OGBox's data folder: the Xbox hard disk, the caches, the covers, the screenshots.\n"
+                          "# Chosen at OGBox's first start; change it in Settings > Storage, which moves the data too.\n"
+                          "/data/ogbox\n";
+    CHECK(GOT(storage, "line", NULL, "/", "/data/ogbox"));
+    CHECK(GOT("\xEF\xBB\xBF# was /data/ogbox\r\n\r\n/mnt/ext1/ogbox data \r\n/data/second\n", "line", NULL, "/", "/mnt/ext1/ogbox data"));
+    CHECK(GOT("#\n/mnt/usb0/ogbox", "line", "ignored", "/", "/mnt/usb0/ogbox")); /* no newline at the end */
+    CHECK(MISSING("# nothing chosen yet\n data/ogbox\n", "line", NULL, "/"));        /* not at the line's start */
+    CHECK(MISSING("", "line", NULL, "/"));
+    CHECK(MISSING(storage, "lines", NULL, "/")); /* a format it doesn't know */
+
     char p[256];
     strcpy(p, "/a/b/../c//./d/");
     cfgvars_normalize(p);

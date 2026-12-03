@@ -15,6 +15,7 @@ typedef struct {
     char romm_device_name[64]; /* the name RomM has for the device, last we told it */
     char client_device_identifier[40]; /* sent when pairing */
     char username[64];
+    char user_id[24]; /* RomM's id for that user, which a rename leaves alone; "" on a pairing from before it was kept */
     int tls_verify;
     char client_cert[256];          /* mTLS .p12, relative to the data folder (or absolute); "" for none */
     char client_cert_password[256]; /* its password, kept like the token */

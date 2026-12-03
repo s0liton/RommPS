@@ -1,15 +1,16 @@
 #include "n64.h"
 
-#include <ctype.h>
 #include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "md5.h"
 #include "n64_save.h" /* sigil: the regions, and the .srm in and out */
 #include "util.h"
+#include "zip.h"
 
 /* The files, by region: .mpk holds the four paks, one after another. */
 static const char *const EXTS[] = {".eep", ".sra", ".fla", ".mpk"};
@@ -125,56 +126,184 @@ static void sha256_final(sha256_ctx *c, unsigned char out[32]) {
         for (int k = 0; k < 4; k++) out[i * 4 + k] = (unsigned char)(c->h[i] >> (24 - k * 8));
 }
 
-/* Whether n bytes are valid UTF-8 (Rust's from_utf8, which gopher64 reads the header name with). */
+/* The UTF-8 sequence at s (n bytes left, n > 0) as Rust reads them: Unicode's
+ * well-formed ranges, so no overlongs (C0, C1, E0 80-9F, F0 80-8F), no
+ * surrogates (ED A0-BF), nothing past U+10FFFF (F4 90-BF, F5-FF). Its length
+ * and *ok 1; for a bad one *ok 0 and the bytes from_utf8_lossy turns into one
+ * U+FFFD (the lead and the continuation bytes that still fit). */
+static size_t utf8_seq(const unsigned char *s, size_t n, int *ok) {
+    const unsigned char c = s[0];
+    unsigned char lo = 0x80, hi = 0xBF;
+    size_t need;
+    *ok = c < 0x80;
+    if (c < 0x80) return 1;
+    if (c >= 0xC2 && c <= 0xDF) need = 2;
+    else if (c >= 0xE0 && c <= 0xEF) need = 3, lo = c == 0xE0 ? 0xA0 : 0x80, hi = c == 0xED ? 0x9F : 0xBF;
+    else if (c >= 0xF0 && c <= 0xF4) need = 4, lo = c == 0xF0 ? 0x90 : 0x80, hi = c == 0xF4 ? 0x8F : 0xBF;
+    else return 1;
+    if (n < 2 || s[1] < lo || s[1] > hi) return 1;
+    for (size_t k = 2; k < need; k++)
+        if (k >= n || (s[k] & 0xC0) != 0x80) return k;
+    *ok = 1;
+    return need;
+}
+
+/* Rust's str::from_utf8: whether n bytes are UTF-8. */
 static int utf8_ok(const unsigned char *s, size_t n) {
+    int ok = 1;
+    for (size_t i = 0; i < n && ok;) i += utf8_seq(s + i, n - i, &ok);
+    return ok;
+}
+
+/* Rust's String::from_utf8_lossy, into out (3 bytes in can be 9 out): a
+ * U+FFFD for each bad sequence, as utf8_seq cuts them. */
+static void utf8_lossy(const unsigned char *s, size_t n, char *out, size_t size) {
+    size_t o = 0;
     for (size_t i = 0; i < n;) {
-        const unsigned char c = s[i];
-        size_t more;
-        if (c < 0x80) more = 0;
-        else if (c >= 0xC2 && c <= 0xDF) more = 1;
-        else if ((c & 0xF0) == 0xE0) more = 2;
-        else if (c >= 0xF0 && c <= 0xF4) more = 3;
-        else return 0;
-        if (i + more >= n && more) return 0;
-        for (size_t k = 1; k <= more; k++)
-            if ((s[i + k] & 0xC0) != 0x80) return 0;
-        i += more + 1;
+        int ok;
+        const size_t l = utf8_seq(s + i, n - i, &ok);
+        const char *from = ok ? (const char *)s + i : "\xEF\xBF\xBD";
+        const size_t fl = ok ? l : 3;
+        if (o + fl < size) memcpy(out + o, from, fl), o += fl;
+        i += l;
     }
-    return 1;
+    if (size) out[o] = 0;
+}
+
+/* Rust's Path::extension of a name's last part, into ext: the text after the
+ * last dot, none for "name" or ".name". */
+static void rust_ext(const char *part, size_t pl, char *ext, size_t size) {
+    ext[0] = 0;
+    const char *dot = NULL;
+    for (size_t i = 0; i < pl; i++)
+        if (part[i] == '.') dot = part + i;
+    if (!dot || dot == part || (pl == 2 && part[0] == '.' && part[1] == '.')) return;
+    snprintf(ext, size, "%.*s", (int)(pl - (size_t)(dot + 1 - part)), dot + 1);
+}
+
+/* What gopher64 takes out of a .zip: the first entry whose extension is one
+ * of its ROM ones, as written (case and all). Its name goes through the zip
+ * crate's enclosed_name first, which splits at "/" and "\", drops ".",
+ * steps back for "..", and fails on a NUL, a climb out of the zip or a drive
+ * ("c:") past the first part: gopher64 unwraps that and stops there, so -1. */
+static int g64_rom_entry(const char *name, size_t nl) {
+    static const char *const EXT[] = {"n64", "v64", "z64", "bin", "N64", "V64", "Z64", "BIN"};
+    if (memchr(name, 0, nl)) return -1;
+    size_t *at = malloc((nl / 2 + 2) * sizeof *at * 2), depth = 0;
+    if (!at) return -1;
+    for (size_t i = 0; i < nl;) {
+        size_t e = i;
+        while (e < nl && name[e] != '/' && name[e] != '\\') e++;
+        size_t b = i;
+        while (e - b >= 2 && ((name[b] | 0x20) >= 'a' && (name[b] | 0x20) <= 'z') && name[b + 1] == ':') b += 2;
+        if (b > i && depth) {
+            free(at);
+            return -1;
+        }
+        const size_t l = e - b;
+        if (l == 2 && name[b] == '.' && name[b + 1] == '.') {
+            if (!depth) {
+                free(at);
+                return -1;
+            }
+            depth--;
+        } else if (l && !(l == 1 && name[b] == '.')) {
+            at[depth * 2] = b;
+            at[depth * 2 + 1] = l;
+            depth++;
+        }
+        i = e + 1;
+    }
+    char ext[8] = "";
+    if (depth) rust_ext(name + at[depth * 2 - 2], at[depth * 2 - 1], ext, sizeof ext);
+    free(at);
+    for (size_t i = 0; i < sizeof EXT / sizeof *EXT; i++)
+        if (!strcmp(ext, EXT[i])) return 1;
+    return 0;
+}
+
+/* The ROM as it comes, hashed in .z64 order a buffer at a time. */
+typedef struct {
+    sha256_ctx sha;
+    unsigned char *buf, head[0x40];
+    size_t fill, total;
+    int order; /* -2 until the first buffer, -1 not a ROM */
+} g64_rom;
+
+#define G64_BUF (1 << 16)
+
+static int g64_flush(g64_rom *g) {
+    if (g->order == -2 && (g->fill < sizeof g->head || (g->order = rom_order(g->buf)) < 0)) g->order = -1;
+    /* gopher64 turns .v64 and .n64 dumps around a whole word at a time and
+     * stops on one that ends part way through a word. */
+    if (g->order < 0 || (g->order && g->fill % (size_t)g->order)) return g->order = -1;
+    to_z64(g->buf, g->fill, g->order);
+    if (!g->total) memcpy(g->head, g->buf, sizeof g->head);
+    sha256_update(&g->sha, g->buf, g->fill);
+    g->total += g->fill;
+    g->fill = 0;
+    return 0;
+}
+
+static int g64_put(void *ctx, const unsigned char *p, size_t n) {
+    g64_rom *g = ctx;
+    while (n) {
+        const size_t take = G64_BUF - g->fill < n ? G64_BUF - g->fill : n;
+        memcpy(g->buf + g->fill, p, take);
+        g->fill += take;
+        p += take;
+        n -= take;
+        if (g->fill == G64_BUF && g64_flush(g) != 0) return -1;
+    }
+    return 0;
 }
 
 int n64_gopher_name(const char *rom, char *out, size_t n) {
-    FILE *fp = fopen(rom, "rb");
-    if (!fp) return -1;
-    unsigned char *buf = malloc(1 << 16), head[0x40], sum[32];
-    sha256_ctx ctx;
-    sha256_init(&ctx);
-    int order = -2;
-    size_t got, at = 0;
-    while (buf && (got = fread(buf, 1, 1 << 16, fp)) > 0) {
-        if (order == -2 && (got < sizeof head || (order = rom_order(buf)) < 0)) break;
-        to_z64(buf, got, order);
-        if (!at) memcpy(head, buf, sizeof head);
-        at += got;
-        sha256_update(&ctx, buf, got);
+    g64_rom g = {.order = -2, .buf = malloc(G64_BUF)};
+    if (!g.buf) return -1;
+    sha256_init(&g.sha);
+    /* A .zip (by its extension, any case) is the first ROM in it; a .7z
+     * isn't read here. */
+    const char *base = path_basename(rom);
+    char ext[8];
+    rust_ext(base, strlen(base), ext, sizeof ext);
+    int rc = -1;
+    if (!strcasecmp(ext, "zip")) {
+        rc = zip_stream_first(rom, g64_rom_entry, g64_put, &g);
+    } else if (strcasecmp(ext, "7z") != 0) {
+        FILE *fp = fopen(rom, "rb");
+        size_t got;
+        rc = fp ? 0 : -1;
+        while (fp && rc == 0 && (got = fread(g.buf + g.fill, 1, G64_BUF - g.fill, fp)) > 0)
+            if ((g.fill += got) == G64_BUF) rc = g64_flush(&g);
+        if (fp && ferror(fp)) rc = -1;
+        if (fp) fclose(fp);
     }
-    fclose(fp);
-    free(buf);
-    if (order < 0) return -1;
-    sha256_final(&ctx, sum);
-    /* The header's name, only [a-zA-Z0-9_ -] kept, trimmed; else the game id
-     * at 0x3B ("UNK" with a NUL in it). */
+    if (rc == 0 && (g.fill || !g.total)) rc = g64_flush(&g);
+    free(g.buf);
+    if (rc != 0) return -1;
+    unsigned char sum[32];
+    sha256_final(&g.sha, sum);
+    const unsigned char *head = g.head;
+    /* The header's name, only [a-zA-Z0-9_ -] kept (ASCII, whatever the
+     * locale), trimmed; nothing when it isn't UTF-8. */
     char name[24] = "";
     size_t k = 0;
     if (utf8_ok(head + 0x20, 20))
-        for (int i = 0x20; i < 0x34; i++)
-            if (isalnum(head[i]) || head[i] == '_' || head[i] == ' ' || head[i] == '-') name[k++] = (char)head[i];
+        for (int i = 0x20; i < 0x34; i++) {
+            const unsigned char c = head[i];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == ' ' || c == '-')
+                name[k++] = (char)c;
+        }
     name[k] = 0;
     while (k && name[k - 1] == ' ') name[--k] = 0;
     const char *prefix = name + strspn(name, " ");
+    /* Else the game id at 0x3B, from_utf8_lossy (PSGopher; gopher64 itself
+     * won't start a game whose id isn't UTF-8), "UNK" with a NUL in it, the
+     * rest kept as it is. */
     if (!*prefix) {
         if (memchr(head + 0x3B, 0, 3)) snprintf(name, sizeof name, "UNK");
-        else snprintf(name, sizeof name, "%.3s", (const char *)head + 0x3B);
+        else utf8_lossy(head + 0x3B, 3, name, sizeof name);
         prefix = name;
     }
     int o = snprintf(out, n, "%s-", prefix);
@@ -288,7 +417,20 @@ static time_t files_mtime(const char *dir, const char *name) {
     return newest;
 }
 
-int n64_fold(const char *dir, const char *name, const char *shadow) {
+/* gopher64 keeps SRAM and flash as the console has them; mupen64plus, and
+ * so the .srm, keeps each 32-bit word of both turned around. EEPROM and the
+ * paks are the same bytes in both. */
+static void words_around(uint8_t *d, size_t len) {
+    for (size_t i = 0; i + 4 <= len; i += 4) {
+        const uint8_t a = d[i], b = d[i + 1];
+        d[i] = d[i + 3];
+        d[i + 1] = d[i + 2];
+        d[i + 2] = b;
+        d[i + 3] = a;
+    }
+}
+
+int n64_fold(const char *dir, const char *name, const char *shadow, int console_order) {
     const time_t files = files_mtime(dir, name), had = file_mtime(shadow);
     if (!files || files <= had) return 0;
     n64_save *s = calloc(1, sizeof *s);
@@ -306,8 +448,10 @@ int n64_fold(const char *dir, const char *name, const char *shadow) {
             if (i == 3) /* the paks, one after another */
                 for (size_t k = 0; k < N64_PAKS && len >= (k + 1) * N64_PAK_SIZE; k++)
                     n64_take(s, N64_PAK1 + (int)k, (const uint8_t *)data + k * N64_PAK_SIZE, N64_PAK_SIZE);
-            else
+            else {
+                if ((i == 1 || i == 2) && console_order) words_around((uint8_t *)data, len);
                 n64_take(s, i == 0 ? N64_EEPROM : i == 1 ? N64_SRAM : N64_FLASH, (const uint8_t *)data, len);
+            }
             free(data);
         }
         n64_give_blob(s, (const uint8_t *)old, old_len, blob);
@@ -332,7 +476,7 @@ static int put(const char *dir, const char *name, const char *ext, const uint8_t
     return 0;
 }
 
-int n64_unfold(const char *dir, const char *name, const char *shadow, int force) {
+int n64_unfold(const char *dir, const char *name, const char *shadow, int force, int console_order) {
     const time_t had = file_mtime(shadow);
     if (!had || (!force && files_mtime(dir, name) >= had)) return 0;
     size_t len = 0;
@@ -348,6 +492,7 @@ int n64_unfold(const char *dir, const char *name, const char *shadow, int force)
         for (size_t i = 0; i < sizeof ONE / sizeof *ONE && rc == 0; i++) {
             if (!s->present[ONE[i].region]) continue;
             const size_t n = n64_give(s, ONE[i].region, buf);
+            if ((ONE[i].region == N64_SRAM || ONE[i].region == N64_FLASH) && console_order) words_around(buf, n);
             rc = put(dir, name, ONE[i].ext, buf, n, had);
             wrote += rc == 0;
         }

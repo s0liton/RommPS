@@ -289,6 +289,29 @@ void romm_update_device_name(void) {
     config_unlock();
 }
 
+void romm_user_id(const cJSON *j, const char *key, char *out, size_t n) {
+    double id = jget_num(j, key, 0);
+    if (id > 0) snprintf(out, n, "%.0f", id);
+    else if (n) out[0] = 0;
+}
+
+void romm_update_user_id(void) {
+    char id[sizeof g_cfg.user_id];
+    config_lock();
+    int known = g_cfg.user_id[0] != 0;
+    config_unlock();
+    if (known) return;
+    long st = 0;
+    cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
+    romm_user_id(me, "id", id, sizeof id);
+    cJSON_Delete(me);
+    if (st != 200 || !id[0]) return;
+    config_lock();
+    str_copy(g_cfg.user_id, sizeof g_cfg.user_id, id);
+    config_save();
+    config_unlock();
+}
+
 int romm_register_device(const char *base, const char *token, char *device_id, int dn) {
     char auth[300], ip[64] = "";
     snprintf(auth, sizeof auth, "Bearer %s", token);

@@ -15,10 +15,13 @@
  *           a section there is the bare name on its line.
  *   "xml"   <key>value</key>; key may be a path of elements ("content/mlc_path").
  *   "space" key value, whitespace between (MAME's mame.ini).
- * section may be NULL or "": the first key with that name anywhere. A quoted
- * value is what's between its quotes, whatever follows; in toml and yaml an
- * unquoted one ends at a '#' after a space (a comment). 1 if found (the value
- * may be empty), 0 if not. */
+ *   "line"  the first line that starts with key, all of it but the spaces
+ *           at its end: "/" in OGBox's storage.txt, where the comments come
+ *           first and the folder is the first line starting with "/".
+ * section may be NULL or "": the first key with that name anywhere ("line"
+ * has none). A quoted value is what's between its quotes, whatever follows;
+ * in toml and yaml an unquoted one ends at a '#' after a space (a comment).
+ * 1 if found (the value may be empty), 0 if not. */
 int cfgvars_lookup(const char *text, const char *format, const char *section, const char *key, char *out, size_t n);
 
 /* path with "." and ".." taken out, slashes not doubled and none at the end

@@ -30,6 +30,13 @@ class SettingsPage
         emulators_asked_ = false;
         return asked;
     }
+    // True once after Update Server Connection was chosen: the screen opens the address.
+    bool take_server_request()
+    {
+        const bool asked = server_asked_;
+        server_asked_ = false;
+        return asked;
+    }
     // The Codec call behind the author's portrait; the screen draws it over everything.
     CodecCall &call() { return call_; }
     const CodecCall &call() const { return call_; }
@@ -52,6 +59,7 @@ class SettingsPage
         kCovers,
         kUpdate,
         kEmulators,
+        kMove,
         kSetup,
         kForget,
         kDiagnostics,
@@ -64,6 +72,7 @@ class SettingsPage
     RowList list_;
     bool on_credits_ = false;
     bool emulators_asked_ = false; // the focus is on the author's portrait, below the rows
+    bool server_asked_ = false;
     CodecCall call_;
     // The diagnostic bundle: 0 not asked, 1 being made, 2 saved (where_), 3 failed.
     int diag_ = 0;

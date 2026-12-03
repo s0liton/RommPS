@@ -245,6 +245,7 @@ struct Status
     bool known = false;     // an answer arrived at least once
     bool reachable = false; // the payload answered the last time
     bool paired = false, setup_complete = false;
+    bool busy = false; // syncing, or a download queued or running: the server's address stays as it is meanwhile
     std::string version, server, user, ip, error;
     std::string server_trouble; // RomM isn't answering: what the payload says, "" while it does
     int port = 8780;
@@ -317,7 +318,7 @@ class App
 #ifdef ROMMPS_PAYLOAD_VERSION
     static constexpr const char *kMinPayload = ROMMPS_PAYLOAD_VERSION;
 #else
-    static constexpr const char *kMinPayload = "1.4.4";
+    static constexpr const char *kMinPayload = "1.4.5";
 #endif
     bool payload_too_old() const;
     void start_payload(); // sends the payload to the HEN's loader
@@ -432,6 +433,11 @@ class App
     // Pairing: asks RomM for a code to approve (status().pairing follows it).
     void pair_start(const std::string &server_url, bool tls_verify);
     void pair_forget();
+    // The same RomM server at another address: the pairing moves there
+    // (/api/server/move), or the answer says why not (409: another server,
+    // 423: syncing or downloading, as kMoveBusy says before it's even asked).
+    static constexpr const char *kMoveBusy = "Syncing or downloading right now. Try again when it's done.";
+    void server_move(const std::string &server_url, bool tls_verify, Api::Callback done);
     // Background syncs wait until the setup is finished again.
     void setup_restart();
     // Asks for the status now rather than at the next tick.

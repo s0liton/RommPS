@@ -9,7 +9,9 @@
 //   5. when to sync, then the first sync.
 //
 // The step follows the payload: unpaired is step 1 or 2, paired but not set
-// up is 3 onwards.
+// up is 3 onwards. Circle on step 3 goes back to step 1, for another server
+// or the same one at a new address: the same one keeps its pairing, another
+// is paired with.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
@@ -38,6 +40,9 @@ class SetupPage
     // Settings' Emulators: just this step, from the emulators set up now;
     // Save or Circle goes back to Settings.
     void edit_emulators();
+    // Settings' Update Server Connection: just the address, for the server
+    // paired with at a new one; Update or Circle goes back to Settings.
+    void edit_server();
     bool editing() const { return editing_; }
     void update(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app, float clock) const;
@@ -82,6 +87,7 @@ class SetupPage
         std::map<std::string, std::array<std::string, 3>> dirs;
         std::map<std::string, int> games; // games already in its folder, by system
         std::set<std::string> fixed; // "rom_dir", "save_dir", "state_dir"
+        std::set<std::string> no_saves; // its systems that keep no saves at all (the preset's "no_saves")
         bool ps2_game_saves = false; // RomM Sync gives each PS2 game its own card (PS5SX2: save_layout "ps2")
     };
     // What a row of the emulator step does.
@@ -126,6 +132,8 @@ class SetupPage
 
     void go(Step step);
     void follow_status(App &app);
+    // The address typed is tried as the paired server's new one.
+    void move_server(App &app);
     void update_server(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_emulators(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_preview(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
@@ -201,6 +209,7 @@ class SetupPage
     std::string url_;
     bool url_known_ = false;
     bool tls_verify_ = true;
+    bool changing_ = false; // paired, and back at steps 1-2 for another server
 
     // 3
     std::vector<Emulator> emulators_;

@@ -189,10 +189,20 @@ static void bundle_slot(const scan_ctx *c, const profile_map *m, char *out, size
     else str_copy(out, n, c->slot);
 }
 
-static int ignored_rom_file(const char *name, const profile_map *m) {
+/* Whether an emulator's saves can sit among the games in dir: its save folder
+ * is dir or inside it, or isn't one plain folder. Fceuxs5's FDS saves are
+ * .fds disks like the games, but in a folder of their own. */
+static int saves_among_games(const profile_map *m, const char *dir) {
+    if (!m->save_dir[0] || strchr(m->save_dir, '{')) return 1;
+    const size_t n = strlen(dir);
+    return !strncmp(m->save_dir, dir, n) && (m->save_dir[n] == 0 || m->save_dir[n] == '/');
+}
+
+static int ignored_rom_file(const char *name, const profile_map *m, const char *dir) {
     if (name[0] == '.') return 1;
     if (ext_in_list(name, IGNORED_EXTS)) return 1;
-    if (ext_in_list(name, m->save_exts) || ext_in_list(name, m->state_exts)) return 1;
+    if (ext_in_list(name, m->save_exts) && saves_among_games(m, dir)) return 1;
+    if (ext_in_list(name, m->state_exts)) return 1;
     return 0;
 }
 
@@ -787,7 +797,7 @@ static void scan_games_in(scan_ctx *c, const profile_map *m, const char *dir) {
      * PS1 games take minutes on a PS5 with a big library. */
     int changed = 0;
     while ((de = readdir(d))) {
-        if (ignored_rom_file(de->d_name, m)) continue;
+        if (ignored_rom_file(de->d_name, m, dir)) continue;
         char path[PATH_MAX_LEN];
         path_join(path, sizeof path, dir, de->d_name);
         int is_dir = dir_exists(path);
@@ -1155,11 +1165,28 @@ static void dsv_type(size_t n, uint32_t *type, uint32_t *addr) {
     *addr = n <= 512 ? 1 : n <= 65536 ? 2 : 3;
 }
 
+/* Fceuxs5 keeps a Famicom Disk System game's save as the whole disk, played
+ * instead of the game's own: a save another emulator made (a .sav of the
+ * changes) would be a broken disk there. Only a disk image goes in: 65500
+ * bytes a side, each starting with its "*NINTENDO-HVC*" block, after an
+ * optional 16-byte "FDS" header. */
+static int fds_disk_ok(const char *path, const char *dest) {
+    size_t len = 0;
+    unsigned char *b = (unsigned char *)read_file(path, &len);
+    size_t at = b && len >= 16 && !memcmp(b, "FDS\x1a", 4) ? 16 : 0;
+    int ok = b && len > at && (len - at) % 65500 == 0;
+    for (size_t side = at; ok && side < len; side += 65500) ok = b[side] == 0x01 && !memcmp(b + side + 1, "*NINTENDO-HVC*", 14);
+    if (b && !ok) LOGW("RomM's save for %s isn't a Famicom Disk System disk: not using it", dest ? path_basename(dest) : "a disk game");
+    free(b);
+    return ok;
+}
+
 /* A save made ready for an emulator keeping it in format: footer off (one
  * DeSmuME sent), and DeSmuME's put on for "nds-dsv": the one dest has when
  * the size matches, else one made for the size. In place; 0 when done or
  * nothing needed doing. */
 static int fit_save(const char *format, const char *path, const char *dest) {
+    if (!strcmp(format, "fds-disk")) return fds_disk_ok(path, dest) ? 0 : -1;
     if (strcmp(profiles_save_family(format), "nds-raw") != 0) return 0;
     size_t len = 0;
     char *b = read_file(path, &len);
@@ -1398,6 +1425,11 @@ static void scan_saves(scan_ctx *c) {
 
 static void nx_settle(const profile_map *maps, int n);
 
+/* How often the server's records were forgotten (a new pairing), and the
+ * count the last whole scan began at: until they agree, the games here are
+ * still being matched, and one not reached yet looks like it isn't here. */
+static int g_forgot, g_matched;
+
 static int scan_prepare(scan_ctx *c) {
     memset(c, 0, sizeof *c);
     g_nfresh = 0;
@@ -1422,8 +1454,16 @@ static int scan_prepare(scan_ctx *c) {
     cJSON_Delete(g_unmatched);
     g_unmatched = cJSON_CreateArray();
     state_unlock();
+    /* The records as they were forgotten last when the scan began: one that
+     * was under way when a pairing forgot them hasn't matched everything. */
+    const int forgot = __atomic_load_n(&g_forgot, __ATOMIC_RELAXED);
     for (int i = 0; i < c->nmaps; i++) scan_rom_dir(c, &c->maps[i]);
+    __atomic_store_n(&g_matched, forgot, __ATOMIC_RELAXED);
     return 0;
+}
+
+int sync_matching(void) {
+    return __atomic_load_n(&g_matched, __ATOMIC_RELAXED) != __atomic_load_n(&g_forgot, __ATOMIC_RELAXED);
 }
 
 static void scan_free(scan_ctx *c) {
@@ -1671,10 +1711,12 @@ static void ps2_cards_for(const local_rom *r, ps2_cards *out) {
 /* Whether the emulator is closed, so its cards, settings or hard disk can
  * change: none of its processes runs (a console resting with it open still
  * has them). */
-static int emulator_closed(const profile_map *m) {
-    const int alive = m->app_title[0] ? plat_app_alive(m->app_title) : -1;
+int sync_app_closed(const char *app_title) {
+    const int alive = app_title[0] ? plat_app_alive(app_title) : -1;
     return alive == 0 || (alive < 0 && !g_game_running);
 }
+
+static int emulator_closed(const profile_map *m) { return sync_app_closed(m->app_title); }
 
 /* One card per game: a game whose settings name no card for slot 1 gets its
  * own ("Tekken 5 (USA).ps2"), with its saves from the card it played on so
@@ -4581,6 +4623,7 @@ static void forget_server_records(void) {
     }
     cJSON_DeleteItemFromObjectCaseSensitive(state_section("server"), "upload_limit");
     cJSON_DeleteItemFromObjectCaseSensitive(state_section("server"), "upload_limit_at");
+    __atomic_add_fetch(&g_forgot, 1, __ATOMIC_RELAXED);
 }
 
 void sync_new_pairing(void) {
@@ -4592,6 +4635,36 @@ void sync_new_pairing(void) {
     state_save();
     state_unlock();
     LOGI("new pairing: the games are matched again");
+}
+
+/* Not while a sync runs: it would find the new address with the old id and
+ * take it for another server. */
+int sync_server_moved(const char *base, const char *username, const char *user_id) {
+    char was[sizeof g_cfg.server_url], name[sizeof g_cfg.username], uid[sizeof g_cfg.user_id], id[700];
+    if (pthread_mutex_trylock(&g_run_lock) != 0) return -2;
+    config_lock();
+    str_copy(was, sizeof was, g_cfg.server_url);
+    str_copy(name, sizeof name, g_cfg.username);
+    str_copy(uid, sizeof uid, g_cfg.user_id);
+    str_copy(g_cfg.server_url, sizeof g_cfg.server_url, base);
+    if (username[0]) str_copy(g_cfg.username, sizeof g_cfg.username, username);
+    if (user_id[0]) str_copy(g_cfg.user_id, sizeof g_cfg.user_id, user_id);
+    int rc = config_save() ? -1 : 0;
+    if (rc) {
+        str_copy(g_cfg.server_url, sizeof g_cfg.server_url, was);
+        str_copy(g_cfg.username, sizeof g_cfg.username, name);
+        str_copy(g_cfg.user_id, sizeof g_cfg.user_id, uid);
+    }
+    config_unlock();
+    if (!rc) {
+        server_id(id, sizeof id);
+        state_lock();
+        jset_str(state_section("server"), "id", id);
+        state_save();
+        state_unlock();
+    }
+    pthread_mutex_unlock(&g_run_lock);
+    return rc;
 }
 
 /* The same check at every sync, for a config changed some other way. A state
@@ -4612,12 +4685,14 @@ static void forget_other_server(void) {
 }
 
 /* gopher64's name for a game's save files (n64_gopher_name: a SHA-256 of
- * the whole ROM), kept in the state's roms entry while the file stays the same. */
+ * the whole ROM), kept in the state's roms entry while the file and the
+ * naming rules stay the same. */
 static int gopher_name(const local_rom *r, const char *file, char *out, size_t n) {
     const double size = (double)file_size(file), mtime = (double)file_mtime(file);
     state_lock();
     const cJSON *e = state_entry("roms", r->path);
-    const int fresh = e && jget_num(e, "g64_size", -1) == size && jget_num(e, "g64_mtime", -1) == mtime;
+    const int fresh = e && jget_num(e, "g64_size", -1) == size && jget_num(e, "g64_mtime", -1) == mtime &&
+                      jget_num(e, "g64_rules", 1) == N64_GOPHER_RULES;
     str_copy(out, n, fresh ? jget_str(e, "g64_name", "") : "");
     state_unlock();
     if (out[0]) return 0;
@@ -4628,9 +4703,25 @@ static int gopher_name(const local_rom *r, const char *file, char *out, size_t n
         jset_str(w, "g64_name", out);
         jset_num(w, "g64_size", size);
         jset_num(w, "g64_mtime", mtime);
+        jset_num(w, "g64_rules", N64_GOPHER_RULES);
     }
     state_unlock();
     return 0;
+}
+
+/* A .7z gopher64 plays but RommPS can't hash: said once a file, not every
+ * sync. 1 the first time for this file as it is. */
+static int seven_zip_news(const local_rom *r, const char *file) {
+    const double size = (double)file_size(file), mtime = (double)file_mtime(file);
+    state_lock();
+    cJSON *w = state_entry("roms", r->path);
+    const int news = w && (jget_num(w, "g64_7z_size", -1) != size || jget_num(w, "g64_7z_mtime", -1) != mtime);
+    if (news) {
+        jset_num(w, "g64_7z_size", size);
+        jset_num(w, "g64_7z_mtime", mtime);
+    }
+    state_unlock();
+    return news;
 }
 
 /* Mupen64Plus standalone's N64 saves (n64.h). A .srm newer than its
@@ -4646,7 +4737,11 @@ static void n64_split_pass(const scan_ctx *c) {
         if (game_file(r, file, sizeof file) != 0) continue;
         if (!strcmp(m->emulator, "gopher64")) {
             if (gopher_name(r, file, name, sizeof name) != 0) {
-                LOGD("%s: no name for its save (not an N64 ROM gopher64 reads)", path_basename(file));
+                if (str_ieq(path_ext(file), ".7z") && seven_zip_news(r, file))
+                    LOGI("not syncing %s saves for %s: it's a .7z file, and RommPS can't open .7z files to work out the save's name",
+                         emu_name(m), path_basename(file));
+                else
+                    LOGD("%s: no name for its save (not an N64 ROM gopher64 reads)", path_basename(file));
                 continue;
             }
         } else if (n64_mupen_name(m->n64_split_dir, m->n64_ini, file, r->n64_md5, name, sizeof name) != 0) {
@@ -4654,9 +4749,10 @@ static void n64_split_pass(const scan_ctx *c) {
             continue;
         }
         download_target(r, "", c->slot, c, shadow, sizeof shadow);
-        if (emulator_closed(m) && n64_unfold(m->n64_split_dir, name, shadow, is_fresh(shadow)) > 0)
+        const int console_order = !strcmp(m->emulator, "gopher64");
+        if (emulator_closed(m) && n64_unfold(m->n64_split_dir, name, shadow, is_fresh(shadow), console_order) > 0)
             LOGI("%s's save is in %s's files now (%s)", path_basename(file), emu_name(m), name);
-        if (!is_fresh(shadow) && n64_fold(m->n64_split_dir, name, shadow) > 0) LOGD("%s: %s's files joined into %s", name, emu_name(m), shadow);
+        if (!is_fresh(shadow) && n64_fold(m->n64_split_dir, name, shadow, console_order) > 0) LOGD("%s: %s's files joined into %s", name, emu_name(m), shadow);
     }
 }
 
@@ -4683,6 +4779,7 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         return;
     }
     romm_update_device_name();
+    romm_update_user_id();
     n64_split_pass(&c);
     share_saves(&c);
     scan_saves(&c);

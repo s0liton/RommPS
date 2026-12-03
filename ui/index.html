@@ -54,7 +54,7 @@ document.title = APP;
         <summary class="muted">Client certificate (mTLS)</summary>
         <div class="certBox" id="wzCert"></div>
       </details>
-      <div class="row" style="margin-top:14px"><button class="primary" id="pairStart">Continue</button></div>
+      <div class="row" style="margin-top:14px"><button id="wzBack1" style="display:none">Back</button><button class="primary" id="pairStart">Continue</button></div>
       <details style="margin-top:18px">
         <summary class="muted">Use a pairing code instead</summary>
         <label for="pcode">Pairing code from RomM (Profile, Client API Tokens)</label>
@@ -102,7 +102,7 @@ document.title = APP;
         </div></label>
         <p class="muted" id="ps2Hint"></p>
       </div>
-      <div class="row" style="margin-top:14px"><button id="wzEmusCancel" style="display:none">Cancel</button><button class="primary" id="wzEmus">Continue</button></div>
+      <div class="row" style="margin-top:14px"><button id="wzEmusCancel" style="display:none">Cancel</button><button id="wzServer">Change server</button><button class="primary" id="wzEmus">Continue</button></div>
     </div>
 
     <div class="wz" id="wz4">
@@ -243,7 +243,12 @@ document.title = APP;
   <div class="card">
     <h2>Server</h2>
     <p id="srvInfo"></p>
-    <div class="row"><button id="editEmus">Emulators</button><button id="rerunSetup">Run setup again</button><button class="danger" id="forget">Unpair</button></div>
+    <div class="row"><button id="moveOpen">Update Server Connection</button><button id="editEmus">Emulators</button><button id="rerunSetup">Run setup again</button><button class="danger" id="forget">Unpair</button></div>
+    <div id="moveBox" style="display:none">
+      <label for="moveSrv">This RomM server's new address</label>
+      <div class="row"><input id="moveSrv" autocomplete="off"><button class="primary" id="moveGo">Update</button><button id="moveCancel">Cancel</button></div>
+      <p class="err" id="moveErr"></p>
+    </div>
     <h3>Client certificate (mTLS)</h3>
     <div class="certBox" id="setCert"></div>
     <div id="pkgFeeds">
@@ -370,7 +375,7 @@ function api(method, path, body) {
   return fetch(path, opt).then(function (r) {
     var ct = r.headers.get("Content-Type") || "";
     var p = ct.indexOf("json") >= 0 ? r.json() : r.text();
-    return p.then(function (d) { if (!r.ok) throw new Error((d && d.error) || ("HTTP " + r.status)); return d; });
+    return p.then(function (d) { if (!r.ok) { var e = new Error((d && d.error) || ("HTTP " + r.status)); e.status = r.status; throw e; } return d; });
   });
 }
 function toast(msg, isErr) {
@@ -539,7 +544,10 @@ function renderQr(url) {
 }
 function wizardFromStatus(s) {
   var p = s.pairing || {};
-  if (!s.paired) {
+  // Another server asked for while paired: steps 1 and 2 as when unpaired,
+  // until RomM approves the new pairing (the old one stays until then).
+  if (!s.paired || (wz.step === 2 && p.status === "ok")) wzChanging(false);
+  if (!s.paired || wz.changing) {
     if (p.status === "pending") {
       $("pairCode").textContent = p.user_code; $("pairUrl").textContent = p.verification_url; renderQr(p.verification_url);
       if (wz.step !== 2) wzGo(2);
@@ -550,17 +558,32 @@ function wizardFromStatus(s) {
   }
   if (wz.step < 3) { toast(p.message || "Paired"); wzGo(3); }
 }
+function wzChanging(on) { wz.changing = on; $("wzBack1").style.display = on ? "" : "none"; }
+// Setting up again: back to the server's address, for a RomM that moved.
+$("wzServer").onclick = function () {
+  if (!$("srv").value) $("srv").value = state.status.server_url || "";
+  wzChanging(true); wzGo(1);
+};
+$("wzBack1").onclick = function () { wzChanging(false); wzGo(3); };
 // The certificate setting has to be in place before the server is first contacted.
 function saveTls() { return api("POST", "/api/config", { tls_verify: !$("wzInsecure").checked }); }
 $("pairStart").onclick = function () {
   $("pairErr").textContent = ""; $("pairStart").disabled = true;
-  saveTls().then(function () { return api("POST", "/api/pair/start", { server_url: $("srv").value }); }).then(function (p) {
-    $("pairStart").disabled = false; wizardFromStatus({ paired: false, pairing: p });
-  }).catch(function (e) { $("pairStart").disabled = false; $("pairErr").textContent = e.message; });
+  var pair = function () {
+    return saveTls().then(function () { return api("POST", "/api/pair/start", { server_url: $("srv").value }); }).then(function (p) {
+      wizardFromStatus({ paired: !!(state.status && state.status.paired), pairing: p });
+    });
+  };
+  // Setting up again: the paired server at a new address keeps its pairing;
+  // another server there (409, or a service too old to move: 404) is paired with.
+  (wz.changing ? api("POST", "/api/server/move", { server_url: $("srv").value, tls_verify: !$("wzInsecure").checked }).then(function () {
+    wzChanging(false); wz.loaded[3] = false; toast("Server address updated"); wzGo(3); poll();
+  }, function (e) { if (e.status !== 409 && e.status !== 404) throw e; return pair(); }) : pair())
+    .catch(function (e) { $("pairErr").textContent = e.message; }).then(function () { $("pairStart").disabled = false; });
 };
 $("pairCode2").onclick = function () {
   $("pairErr").textContent = "";
-  saveTls().then(function () { return api("POST", "/api/pair/code", { server_url: $("srv").value, code: $("pcode").value.trim() }); }).then(poll).catch(function (e) { $("pairErr").textContent = e.message; });
+  saveTls().then(function () { return api("POST", "/api/pair/code", { server_url: $("srv").value, code: $("pcode").value.trim() }); }).then(function () { wzChanging(false); poll(); }).catch(function (e) { $("pairErr").textContent = e.message; });
 };
 $("wzBack2").onclick = function () { api("POST", "/api/pair/forget").then(function () { wzGo(1); }); };
 
@@ -624,6 +647,9 @@ function emuCard(c) {
     return pill(p.dir, off(p) ? "off" : "ok");
   }).join("");
   var why = plats.filter(off).map(function (p) { return p.sync_note || prof.sync_note; }).filter(Boolean)[0];
+  // Systems that keep no saves at all (the preset's "no_saves"): said so, it isn't something missing here.
+  var none = plats.filter(function (p) { return p.no_saves === undefined ? prof.no_saves : p.no_saves; }).map(function (p) { return p.dir; });
+  if (none.length) why = (why ? why + " " : "") + (none.length === plats.length ? "" : none.join(", ") + ": ") + (none.length > 1 ? "These systems have no save files" : "This system has no save files");
   var on = wz.editing ? !!wz.current[c.root] : true;
   return '<div class="emu"><label class="head"><input type="checkbox" data-root="' + esc(c.root) + '"' + (on ? " checked" : "") + "><b>" + esc(c.name) + "</b>" +
     (c.title_id ? pill(c.title_id, "off") : "") + "</label>" +
@@ -631,7 +657,7 @@ function emuCard(c) {
     (c.cores.length ? '<div class="group"><small>Cores</small><div>' + c.cores.map(function (x) { return pill(x); }).join("") + "</div></div>" : "") +
     (plats.length ? '<div class="group"><small>Platforms</small><div>' + platPills +
       (why ? '<br><small class="muted">' + esc(why) + "</small>" : "") + "</div></div>" : "") +
-    ($("wzSaveSync").checked ? '<div class="group"><small>Save sync</small><div><select data-sync="' + esc(c.root) + '">' +
+    ($("wzSaveSync").checked && !(plats.length && none.length === plats.length) ? '<div class="group"><small>Save sync</small><div><select data-sync="' + esc(c.root) + '">' +
       [["all", "Saves and states"], ["saves", "Saves"], ["off", "Off"]].concat((wz.sync || {})[c.root] === "mixed" ? [["mixed", "Per platform"]] : []).map(function (o) {
         return '<option value="' + o[0] + '"' + (((wz.sync || {})[c.root] || "all") === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
       }).join("") + "</select></div></div>" : "") + "</div>";
@@ -982,12 +1008,12 @@ $("wzFinish").onclick = function () {
 // Settings' Emulators: just that step, from what's set up now, without pausing sync.
 $("editEmus").onclick = function () {
   wz.editing = true; wz.loaded[3] = false;
-  $("wzSteps").style.display = "none"; $("wzEmusCancel").style.display = ""; $("wzEmus").textContent = "Save";
+  $("wzSteps").style.display = "none"; $("wzEmusCancel").style.display = ""; $("wzServer").style.display = "none"; $("wzEmus").textContent = "Save";
   showTab("pair"); wzGo(3);
 };
 function endEmuEdit() {
   wz.editing = false; wz.loaded[3] = false; wz.current = {};
-  $("wzSteps").style.display = ""; $("wzEmusCancel").style.display = "none"; $("wzEmus").textContent = "Continue";
+  $("wzSteps").style.display = ""; $("wzEmusCancel").style.display = "none"; $("wzServer").style.display = ""; $("wzEmus").textContent = "Continue";
 }
 $("wzEmusCancel").onclick = function () { endEmuEdit(); showTab("settings"); };
 $("rerunSetup").onclick = function () {
@@ -1398,6 +1424,7 @@ function loadSettings() {
       // Saves that only sync as the emulator's shared memory cards (PS4SX2's).
       var shared = !m.save_dir && m.cards && m.cards.mode === "shared" && m.cards.active;
       var saves = shared ? pill("shared memory cards", "ok") + "<br><small class=muted>backed up to RomM as they are</small>"
+        : m.no_saves ? "<small class=muted>This system has no save files</small>"
         : !m.save_dir ? pill("not synced", "off") + (m.sync_note ? '<br><small class="warn">' + esc(m.sync_note) + "</small>" : "")
         : m.save_layout ? pill(layouts[m.save_layout] || m.save_layout, "ok") + "<br><small class=muted>synced as one " + (m.save_layout === "ps2" ? "card" : "zip") + " per game</small>"
         : "<code>" + esc(m.save_dir) + "</code>";
@@ -1539,6 +1566,18 @@ function installUpdate() {
 $("updCheck").onclick = function () { api("POST", "/api/update/check").then(function (u) { renderUpdate(u); watchUpdate(); }).catch(function (e) { toast(e.message, 1); }); };
 $("updAuto").onchange = function () { api("POST", "/api/config", { update_check: this.checked }).then(function () { toast("Saved"); }).catch(function (e) { toast(e.message, 1); }); };
 
+// The paired server at a new address: the pairing, games and saves stay.
+$("moveOpen").onclick = function () {
+  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
+  $("moveBox").style.display = ""; $("moveErr").textContent = ""; $("moveSrv").value = state.status.server_url || ""; $("moveSrv").focus(); };
+$("moveCancel").onclick = function () { $("moveBox").style.display = "none"; };
+$("moveGo").onclick = function () {
+  $("moveErr").textContent = ""; $("moveGo").disabled = true;
+  api("POST", "/api/server/move", { server_url: $("moveSrv").value }).then(function () {
+    $("moveBox").style.display = "none"; toast("Server address updated"); poll(); loadSettings();
+  }).catch(function (e) { $("moveErr").textContent = e.status === 409 ? e.message + ". Run setup again to pair with it." : e.message; })
+    .then(function () { $("moveGo").disabled = false; });
+};
 $("forget").onclick = function () { if (confirm("Unpair from this RomM server? Files on the " + HERE + " are kept.")) api("POST", "/api/pair/forget").then(function () { poll(); showTab("pair"); }); };
 
 // Collapsible settings cards, collapsed until opened. The choice sticks per browser.

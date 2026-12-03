@@ -1457,7 +1457,16 @@ static int enqueue(job_type type, int id, int disc, const char *name, const char
     return 0;
 }
 
+/* After a new pairing the games here are matched to RomM's again, which takes
+ * a while with many: one not reached yet looks like it isn't here, and would
+ * be downloaded over itself. */
+#define MATCHING_MSG "your games are still being matched, try again in a moment"
+
 int library_queue_rom(int rom_id, int disc, const char *name, const char *cover, char *err, int en) {
+    if (sync_matching()) {
+        snprintf(err, (size_t)en, MATCHING_MSG);
+        return -1;
+    }
     /* The name the client shows, so the download is named from the start;
      * RomM's own replaces it once the job runs. */
     char fallback[32];
@@ -1478,6 +1487,10 @@ int library_queue_rom(int rom_id, int disc, const char *name, const char *cover,
 
 int library_queue_scope(const library_scope *scope, int *queued, int *skipped, char *err, int en) {
     *queued = *skipped = 0;
+    if (sync_matching()) {
+        snprintf(err, (size_t)en, MATCHING_MSG);
+        return -1;
+    }
     /* Games of a platform nothing here plays would only fail in the queue. */
     cJSON *plats = library_platforms(err, en);
     if (!plats) return -1;

@@ -6,9 +6,12 @@
 #include "cJSON.h"
 
 /* 2: entries may have "vars" (settings read out of emulators' configs).
- * Format 1 files read the same; an older build takes no format 2 file, and
- * keeps its own catalog rather than one whose paths it can't fill in. */
-#define PRESETS_FORMAT 2
+ * 3: entries may use what 1.4.5 added: "mount_games": "finds", "named_in",
+ * "memcards_closed", "save_format": "fds-disk", Saturn cards. A build half
+ * understanding those would sync YmirPS5's card while it's being written.
+ * Older formats read the same; an older build takes no newer file, and
+ * keeps its own catalog rather than one it can't follow. */
+#define PRESETS_FORMAT 3
 
 /* Pick up the latest valid presets. Called at startup. */
 void presets_init(void);

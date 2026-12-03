@@ -2,11 +2,13 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "config.h"
 #include "http.h"
+#include "library.h"
 #include "platform.h"
 #include "romm.h"
 #include "state.h"
@@ -81,6 +83,7 @@ static void finish_pairing(const char *base, const char *token, const char *devi
     cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
     config_lock();
     if (st == 200) str_copy(g_cfg.username, sizeof g_cfg.username, jget_str(me, "username", ""));
+    romm_user_id(st == 200 ? me : NULL, "id", g_cfg.user_id, sizeof g_cfg.user_id);
     config_save();
     config_unlock();
     cJSON_Delete(me);
@@ -175,12 +178,96 @@ int pair_with_code(const char *server_url, const char *code, char *err, int en) 
     return 0;
 }
 
+/* Whether the server at base is the one paired with: it takes our token, as
+ * the same user, and knows this device as that user's. The user goes by
+ * RomM's id (user_id), which a rename leaves alone; by name on a pairing from
+ * before the id was kept. name and id get who the token is there. Asked only
+ * of a server that passed resolve_server. */
+static int same_server(const char *base, const char *auth, const char *user, const char *user_id, const char *device,
+                       char *name, size_t nn, char *id, size_t in, char *err, int en) {
+    char path[160], owner[sizeof g_cfg.user_id];
+    long st = 0;
+    cJSON *j = romm_call_raw(base, auth, "GET", "/api/users/me", NULL, &st);
+    str_copy(name, nn, jget_str(j, "username", ""));
+    romm_user_id(j, "id", id, in);
+    int same = st == 200 && (user_id[0] ? !strcmp(id, user_id) : !user[0] || !strcmp(name, user));
+    cJSON_Delete(j);
+    if (same) {
+        char *q = http_escape(device);
+        snprintf(path, sizeof path, "/api/devices/%s", q);
+        free(q);
+        j = romm_call_raw(base, auth, "GET", path, NULL, &st);
+        romm_user_id(j, "user_id", owner, sizeof owner);
+        same = st == 200 && !strcmp(jget_str(j, "id", ""), device) && (!owner[0] || !id[0] || !strcmp(owner, id));
+        cJSON_Delete(j);
+    }
+    if (same) return 0;
+    if (!st) {
+        snprintf(err, (size_t)en, "no RomM server answered at %s", base);
+        return -1;
+    }
+    if (st >= 500) {
+        snprintf(err, (size_t)en, "RomM at %s answered with an error (HTTP %ld)", base, st);
+        return -1;
+    }
+    snprintf(err, (size_t)en, "That isn't the RomM server this %s is paired with", plat_here());
+    return -2;
+}
+
+int pair_move_busy(void) { return sync_is_running() || library_busy(); }
+
+static int move_busy(char *err, int en) {
+    snprintf(err, (size_t)en, "Syncing or downloading right now. Try again when it's done.");
+    return -3;
+}
+
+int pair_move(const char *server_url, int tls_verify, char *err, int en) {
+    char base[512], auth[300], user[64], user_id[sizeof g_cfg.user_id], device[64], version[sizeof g_cfg.server_version];
+    char name[sizeof g_cfg.username], id[sizeof g_cfg.user_id];
+    if (pair_move_busy()) return move_busy(err, en);
+    config_lock();
+    int paired = config_is_paired(), verify = g_cfg.tls_verify;
+    snprintf(auth, sizeof auth, "Bearer %s", g_cfg.token);
+    str_copy(user, sizeof user, g_cfg.username);
+    str_copy(user_id, sizeof user_id, g_cfg.user_id);
+    str_copy(device, sizeof device, g_cfg.device_id);
+    str_copy(version, sizeof version, g_cfg.server_version);
+    /* In place before the server is first contacted, saved only if it is ours. */
+    if (paired && tls_verify >= 0) g_cfg.tls_verify = tls_verify;
+    config_unlock();
+    if (!paired) {
+        snprintf(err, (size_t)en, "not paired with a RomM server yet");
+        return -1;
+    }
+    if (tls_verify >= 0) http_set_tls_verify(tls_verify);
+    int rc = resolve_server(server_url, base, sizeof base, err, en);
+    if (!rc) rc = same_server(base, auth, user, user_id, device, name, sizeof name, id, sizeof id, err, en);
+    if (!rc) {
+        /* A sync or download that began while the server was asked: refused, not waited for. */
+        rc = pair_move_busy() ? -2 : sync_server_moved(base, name, id);
+        if (rc == -2) rc = move_busy(err, en);
+        else if (rc) snprintf(err, (size_t)en, "could not save config");
+    }
+    if (rc) {
+        config_lock();
+        g_cfg.tls_verify = verify;
+        str_copy(g_cfg.server_version, sizeof g_cfg.server_version, version);
+        config_unlock();
+        http_set_tls_verify(verify);
+        return rc;
+    }
+    LOGI("RomM is at %s now, the pairing stays", base);
+    sync_request("server address changed");
+    return 0;
+}
+
 void pair_forget(void) {
     g_generation++;
     config_lock();
     g_cfg.token[0] = 0;
     g_cfg.device_id[0] = 0;
     g_cfg.username[0] = 0;
+    g_cfg.user_id[0] = 0;
     config_save();
     config_unlock();
     /* Sync records belong to the old device. Game matches are kept. */

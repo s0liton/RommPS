@@ -242,11 +242,19 @@ static X509_STORE *ca_store(const char *pem, size_t len) {
     return st;
 }
 
-/* Every connection's SSL_CTX gets the one store; libcurl's own, empty, goes. */
+/* Every connection's SSL_CTX gets the one store; libcurl's own, empty, goes.
+ *
+ * And it keeps its read buffer. libcurl asks OpenSSL to let go of it whenever
+ * it's empty (SSL_MODE_RELEASE_BUFFERS, to save 34 KB on an idle connection),
+ * which on a download is after every record: an allocation and a free every
+ * 16 KB, some 64 for each MB, on every connection at once. Reported as what
+ * made several HTTPS connections slower together than one on a PS5 (issue
+ * #68); not measured here, and nothing is lost by keeping the buffer. */
 static CURLcode use_ca_store(CURL *c, void *ssl_ctx, void *ud) {
     (void)c;
     if (!X509_STORE_up_ref(ud)) return CURLE_OUT_OF_MEMORY;
     SSL_CTX_set_cert_store(ssl_ctx, ud);
+    SSL_CTX_clear_mode((SSL_CTX *)ssl_ctx, SSL_MODE_RELEASE_BUFFERS);
     return CURLE_OK;
 }
 #endif
@@ -709,11 +717,15 @@ static int xfer_cb(void *ud, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ul
  * Small files stay on one connection, with no request more.
  *
  * As many connections as fill a gigabit line from the server's distance, by
- * the round trip the kernel measured on the first answer's connection: a
- * server nearby gets one, the download as it always went. Only on the PS5:
- * the PS4's memory is too tight for more, and Linux grows a connection's
- * window as far as it's needed. ROMM_SYNC_PARALLEL sets the count, for tests. */
+ * the round trip the kernel measured on the first answer's connection, and
+ * PAR_NEAR at the least. The window isn't all that holds one connection back:
+ * its one thread reads, decrypts and writes in turn, and from a server on the
+ * same network, over Wi-Fi, one gave 21 MB/s where four gave 25 (issue #68). Only
+ * on the PS5: the PS4's memory is too tight for more, and Linux grows a
+ * connection's window as far as it's needed. ROMM_SYNC_PARALLEL sets the
+ * count, for tests. */
 #define PAR_MAX 8
+#define PAR_NEAR 4
 #define PAR_PIECE ((int64_t)16 * 1024 * 1024)
 #define PAR_LINE (117.0 * 1000 * 1000) /* bytes a second: gigabit, less TCP's share */
 
@@ -728,10 +740,13 @@ static int par_conns(int rtt_us, int window) {
         n = atoi(env);
     } else {
 #if defined(__FreeBSD__)
-        if (strcmp(plat_info()->name, "ps4") && rtt_us > 0 && window > 0) {
-            /* Clamped while still a double: a far server could ask for more than an int holds. */
-            const double want = PAR_LINE * rtt_us / 1e6 / window;
-            n = want >= PAR_MAX ? PAR_MAX : (int)want + (want > (int)want);
+        if (strcmp(plat_info()->name, "ps4")) {
+            n = PAR_NEAR;
+            if (rtt_us > 0 && window > 0) {
+                /* Clamped while still a double: a far server could ask for more than an int holds. */
+                const double want = PAR_LINE * rtt_us / 1e6 / window;
+                if (want > n) n = want >= PAR_MAX ? PAR_MAX : (int)want + (want > (int)want);
+            }
         }
 #else
         (void)rtt_us, (void)window;
@@ -796,8 +811,8 @@ typedef struct {
     CURL *c;
     int piece;
     int64_t at, end; /* the next byte's place in the file, the piece's end */
-    char *buf;       /* PAR_BLOCK of what came, not yet written: it ends at "at" */
-    size_t nbuf;
+    char *buf;       /* what came and isn't written yet: it ends at "at" */
+    size_t nbuf, cap; /* cap: the buffer's size, PAR_BLOCK unless memory was short */
 } par_conn;
 
 static int64_t piece_len(const par_dl *d, int i) {
@@ -811,8 +826,11 @@ static int64_t piece_len(const par_dl *d, int i) {
  * came, in curl's small chunks, eight connections at 40 ms went no faster
  * than one (8.5 MB/s), each waiting on the disk instead of reading its socket
  * until the server was told to stop sending. In 1 MB blocks the same line
- * gave 15.8 MB/s. */
-#define PAR_BLOCK (1024 * 1024)
+ * gave 15.8 MB/s. That was 16 writes a second; a gigabit line's 110 MB/s
+ * would be 110 of them, so the blocks are 4 MB (issue #68), or as near to it
+ * as the memory left allows, down to PAR_BLOCK_MIN. */
+#define PAR_BLOCK ((size_t)4 * 1024 * 1024)
+#define PAR_BLOCK_MIN ((size_t)1024 * 1024)
 
 /* Writes the block out; only then do its bytes count as in place. */
 static int par_flush(par_conn *w) {
@@ -834,8 +852,8 @@ static size_t par_write(char *ptr, size_t size, size_t n, void *ud) {
     /* The piece asked for and no more: a whole file sent instead would land
      * on the pieces after it. */
     if (st != 206 || w->at + (int64_t)len > w->end) return 0;
-    if (w->nbuf + len > PAR_BLOCK && par_flush(w)) return 0;
-    if (len > PAR_BLOCK) { /* bigger than a block: straight out */
+    if (w->nbuf + len > w->cap && par_flush(w)) return 0;
+    if (len > w->cap) { /* bigger than a block: straight out */
         if (pwrite(w->d->fd, ptr, len, (off_t)w->at) != (ssize_t)len) return 0;
         pthread_mutex_lock(&w->d->lock);
         w->d->written[w->piece] += (int64_t)len;
@@ -862,8 +880,8 @@ static void *par_conn_run(void *arg) {
     par_dl *d = w->d;
     struct curl_slist *hdrs = NULL;
     char errbuf[CURL_ERROR_SIZE];
-    w->buf = malloc(PAR_BLOCK);
     w->nbuf = 0;
+    for (w->cap = PAR_BLOCK; !(w->buf = malloc(w->cap)) && w->cap > PAR_BLOCK_MIN;) w->cap /= 2;
     w->c = w->buf ? easy_new(d->url, &hdrs, d->auth, d->verify, d->client, errbuf) : NULL;
     if (w->c) {
         curl_easy_setopt(w->c, CURLOPT_HTTPHEADER, hdrs);

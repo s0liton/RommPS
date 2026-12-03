@@ -297,7 +297,7 @@ static void replace_all(char *s, size_t n, const char *what, const char *with) {
  * AppImage's folders, and wherever the user or EmuDeck pointed them):
  *   {"path": [folders or files], "default": "..."}
  *       the first that exists, else default, else the first.
- *   {"file": [config files], "format": "ini|toml|yaml|xml|space",
+ *   {"file": [config files], "format": "ini|toml|yaml|xml|space|line",
  *    "section": "...", "key": "...", "default": "...", "base": "...",
  *    "subst": {"$(EmulatorDir)": "..."}, "split": ";", "ignore": "/app/", "dirname": true,
  *    "then": "{value}/Super Famicom", "exists": true, "plain": true}

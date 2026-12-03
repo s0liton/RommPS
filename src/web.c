@@ -302,6 +302,7 @@ static cJSON *status_json(void) {
     cJSON_AddStringToObject(j, "foreground", g_foreground);
     pthread_mutex_unlock(&g_fg_lock);
     cJSON_AddItemToObject(j, "sync", sync_status_json());
+    cJSON_AddBoolToObject(j, "busy", pair_move_busy()); /* syncing or downloading: no server move for now */
     cJSON_AddItemToObject(j, "pairing", pair_status());
     cJSON_AddItemToObject(j, "covers", covers_status());
     cJSON_AddNumberToObject(j, "installed_sig", library_installed_sig());
@@ -1041,6 +1042,16 @@ static void route(request *r) {
         else send_json(fd, 200, pair_status());
         return;
     }
+    if (is_post && !strcmp(r->path, "/api/server/move")) {
+        cJSON *j = body_json(r);
+        const cJSON *verify = cJSON_GetObjectItemCaseSensitive(j, "tls_verify");
+        int rc = pair_move(jget_str(j, "server_url", ""), cJSON_IsBool(verify) ? cJSON_IsTrue(verify) : -1, err, sizeof err);
+        cJSON_Delete(j);
+        /* 409: a server answers there, but not the one paired with. 423: busy, try later. */
+        if (rc) send_error(fd, rc == -2 ? 409 : rc == -3 ? 423 : 400, err);
+        else send_ok(fd);
+        return;
+    }
     if (is_post && !strcmp(r->path, "/api/pair/forget")) {
         pair_forget();
         send_ok(fd);
@@ -1567,6 +1578,7 @@ static void route(request *r) {
             cJSON_AddStringToObject(o, "state_dir", maps[i].sync_saves && maps[i].sync_states ? maps[i].state_dir : "");
             cJSON_AddStringToObject(o, "bios_dir", maps[i].bios_dir);
             cJSON_AddStringToObject(o, "sync_note", maps[i].sync_note);
+            cJSON_AddBoolToObject(o, "no_saves", maps[i].no_saves); /* the system keeps none: not "not synced" */
             cJSON_AddStringToObject(o, "save_layout", maps[i].save_layout);
             /* Its memory cards: one per game or shared, and the shared ones here. */
             if (maps[i].cards_mode[0]) {

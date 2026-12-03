@@ -14,6 +14,7 @@
 
 #include "app/concept.hpp"
 #include "gfx/draw_list.hpp"
+#include "gfx/gl_program.hpp"
 #include "platform/ps5/system.hpp"
 
 #include <SDL3/SDL.h>
@@ -430,16 +431,35 @@ int main(int argc, char **argv)
     }
     deck::wake_on_knocks();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_Window *window = SDL_CreateWindow("RommDeck", 1280, 800,
                                           SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                                               (fullscreen ? SDL_WINDOW_FULLSCREEN : 0));
-    SDL_GLContext gl = window ? SDL_GL_CreateContext(window) : nullptr;
+    // The Deck does 4.6. Mesa's software renderer (a VM, a desktop without its
+    // GPU driver, AppImageHub's test machine) stops at 4.5, and the kit's
+    // shaders want 4.3 at the least (uniform locations). Newest that works wins,
+    // and the shaders get compiled for that.
+    static constexpr struct
+    {
+        int major, minor;
+        const char *glsl;
+    } gl_versions[] = {{4, 6, "#version 460 core\n"}, {4, 5, "#version 450 core\n"}, {4, 3, "#version 430 core\n"}};
+    SDL_GLContext gl = nullptr;
+    for (const auto &v : gl_versions)
+    {
+        if (!window)
+            break;
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, v.major);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, v.minor);
+        if ((gl = SDL_GL_CreateContext(window)))
+        {
+            hui::gfx::set_glsl_prefix(v.glsl);
+            break;
+        }
+    }
     if (!gl)
     {
-        say("OpenGL 4.6: %s", SDL_GetError());
+        say("OpenGL 4.3 or newer: %s", SDL_GetError());
         return 1;
     }
     SDL_GL_SetSwapInterval(1);

@@ -30,6 +30,14 @@ int zip_extract_all(const char *zip_path, const char *dest_dir);
  * one bigger than max, or a zip it can't read. */
 int zip_read_suffix(const char *zip_path, const char *suffix, size_t max, unsigned char **out, size_t *len);
 
+/* The first entry, in the zip's own order, that want() takes (its name, not
+ * NUL-terminated, and the name's length: 1 take it, 0 next, -1 give up),
+ * stored or deflated, handed to put() a piece at a time without loading
+ * it whole; put() says stop with anything but 0. 0 when the entry was read
+ * to its end, 1 when want() took none, -1 otherwise. Zip64 too. */
+int zip_stream_first(const char *zip_path, int (*want)(const char *name, size_t nl),
+                     int (*put)(void *ctx, const unsigned char *p, size_t n), void *ctx);
+
 /* When the zip's first entry was last written (its file's time when we made
  * the zip), or 0 if it doesn't say. */
 time_t zip_first_time(const char *zip_path);

@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -112,7 +113,7 @@ DB = {
     "refused_uploads": 0,  # uploads turned away for it
     "next_id": 100,
 }
-TOKEN = "rmm_" + "a" * 64
+TOKEN = os.environ.get("MOCK_TOKEN", "rmm_" + "a" * 64)  # another token: another server
 DEVICE_ID = "3f0e8c1a-0000-4000-8000-000000000001"
 
 
@@ -317,6 +318,8 @@ class H(BaseHTTPRequestHandler):
         qs = lambda k, d=None: q.get(k, [d])[0]
         p = u.path
         parts = [unquote(x) for x in p.strip("/").split("/")]
+        if SLOW["path"] and p.startswith(SLOW["path"]):
+            time.sleep(SLOW["seconds"])
         with LOCK:
             # no auth needed
             n = int(self.headers.get("Content-Length") or 0)
@@ -359,6 +362,16 @@ class H(BaseHTTPRequestHandler):
                 if not f or not os.path.isfile(f):
                     return self.reply(404, {"message": "Not Found"})
                 return self.reply(200, raw=open(f, "rb").read(), ctype="application/octet-stream")
+            if p == "/_admin/identity" and method == "POST":  # who the token is, and whether its device is known (and whose: 0 leaves that out)
+                b = self.json_body()
+                DB["username"] = b.get("username", "tester")
+                DB["user_id"] = b.get("user_id", 1)
+                DB["device_user_id"] = b.get("device_user_id", 1)
+                DB["device_gone"] = bool(b.get("device_gone"))
+                return self.reply(200, {})
+            if p == "/_admin/slow" and method == "POST":  # answers to paths starting with "path" wait "seconds" first
+                SLOW.update(self.json_body())
+                return self.reply(200, {})
             if p == "/_admin/save" and method == "POST":
                 b = self.json_body()
                 import base64
@@ -446,6 +459,10 @@ class H(BaseHTTPRequestHandler):
                 # A token from a pairing that didn't ask for collections.read.
                 DB["no_collections"] = not self.json_body().get("granted", True)
                 return self.reply(200, {"ok": True})
+            if p == "/_admin/slow_platforms" and method == "POST":
+                # The platform list takes this long from now on: a scan that lasts.
+                DB["slow_platforms"] = float(self.json_body().get("seconds", 0))
+                return self.reply(200, {"ok": True})
             if p == "/_admin/offline" and method == "POST":
                 # RomM stopped for a while: connections are refused, then it's back as it was.
                 OFFLINE["for"] = float(self.json_body().get("seconds", 5))
@@ -475,7 +492,7 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, {"firmware_hits": DB.get("firmware_hits", 0),"saves": [save_public(s) | {"content": s["content"].decode("latin1")} for s in DB["saves"].values()],
                                         "states": [save_public(s) for s in DB["states"].values()],
                                         "sessions": DB["sessions"],
-                                        "asset_hits": DB["asset_hits"], "device_name": DB["device_name"],
+                                        "asset_hits": DB["asset_hits"], "device_name": DB["device_name"], "pairings": len(DB["pending"]),
                                         "refused_uploads": DB["refused_uploads"],
                                         "collection_fails": DB["collection_fails"],
                                         "cards": [{"name": c["name"], "emulator": c["emulator"], "versions": len(c["versions"]),
@@ -490,9 +507,15 @@ class H(BaseHTTPRequestHandler):
                     return self.reply(404, {"detail": "Device not found"})
                 DB["device_name"] = self.json_body().get("name")
                 return self.reply(200, {"id": DEVICE_ID, "name": DB["device_name"]})
+            if parts[:2] == ["api", "devices"] and len(parts) == 3 and method == "GET":
+                if parts[2] != DEVICE_ID or DB.get("device_gone"):
+                    return self.reply(404, {"detail": "Device not found"})
+                return self.reply(200, {"id": DEVICE_ID, "name": DB.get("device_name")} |
+                                  ({"user_id": DB.get("device_user_id", 1)} if DB.get("device_user_id", 1) else {}))
             if p == "/api/users/me":
-                return self.reply(200, {"id": 1, "username": "tester"})
+                return self.reply(200, {"id": DB.get("user_id", 1), "username": DB.get("username", "tester")})
             if p == "/api/platforms":
+                time.sleep(DB.get("slow_platforms", 0))
                 return self.reply(200, [platform_public(x) for x in DB["platforms"]])
             if p == "/api/play-sessions" and method == "GET":
                 rid = int(qs("rom_id", 0) or 0)
@@ -742,6 +765,7 @@ class H(BaseHTTPRequestHandler):
 
 SERVER = {}
 OFFLINE = {"for": 0}
+SLOW = {"path": "", "seconds": 0}
 
 if __name__ == "__main__":
     import time

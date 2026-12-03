@@ -413,16 +413,15 @@ static void zip64_fields(const unsigned char *x, size_t xl, uint64_t *usize, uin
     }
 }
 
-int zip_read_suffix(const char *zip_path, const char *suffix, size_t max, unsigned char **out, size_t *len) {
-    *out = NULL;
-    *len = 0;
-    FILE *f = fopen(zip_path, "rb");
-    if (!f) return -1;
-    int rc = -1;
-    unsigned char *tail = NULL, *cdir = NULL, *data = NULL, *buf = NULL;
-    struct stat st;
-    if (fstat(fileno(f), &st) != 0 || st.st_size < 22) goto out;
-    const uint64_t size = (uint64_t)st.st_size;
+/* The largest central directory read: some 150,000 entries' worth. */
+#define CD_MAX ((uint64_t)16 << 20)
+
+/* The central directory, read whole without loading the zip (zip64 too):
+ * malloc'd, its size in *cd_size and its entry count in *count. NULL for a
+ * zip it can't read. */
+static unsigned char *central_dir(FILE *f, uint64_t size, uint64_t *count, uint64_t *cd_size) {
+    unsigned char *tail = NULL, *cdir = NULL;
+    if (size < 22) return NULL;
     /* The end record is in the last 22 bytes, plus a comment of up to 64 KB. */
     const size_t tl = size < 22 + 65535 ? (size_t)size : 22 + 65535;
     tail = malloc(tl);
@@ -431,21 +430,54 @@ int zip_read_suffix(const char *zip_path, const char *suffix, size_t max, unsign
     for (long i = (long)tl - 22; i >= 0 && eocd < 0; i--)
         if (get32(tail + i) == 0x06054b50) eocd = i;
     if (eocd < 0) goto out;
-    uint64_t count = get16(tail + eocd + 10), cd_size = get32(tail + eocd + 12), cd = get32(tail + eocd + 16);
-    if (count == 0xFFFF || cd_size == 0xFFFFFFFFu || cd == 0xFFFFFFFFu) {
+    uint64_t cd = get32(tail + eocd + 16);
+    *count = get16(tail + eocd + 10);
+    *cd_size = get32(tail + eocd + 12);
+    if (*count == 0xFFFF || *cd_size == 0xFFFFFFFFu || cd == 0xFFFFFFFFu) {
         /* Zip64: a locator right before the end record points at its own. */
         unsigned char loc[20], z64[56];
         const uint64_t at = size - tl + (uint64_t)eocd;
         if (at < 20 || read_at64(f, at - 20, loc, sizeof loc) != 0 || get32(loc) != 0x07064b50 ||
             read_at64(f, get64(loc + 8), z64, sizeof z64) != 0 || get32(z64) != 0x06064b50)
             goto out;
-        count = get64(z64 + 32);
-        cd_size = get64(z64 + 40);
+        *count = get64(z64 + 32);
+        *cd_size = get64(z64 + 40);
         cd = get64(z64 + 48);
     }
-    if (cd_size > 64u << 20 || cd > size || cd_size > size - cd) goto out;
-    cdir = malloc(cd_size ? (size_t)cd_size : 1);
-    if (!cdir || read_at64(f, cd, cdir, (size_t)cd_size) != 0) goto out;
+    /* The zip says how big its directory is: believed only up to CD_MAX, and
+     * only if it fits in the file. A ROM's zip needs a few KB of it. */
+    const uint64_t want = *cd_size;
+    if (want > CD_MAX || cd > size || want > size - cd) goto out;
+    const size_t n = (size_t)want;
+    cdir = malloc(n ? n : 1);
+    if (cdir && read_at64(f, cd, cdir, n) != 0) {
+        free(cdir);
+        cdir = NULL;
+    }
+out:
+    free(tail);
+    return cdir;
+}
+
+/* Where an entry's data starts, past its local header: 0, or -1. */
+static int entry_start(FILE *f, uint64_t size, uint64_t lo, uint64_t cs, uint64_t *at) {
+    unsigned char lh[30];
+    if (lo > size - 30 || read_at64(f, lo, lh, sizeof lh) != 0 || get32(lh) != 0x04034b50) return -1;
+    *at = lo + 30 + get16(lh + 26) + get16(lh + 28);
+    return *at > size || cs > size - *at ? -1 : 0;
+}
+
+int zip_read_suffix(const char *zip_path, const char *suffix, size_t max, unsigned char **out, size_t *len) {
+    *out = NULL;
+    *len = 0;
+    FILE *f = fopen(zip_path, "rb");
+    if (!f) return -1;
+    int rc = -1;
+    unsigned char *cdir = NULL, *data = NULL, *buf = NULL;
+    struct stat st;
+    uint64_t count = 0, cd_size = 0, at = 0;
+    if (fstat(fileno(f), &st) != 0 || !(cdir = central_dir(f, (uint64_t)st.st_size, &count, &cd_size))) goto out;
+    const uint64_t size = (uint64_t)st.st_size;
 
     const size_t sl = strlen(suffix);
     int best_depth = -1;
@@ -472,12 +504,8 @@ int zip_read_suffix(const char *zip_path, const char *suffix, size_t max, unsign
         b_us = us;
         b_method = get16(ch + 10);
     }
-    unsigned char lh[30];
-    if (best_depth < 0 || b_us > max || b_cs > (uint64_t)max + 65536 || b_lo > size - 30 ||
-        read_at64(f, b_lo, lh, sizeof lh) != 0 || get32(lh) != 0x04034b50)
+    if (best_depth < 0 || b_us > max || b_cs > (uint64_t)max + 65536 || entry_start(f, size, b_lo, b_cs, &at) != 0)
         goto out;
-    const uint64_t at = b_lo + 30 + get16(lh + 26) + get16(lh + 28);
-    if (at > size || b_cs > size - at) goto out;
     data = malloc(b_cs ? (size_t)b_cs : 1);
     buf = malloc(b_us ? (size_t)b_us : 1);
     if (!data || !buf || read_at64(f, at, data, (size_t)b_cs) != 0) goto out;
@@ -503,10 +531,85 @@ int zip_read_suffix(const char *zip_path, const char *suffix, size_t max, unsign
         buf = NULL;
     }
 out:
-    free(tail);
     free(cdir);
     free(data);
     free(buf);
+    fclose(f);
+    return rc;
+}
+
+/* An entry's data, stored or deflated, read and handed on a piece at a time. */
+static int stream_entry(FILE *f, uint64_t at, uint64_t cs, uint64_t us, uint16_t method,
+                        int (*put)(void *ctx, const unsigned char *p, size_t n), void *ctx) {
+    if (method != 8 && !(method == 0 && cs == us)) return -1;
+    const size_t bufsize = 64 * 1024;
+    unsigned char *in = malloc(bufsize), *outb = method == 8 ? malloc(bufsize) : NULL;
+    z_stream s;
+    memset(&s, 0, sizeof s);
+    int rc = -1, r = Z_OK;
+    if (!in || (method == 8 && (!outb || inflateInit2(&s, -MAX_WBITS) != Z_OK))) {
+        free(in);
+        free(outb);
+        return -1;
+    }
+    uint64_t left = cs, done = 0;
+    if (fseeko(f, (off_t)at, SEEK_SET) != 0) goto out;
+    while (left || (method == 8 && r == Z_OK)) {
+        const size_t want = left < bufsize ? (size_t)left : bufsize;
+        if (want && fread(in, 1, want, f) != want) goto out;
+        left -= want;
+        if (method == 0) {
+            if (put(ctx, in, want) != 0) goto out;
+            done += want;
+            continue;
+        }
+        s.next_in = in;
+        s.avail_in = (uInt)want;
+        do {
+            s.next_out = outb;
+            s.avail_out = (uInt)bufsize;
+            r = inflate(&s, Z_NO_FLUSH);
+            const size_t have = bufsize - s.avail_out;
+            if ((r != Z_OK && r != Z_STREAM_END && r != Z_BUF_ERROR) || (have && put(ctx, outb, have) != 0)) goto out;
+            done += have;
+        } while (r == Z_OK && (s.avail_in || !s.avail_out));
+        if (r == Z_BUF_ERROR && !left) goto out; /* the data ends before the stream does */
+        if (r == Z_BUF_ERROR) r = Z_OK;
+    }
+    rc = (method == 0 || r == Z_STREAM_END) && done == us ? 0 : -1;
+out:
+    if (method == 8) inflateEnd(&s);
+    free(in);
+    free(outb);
+    return rc;
+}
+
+int zip_stream_first(const char *zip_path, int (*want)(const char *name, size_t nl),
+                     int (*put)(void *ctx, const unsigned char *p, size_t n), void *ctx) {
+    FILE *f = fopen(zip_path, "rb");
+    if (!f) return -1;
+    int rc = -1;
+    struct stat st;
+    uint64_t count = 0, cd_size = 0;
+    unsigned char *cdir = NULL;
+    if (fstat(fileno(f), &st) == 0 && (cdir = central_dir(f, (uint64_t)st.st_size, &count, &cd_size))) {
+        rc = 1;
+        for (uint64_t i = 0, p = 0; i < count && p + 46 <= cd_size; i++) {
+            const unsigned char *ch = cdir + p;
+            if (get32(ch) != 0x02014b50) break;
+            const uint16_t nl = get16(ch + 28), xl = get16(ch + 30), cl = get16(ch + 32);
+            if (p + 46 + nl + xl > cd_size) break;
+            p += 46 + (uint64_t)nl + xl + cl;
+            const int w = want((const char *)ch + 46, nl);
+            if (!w) continue;
+            uint64_t us = get32(ch + 24), cs = get32(ch + 20), lo = get32(ch + 42), at = 0;
+            zip64_fields(ch + 46 + nl, xl, &us, &cs, &lo);
+            rc = w < 0 || entry_start(f, (uint64_t)st.st_size, lo, cs, &at) != 0 ? -1
+                 : stream_entry(f, at, cs, us, get16(ch + 10), put, ctx);
+            break;
+        }
+    }
+    free(cdir);
     fclose(f);
     return rc;
 }

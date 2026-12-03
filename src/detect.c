@@ -162,7 +162,7 @@ static int name_in(const cJSON *list, const char *name, int contains) {
 
 /* Keys a core's rule decides even in a saved profile: how its memory cards
  * sync follows the core, as an emulator's follows its preset (profiles.c). */
-static const char *const RULE_ONLY[] = {"memcards", "cards", "save_layout", "pcsx2_cards"};
+static const char *const RULE_ONLY[] = {"memcards", "memcards_closed", "cards", "save_layout", "pcsx2_cards"};
 
 /* The first rule matching a core on a system, or NULL. */
 static const cJSON *core_rule(const char *system, const char *corename) {
