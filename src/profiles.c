@@ -1428,8 +1428,12 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             m->sync_off = !strcmp(mode, "off");
             m->sync_states = !m->sync_off && strcmp(mode, "saves") != 0;
             if (m->sync_off) m->sync_saves = m->base_sync_saves = 0;
+            /* A system with no saves at all: the preset's word too, and no reason to give. */
+            const cJSON *none = catalog_setting(p, e, "no_saves", &in_catalog);
+            m->no_saves = in_catalog ? cJSON_IsTrue(none) : jbool(p, e, "no_saves", 0);
+            if (m->no_saves) m->sync_saves = m->base_sync_saves = 0;
             /* Why the preset turns them off, for the user ("sync_note"). */
-            if (!m->sync_saves && !m->sync_off) {
+            if (!m->sync_saves && !m->sync_off && !m->no_saves) {
                 const cJSON *why = catalog_setting(p, e, "sync_note", &in_catalog);
                 str_copy(m->off_note, sizeof m->off_note, cJSON_IsString(why) ? why->valuestring : jstr(p, e, "sync_note", ""));
             }

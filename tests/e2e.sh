@@ -57,12 +57,16 @@ echo 'savefile_directory = ":/savefiles"' > "$HB/config/retroarch.cfg"
 printf 'corename = "Snes9x"\ndatabase = "Nintendo - Super Nintendo Entertainment System|Nintendo - Satellaview"\n' > "$HB/cores/snes9x_libretro.info"
 printf 'corename = "LRPS2"\ndatabase = "Sony - PlayStation 2"\n' > "$HB/cores/pcsx2_libretro.info"
 echo '{"titleId":"PPSA12345","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"RetroArch"}}}' > "$HB/sce_sys/param.json"
-# A standalone SNES emulator from a test catalog, "installed" as TEST00001.
+# A standalone SNES emulator from a test catalog, "installed" as TEST00001;
+# and one for a system that keeps no saves, installed only for its own test.
 mkdir -p "$T/apps/TEST00001" "$T/snesemu"
 cat > "$T/catalog.json" <<EOF
 [{"id": "testsnes", "name": "Test SNES", "title_ids": ["TEST00001"],
   "profile": {"root": "$T/snesemu", "rom_dir": "{root}/roms", "save_dir": "{root}/saves", "state_dir": "{root}/states",
-              "save_exts": ".srm", "platforms": [{"romm": ["snes", "sfam"], "dir": "snes"}]}}]
+              "save_exts": ".srm", "platforms": [{"romm": ["snes", "sfam"], "dir": "snes"}]}},
+ {"id": "nosaves", "name": "No Saves", "title_ids": ["TEST00039"],
+  "profile": {"root": "$T/nosaves", "rom_dir": "{root}/roms", "save_dir": "{root}/saves", "save_exts": ".srm",
+              "platforms": [{"romm": ["atari2600"], "dir": "atari2600", "no_saves": true}]}}]
 EOF
 # An installed payload in a stand-in etaHEN folder, for the update test.
 mkdir -p "$T/etaHEN/payloads"; echo "old-payload" > "$T/etaHEN/payloads/romm-sync.elf"
@@ -3561,5 +3565,42 @@ old_config done; seventh
 for _ in $(seq 1 40); do [[ "$(cfg user_id "$D7")" == 1 ]] && break; sleep 0.5; done
 [[ "$(cfg user_id "$D7")" == 1 ]] || fail "an old pairing's first sync must fetch the user id: $(cfg user_id "$D7"); $(tail -5 "$D7/daemon.log")"
 kill $pid7; wait $pid7 2>/dev/null || true
+
+echo "39. a system that keeps no saves at all (\"no_saves\"): the API says so, and nothing of its syncs"
+# (The catalog a profile's settings are looked up in is read once: its entry is in the first one, above.)
+python3 - "$T/catalog.json" "$T/nosaves" <<'PY'
+import json, sys
+cat = [e for e in json.load(open(sys.argv[1])) if e["id"] != "nosaves"]
+cat.append({"id": "nosaves", "name": "No Saves", "title_ids": ["TEST00039"],
+            "profile": {"root": sys.argv[2], "rom_dir": "{root}/roms", "save_dir": "{root}/saves", "save_exts": ".srm",
+                        "platforms": [{"romm": ["atari2600"], "dir": "atari2600", "no_saves": True}]}})
+json.dump(cat, open(sys.argv[1], "w"))
+PY
+SV=$(st "s['server_url']")
+mkdir -p "$T/apps/TEST00039" "$T/nosaves/roms" "$T/nosaves/saves"
+echo ROM > "$T/nosaves/roms/Pitfall (USA).a26"; echo not-a-save > "$T/nosaves/saves/Pitfall (USA).srm"
+curl -skf -X POST "$SV/_admin/platform" -d '{"id":139,"slug":"atari2600","name":"Atari 2600"}' >/dev/null
+curl -skf -X POST "$SV/_admin/rom" -d '{"id":1390,"platform_id":139,"name":"Pitfall","fs_name":"Pitfall (USA).a26"}' >/dev/null
+d=$(curl -sf "$API/api/setup/detect" | python3 -c "
+import json,sys; print([p.get('no_saves') for c in json.load(sys.stdin) if c.get('id') == 'nosaves' for p in c['profile']['platforms']])")
+[[ "$d" == "[True]" ]] || fail "detection must carry no_saves: $d"
+python3 - "$API" "$T/nosaves" <<'PY' >/dev/null
+import json, sys, urllib.request
+api, root = sys.argv[1:3]
+cfg = json.load(urllib.request.urlopen(api + "/api/config"))
+p = {"id": "nosaves", "name": "No Saves", "enabled": True, "root": root, "rom_dir": "{root}/roms", "save_dir": "{root}/saves",
+     "save_exts": ".srm", "platforms": [{"romm": ["atari2600"], "dir": "atari2600"}]}
+profiles = [x for x in cfg["profiles"] if x.get("id") != "nosaves"] + [p]
+req = urllib.request.Request(api + "/api/config", json.dumps({"profiles": profiles}).encode(), {"Content-Type": "application/json"})
+urllib.request.urlopen(req)
+PY
+pa=$(curl -sf "$API/api/paths" | python3 -c "
+import json,sys; print([(m['no_saves'], m['save_dir'], m['sync_note']) for m in json.load(sys.stdin) if m['profile'] == 'No Saves'])")
+[[ "$pa" == "[(True, '', '')]" ]] || fail "the system's folders must say it has no saves, with no reason and no save folder: $pa"
+[[ "$(curl -sf "$API/api/paths" | python3 -c "import json,sys; print(sum(m['no_saves'] for m in json.load(sys.stdin)))")" == 1 ]] || fail "only that system has no saves"
+post /api/rescan >/dev/null 2>&1 || true; syncnow
+[[ "$(last failed)" == 0 ]] || fail "the sync with a system without saves: $(last failed) failed"
+up=$(curl -skf "$SV/_admin/dump" | python3 -c "import json,sys; print([s['file_name'] for s in json.load(sys.stdin)['saves'] if s['rom_id'] == 1390])")
+[[ "$up" == "[]" ]] || fail "nothing of a system without saves may sync: $up"
 
 echo "PASS"

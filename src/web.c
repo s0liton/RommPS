@@ -1578,6 +1578,7 @@ static void route(request *r) {
             cJSON_AddStringToObject(o, "state_dir", maps[i].sync_saves && maps[i].sync_states ? maps[i].state_dir : "");
             cJSON_AddStringToObject(o, "bios_dir", maps[i].bios_dir);
             cJSON_AddStringToObject(o, "sync_note", maps[i].sync_note);
+            cJSON_AddBoolToObject(o, "no_saves", maps[i].no_saves); /* the system keeps none: not "not synced" */
             cJSON_AddStringToObject(o, "save_layout", maps[i].save_layout);
             /* Its memory cards: one per game or shared, and the shared ones here. */
             if (maps[i].cards_mode[0]) {

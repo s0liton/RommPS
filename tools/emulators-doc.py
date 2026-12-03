@@ -82,7 +82,8 @@ def section(console, path):
             c = merged(profile, p)
             sync = c.get("sync_saves", True) and c.get("sync") != "off"
             layout = c.get("save_layout")
-            saves = code(c["save_dir"]) if sync else "not synced"
+            # "no_saves": the system itself keeps none (src/profiles.h), as opposed to saves that don't sync
+            saves = code(c["save_dir"]) if sync else "none: the system keeps no saves" if c.get("no_saves") else "not synced"
             files = ("a zip per game (%s), from %s" % (layout, code(c.get("bundle_dirs", "")))) if layout else code(c["save_exts"])
             if layout == "ps2":  # src/ps2card.c: each game's own card, synced as sigil's one-game card
                 pc = c.get("pcsx2_cards", {})
