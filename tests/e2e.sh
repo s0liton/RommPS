@@ -3440,4 +3440,126 @@ dl_wait "$EG/roms/Two Files/Two Files Update.nup"
 post /api/delete '{"rom_id":948}' >/dev/null || fail "deleting the flat game refused"
 [[ ! -e "$EG/roms/Flat Game + Update 2.0.1.nup" && -f "$EG/roms/Two Files/Two Files.nup" ]] || fail "deleting the flat game must remove its file and nothing else: $(ls -R "$EG/roms")"
 
+echo "36. RomM at another address (#69): setup run again pairs with it, without unpairing first"
+st() { curl -sf "$API/api/status" | python3 -c "import json,sys; s=json.load(sys.stdin); print($1)"; }
+was=$(st "s['server_url']"); to="http://127.0.0.1:$MOCK_PORT"
+[[ "$was" != "$to" ]] || to="https://127.0.0.1:$TLS_PORT"
+pairings=$(grep -c "new pairing: the games are matched again" "$T/daemon.log")
+n=$(st "s['sync']['sync_count']")
+post /api/config '{"tls_verify":false}' >/dev/null
+post /api/setup/restart >/dev/null
+r=$(post /api/pair/start "{\"server_url\":\"$to\"}"); [[ "$r" == *pending* ]] || fail "pairing while paired refused: $r"
+[[ "$(st "s['paired'], s['server_url']")" == "True $was" ]] || fail "the old pairing must stay until the new one is approved: $(st "s['paired'], s['server_url']")"
+for _ in $(seq 1 20); do [[ "$(st "s['server_url']")" == "$to" ]] && break; sleep 0.5; done
+[[ "$(st "s['paired'], s['setup_complete'], s['server_url'], s['pairing']['status']")" == "True False $to ok" ]] \
+  || fail "not paired with the new address: $(st "s['paired'], s['setup_complete'], s['server_url'], s['pairing']")"
+[[ "$(grep -c "new pairing: the games are matched again" "$T/daemon.log")" == $((pairings + 1)) ]] || fail "the old address's records must be forgotten"
+sleep 1; [[ "$(st "s['sync']['sync_count']")" == "$n" ]] || fail "no sync may run before setup is finished again"
+post /api/setup/finish '{}' >/dev/null
+wait_sync $((n + 1))
+[[ "$(last reason)" == "first sync" && "$(last failed)" == 0 ]] || fail "the first sync with the new address: $(last reason), $(last failed) failed"
+
+echo "37. the same RomM at a new address (#69): the pairing moves there with its records and matches; another server, or none, is refused"
+syncnow
+cur=$(st "s['server_url']"); new="${cur/127.0.0.1/localhost}"
+OTHER_PORT=8896
+MOCK_TOKEN=rmm_another python3 "$ROOT/tests/mock_romm.py" $OTHER_PORT 2>"$T/mock-other.log" &
+for _ in $(seq 1 20); do curl -sf "http://127.0.0.1:$OTHER_PORT/api/heartbeat" >/dev/null && break; sleep 0.25; done
+move() { curl -s -o "$T/move.json" -w '%{http_code}' -X POST "$API/api/server/move" -d "$1"; echo " $(cat "$T/move.json")"; }
+recs() { python3 -c "
+import json,sys; s=json.load(open(sys.argv[1]))
+print(len(s['roms']), sorted((k, v.get('rom_id')) for k, v in s['roms'].items()), sorted(s['saves']), sorted(s.get('states', {})))" "$T/data/state.json"; }
+ident() { python3 -c "import json,sys; c=json.load(open(sys.argv[1])); print(c['token'], c['device_id'], c['username'], c['tls_verify'])" "$T/data/config.json"; }
+marks() { echo "$(grep -c "the games are matched again\|matching the games again" "$T/daemon.log") $(curl -skf "$cur/_admin/dump" | python3 -c "import json,sys; print(json.load(sys.stdin)['pairings'])")"; }
+recs0=$(recs); ident0=$(ident); marks0=$(marks)
+[[ "$recs0" != "0 "* ]] || fail "no matched games to keep: $recs0"
+r=$(move '{"server_url":"http://127.0.0.1:9","tls_verify":true}'); [[ "$r" == "400 "*"no RomM server answered"* ]] || fail "an address nothing answers at: $r"
+r=$(move "{\"server_url\":\"http://127.0.0.1:$OTHER_PORT\"}"); [[ "$r" == "409 "*"isn't the RomM server"* ]] || fail "another server (it doesn't take the token): $r"
+curl -skf -X POST "$cur/_admin/identity" -d '{"user_id":2}' >/dev/null
+r=$(move "{\"server_url\":\"$new\"}"); [[ "$r" == "409 "*"isn't the RomM server"* ]] || fail "a server where the token is another user's: $r"
+curl -skf -X POST "$cur/_admin/identity" -d '{"device_gone":true}' >/dev/null
+r=$(move "{\"server_url\":\"$new\"}"); [[ "$r" == "409 "*"isn't the RomM server"* ]] || fail "a server that doesn't know this device: $r"
+curl -skf -X POST "$cur/_admin/identity" -d '{}' >/dev/null
+[[ "$(st "s['server_url']")" == "$cur" && "$(ident)" == "$ident0" && "$(recs)" == "$recs0" ]] || fail "a refused move changed something: $(st "s['server_url']") $(ident)"
+! grep -q "rmm_" "$T/daemon.log" || fail "the token is in the log"
+n=$(st "s['sync']['sync_count']")
+r=$(move "{\"server_url\":\"$new\"}"); [[ "$r" == "200 "* ]] || fail "moving to the same server's new address: $r"
+[[ "$(st "s['paired'], s['server_url']")" == "True $new" && "$(ident)" == "$ident0" ]] || fail "after the move: $(st "s['paired'], s['server_url']") $(ident)"
+wait_sync $((n + 1))
+[[ "$(last reason)" == "server address changed" && "$(last failed)" == 0 ]] || fail "the sync after the move: $(last reason), $(last failed) failed"
+[[ "$(last uploaded) $(last downloaded)" == "0 0" ]] || fail "nothing may be sent or fetched again after a move: $(last uploaded) up, $(last downloaded) down"
+[[ "$(recs)" == "$recs0" ]] || fail "the records and matches must stay: $(recs) (were $recs0)"
+[[ "$(marks)" == "$marks0" ]] || fail "a move may not pair or match again: $(marks) (were $marks0)"
+[[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['server']['id'])" "$T/data/state.json")" == "$new|"* ]] || fail "the state doesn't name the new address"
+
+echo "38. a move goes by RomM's user id (#69): a renamed user still moves, another user doesn't; never while syncing or downloading; an old pairing gets its id"
+wait_sync $((n + 1))
+cfg() { python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], '(none)'))" "${2:-$T/data}/config.json" "$1"; }
+idle() { for _ in $(seq 1 60); do [[ "$(st "s['busy']")" == False ]] && return 0; sleep 0.5; done; fail "still syncing or downloading"; }
+who() { curl -skf -X POST "$cur/_admin/identity" -d "$1" >/dev/null; }
+slow() { curl -skf -X POST "$cur/_admin/slow" -d "{\"path\":\"$1\",\"seconds\":$2}" >/dev/null; }
+[[ "$(cfg user_id)" == 1 ]] || fail "pairing must keep RomM's user id: $(cfg user_id)"
+idle
+who '{"user_id":2}'
+r=$(move "{\"server_url\":\"$cur\"}"); [[ "$r" == "409 "* ]] || fail "the token is another user's there (by id): $r"
+who '{"username":"renamed"}'
+n=$(st "s['sync']['sync_count']")
+r=$(move "{\"server_url\":\"$cur\"}"); [[ "$r" == "200 "* ]] || fail "a user renamed in RomM must still move: $r"
+[[ "$(st "s['server_url']") $(cfg username) $(cfg user_id)" == "$cur renamed 1" ]] || fail "after a renamed user's move: $(st "s['server_url']") $(cfg username) $(cfg user_id)"
+who '{}'
+wait_sync $((n + 1)); idle
+# A sync held open, then a download: refused at once, nothing changed, and fine once they're done.
+slow /api/platforms 4
+n=$(st "s['sync']['sync_count']")
+post /api/sync >/dev/null; sleep 0.5
+[[ "$(st "s['busy']")" == True ]] || fail "a running sync must show as busy"
+t0=$(date +%s)
+r=$(move "{\"server_url\":\"$new\"}"); [[ "$r" == "423 "*"Syncing or downloading"* ]] || fail "a move during a sync: $r"
+[[ $(( $(date +%s) - t0 )) -le 1 ]] || fail "a move during a sync must be refused at once"
+[[ "$(st "s['server_url']")" == "$cur" ]] || fail "a move refused as busy changed the address"
+slow "" 0; wait_sync $((n + 1)); idle
+curl -skf -X POST "$cur/_admin/rom" -d '{"id":990,"platform_id":1,"name":"Slow Game","fs_name":"Slow Game (USA).sfc"}' >/dev/null
+slow /api/roms/990/content 4
+post /api/download '{"rom_id":990,"name":"Slow Game"}' >/dev/null; sleep 0.5
+[[ "$(st "s['busy'], s['sync']['running']")" == "True False" ]] || fail "a download must show as busy: $(st "s['busy'], s['sync']['running']")"
+r=$(move "{\"server_url\":\"$new\"}"); [[ "$r" == "423 "*"Syncing or downloading"* ]] || fail "a move during a download: $r"
+[[ "$(st "s['server_url']")" == "$cur" ]] || fail "a move refused as busy changed the address"
+slow "" 0; idle
+r=$(move "{\"server_url\":\"$new\"}"); [[ "$r" == "200 "* && "$(st "s['server_url']")" == "$new" ]] || fail "the move once nothing is syncing or downloading: $r"
+idle
+# A pairing from before the id was kept: by name, and the device must be that user's; the id is kept from then on.
+D7="$T/data7"; mkdir -p "$D7"; API7="http://127.0.0.1:8790"
+old_config() { python3 - "$T/data/config.json" "$D7/config.json" "$cur" "$1" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+json.dump({"web_port": 8790, "sync_interval_min": 0, "profiles_custom": True, "profiles": [], "server_url": sys.argv[3],
+           "token": c["token"], "device_id": c["device_id"], "username": "tester", "tls_verify": c["tls_verify"],
+           "setup_complete": sys.argv[4] == "done"}, open(sys.argv[2], "w"))
+PY
+}
+seventh() {
+  ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_MOUNTS="$MB" ROMM_SYNC_DATA="$D7" ROMM_SYNC_AUTOSTART="$T/etaHEN7" \
+    ROMM_SYNC_CATALOG="$T/catalog.json" ROMM_SYNC_APP_DIRS="$T/apps" ROMM_SYNC_FS_ROOTS="$T" \
+    ROMM_SYNC_UPDATE_URL="http://127.0.0.1:$MOCK_PORT/_github/release" ROMM_SYNC_PRESETS_URL="http://127.0.0.1:$MOCK_PORT/_github/assets" \
+    "$ROOT/build/host/romm-sync" >>"$D7/daemon.log" 2>&1 &
+  pid7=$!
+  for _ in $(seq 1 20); do curl -sf "$API7/api/status" >/dev/null && break; sleep 0.25; done
+}
+move7() { curl -s -o "$T/move.json" -w '%{http_code}' -X POST "$API7/api/server/move" -d "$1"; echo " $(cat "$T/move.json")"; }
+old_config setup; seventh
+[[ "$(curl -sf "$API7/api/config" | python3 -c "import json,sys; print(repr(json.load(sys.stdin)['user_id']))")" == "''" ]] || fail "the old pairing must start without a user id"
+who '{"username":"renamed"}'
+r=$(move7 "{\"server_url\":\"$new\"}"); [[ "$r" == "409 "* ]] || fail "no id kept and another name there: $r"
+who '{"device_user_id":2}'
+r=$(move7 "{\"server_url\":\"$new\"}"); [[ "$r" == "409 "* ]] || fail "the device is another user's there: $r"
+who '{"device_user_id":0}'
+r=$(move7 "{\"server_url\":\"$new\"}"); [[ "$r" == "200 "* ]] || fail "an old pairing's move (the device doesn't say whose it is): $r"
+[[ "$(cfg user_id "$D7") $(cfg server_url "$D7")" == "1 $new" ]] || fail "a move must keep the user id it found: $(cfg user_id "$D7") $(cfg server_url "$D7")"
+who '{}'
+kill $pid7; wait $pid7 2>/dev/null || true
+old_config done; seventh
+for _ in $(seq 1 40); do [[ "$(cfg user_id "$D7")" == 1 ]] && break; sleep 0.5; done
+[[ "$(cfg user_id "$D7")" == 1 ]] || fail "an old pairing's first sync must fetch the user id: $(cfg user_id "$D7"); $(tail -5 "$D7/daemon.log")"
+kill $pid7; wait $pid7 2>/dev/null || true
+
 echo "PASS"

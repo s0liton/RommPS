@@ -162,6 +162,7 @@ int config_load(void) {
             get_str(j, "token", g_cfg.token, sizeof g_cfg.token);
             get_str(j, "device_id", g_cfg.device_id, sizeof g_cfg.device_id);
             get_str(j, "username", g_cfg.username, sizeof g_cfg.username);
+            get_str(j, "user_id", g_cfg.user_id, sizeof g_cfg.user_id);
             get_str(j, "server_version", g_cfg.server_version, sizeof g_cfg.server_version);
             /* Not in config_apply_json: set with the certificate upload, or here by hand. */
             get_str(j, "client_cert", g_cfg.client_cert, sizeof g_cfg.client_cert);
@@ -199,6 +200,7 @@ cJSON *config_to_json(int include_secrets) {
     if (include_secrets) cJSON_AddStringToObject(j, "romm_device_name", g_cfg.romm_device_name);
     cJSON_AddStringToObject(j, "device_id", g_cfg.device_id);
     cJSON_AddStringToObject(j, "username", g_cfg.username);
+    cJSON_AddStringToObject(j, "user_id", g_cfg.user_id);
     cJSON_AddStringToObject(j, "client_device_identifier", g_cfg.client_device_identifier);
     if (include_secrets) cJSON_AddStringToObject(j, "token", g_cfg.token);
     cJSON_AddBoolToObject(j, "tls_verify", g_cfg.tls_verify);

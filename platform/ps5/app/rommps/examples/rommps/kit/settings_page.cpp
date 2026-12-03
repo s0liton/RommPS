@@ -132,6 +132,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     }
 
     r[kEmulators] = {RowKind::action, "Configure Emulators", "", ""};
+    r[kMove] = {RowKind::action, "Update Server Connection", "", app.status().server};
     r[kSetup] = {RowKind::action, "Re-run setup wizard", "", ""};
     r[kForget] = {RowKind::action, "Unpair from RomM", "", "Files on this " ROMM_HERE " are kept"};
     r[kForget].danger = true;
@@ -157,7 +158,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
         {"Theme, sounds and notifications", {kLook, kSounds, kNotify, -1}},
         {"Emulators", {kEmulators, -1}},
         {"Updates", {kUpdate, kUpdateCheck, -1}},
-        {"RomM", {kSetup, kForget, -1}},
+        {"RomM", {kMove, kSetup, kForget, -1}},
         {"Help", {kDiagnostics, -1}},
     };
     std::vector<Row> out;
@@ -322,6 +323,12 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         break;
     case kEmulators:
         emulators_asked_ = true;
+        break;
+    case kMove:
+        if (app.status().busy)
+            app.say(App::kMoveBusy);
+        else
+            server_asked_ = true;
         break;
     case kDiagnostics:
         diag_ = 1;

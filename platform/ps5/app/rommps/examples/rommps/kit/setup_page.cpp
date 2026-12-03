@@ -168,7 +168,7 @@ std::string tail(const hui::gfx::Font &font, const std::string &text, float size
     return from ? "\xE2\x80\xA6" + text.substr(char_boundary(text, from + 1)) : text;
 }
 
-hui::ui::KeyboardLayout url_layout()
+hui::ui::KeyboardLayout url_layout(const char *done)
 {
     using hui::ui::KeyKind;
     using hui::ui::KeyboardKey;
@@ -188,7 +188,7 @@ hui::ui::KeyboardLayout url_layout()
                                        {KeyKind::character, "https://", "", 3, ""},
                                        {KeyKind::character, ":8080", "", 2, ""},
                                        {KeyKind::layout, "", "", 1, ""},
-                                       {KeyKind::done, "", "", 2, "Connect"}});
+                                       {KeyKind::done, "", "", 2, done}});
     return l;
 }
 
@@ -196,7 +196,7 @@ hui::ui::KeyboardLayout url_layout()
 
 SetupPage::SetupPage()
 {
-    keys_.set_layouts({url_layout(), hui::ui::KeyboardLayout::symbols()});
+    keys_.set_layouts({url_layout("Connect"), hui::ui::KeyboardLayout::symbols()});
     keys_.style.bindings.backspace = Action::west;
     keys_.style.bindings.shift = Action::jump_prev;
     keys_.style.bindings.done = Action::jump_next;
@@ -224,9 +224,19 @@ void SetupPage::edit_emulators()
     go(kEmulators);
 }
 
+void SetupPage::edit_server()
+{
+    editing_ = true;
+    changing_ = false;
+    go(kServer);
+    error_.clear();
+    url_known_ = false;
+}
+
 void SetupPage::enter()
 {
     editing_ = false;
+    changing_ = false;
     go(kServer);
     error_.clear();
     url_known_ = false;
@@ -244,6 +254,9 @@ void SetupPage::go(Step step)
     switch (step)
     {
     case kServer:
+        // The key that sends the address says what it does with it.
+        keys_.style.done_label = editing_ ? "Update" : "Connect";
+        keys_.set_layouts({url_layout(keys_.style.done_label.c_str()), hui::ui::KeyboardLayout::symbols()});
         keys_.enter();
         break;
     case kEmulators:
@@ -272,7 +285,11 @@ void SetupPage::follow_status(App &app)
     if (editing_)
         return; // Settings' Emulators: the setup is done, its steps don't follow the status
     const Status &s = app.status();
-    if (!s.paired)
+    // Another server asked for while paired: steps 1 and 2 as when unpaired,
+    // until RomM approves the new pairing (the old one stays until then).
+    if (!s.paired || (step_ == kApprove && s.pairing == "ok"))
+        changing_ = false;
+    if (!s.paired || changing_)
     {
         if (s.pairing == "pending")
         {
@@ -343,6 +360,35 @@ void SetupPage::update(App &app, const hui::InputFrame &input, float dt, hui::ui
     }
 }
 
+void SetupPage::move_server(App &app)
+{
+    App *a = &app;
+    app.server_move(url_, tls_verify_, [this, a](const Response &r) {
+        if (r.ok())
+        {
+            a->say("Server address updated");
+            if (editing_)
+                editing_ = false; // back to Settings
+            else
+            {
+                changing_ = false;
+                go(kEmulators);
+            }
+            return;
+        }
+        // Setting up again, and another server answers there (or RomM Sync is
+        // too old to move): paired with, as the first time.
+        if (changing_ && (r.status == 409 || r.status == 404))
+        {
+            a->pair_start(url_, tls_verify_);
+            return;
+        }
+        busy_ = false;
+        error_ = r.status == 409 ? "Not the RomM server this " ROMM_HERE " is paired with. Re-run setup wizard to pair with it"
+                                 : r.message();
+    });
+}
+
 void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hui::ui::Feedback &feedback)
 {
     hui::InputFrame input = pad;
@@ -366,7 +412,19 @@ void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hu
             feedback.play(Cue::toggle);
         }
         keys_.set_length(static_cast<int>(url_.size()));
-        if (keys_.handle(input, feedback) == hui::ui::Event::activated)
+        const hui::ui::Event event = keys_.handle(input, feedback);
+        if (event == hui::ui::Event::cancelled && editing_)
+        {
+            editing_ = false; // back to Settings, nothing changed
+            return;
+        }
+        if (event == hui::ui::Event::cancelled && changing_)
+        {
+            changing_ = false; // the server stays as it was
+            go(kEmulators);
+            return;
+        }
+        if (event == hui::ui::Event::activated)
         {
             while (!url_.empty() && url_.back() == ' ')
                 url_.pop_back();
@@ -379,7 +437,10 @@ void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hu
             {
                 error_.clear();
                 busy_ = true;
-                app.pair_start(url_, tls_verify_);
+                if (editing_ || changing_)
+                    move_server(app);
+                else
+                    app.pair_start(url_, tls_verify_);
                 feedback.play(Cue::launch);
             }
         }
@@ -1127,6 +1188,14 @@ void SetupPage::update_emulators(App &app, const hui::InputFrame &pad, float dt,
         save_emulators(app, feedback);
         return;
     }
+    // Setting up again: back to the server's address, for a RomM that moved.
+    if (!editing_ && input.is_pressed(Action::back) && !busy_)
+    {
+        feedback.play(Cue::back);
+        changing_ = true;
+        go(kServer);
+        return;
+    }
     if (e.row < 0 || !emulators_loaded_ || e.row >= static_cast<int>(refs.size()))
         return;
     const RowRef &ref = refs[static_cast<std::size_t>(e.row)];
@@ -1627,7 +1696,12 @@ std::vector<hui::ui::Hint> SetupPage::hints() const
     switch (step_)
     {
     case kServer:
-        return {{Button::square, "Delete"}, {Button::triangle, tls_verify_ ? "Don't verify TLS certificate" : "Verify TLS certificate"}, {Button::r2, "Connect"}};
+    {
+        std::vector<hui::ui::Hint> hints = {{Button::square, "Delete"}, {Button::triangle, tls_verify_ ? "Don't verify TLS certificate" : "Verify TLS certificate"}, {Button::r2, editing_ ? "Update" : "Connect"}};
+        if (changing_ || editing_)
+            hints.push_back({Button::circle, "Back"});
+        return hints;
+    }
     case kApprove:
         return {{Button::circle, "Use another server"}};
     case kEmulators:
@@ -1642,7 +1716,7 @@ std::vector<hui::ui::Hint> SetupPage::hints() const
                 return {{Button::triangle, "Save"}, {Button::cross, cross}, {Button::circle, "Back"}};
             if (editing_)
                 return {{Button::cross, cross}, {Button::circle, "Back"}};
-            return {{Button::cross, cross}};
+            return {{Button::cross, cross}, {Button::circle, "Change server"}};
         }
     default:
         return {{Button::cross, "Choose"}, {Button::circle, "Back"}};
@@ -1686,8 +1760,12 @@ void SetupPage::draw_steps(hui::gfx::DrawList &list, const hui::ui::Fonts &, con
 void SetupPage::draw_server(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app,
                             float clock) const
 {
-    draw_heading(list, fonts, look, "Connect to your RomM server",
-                 "Its address as you'd open it in a browser, like http://192.168.1.20:8080 or https://romm.example.com");
+    if (editing_)
+        draw_heading(list, fonts, look, "Update Server Connection",
+                     "The new address of the RomM server this " ROMM_HERE " is paired with. Games and saves stay as they are.");
+    else
+        draw_heading(list, fonts, look, "Connect to your RomM server",
+                     "Its address as you'd open it in a browser, like http://192.168.1.20:8080 or https://romm.example.com");
     draw_panel(list, look, kField, 22);
     const float size = 34.0f;
     const std::string shown = tail(*fonts.regular.font, url_, size, kField.w - 80);

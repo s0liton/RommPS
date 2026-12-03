@@ -14,6 +14,10 @@ void sync_new_pairing(void);
 /* Whether the games here are still being matched after one: until that's
  * done, a game not reached yet looks like it isn't here. */
 int sync_matching(void);
+/* The server paired with is at another address (pair_move): its records stay.
+ * username and user_id are who the token is there. 0 once saved, -2 while a
+ * sync runs (nothing changes: it would take the new address for another server). */
+int sync_server_moved(const char *base, const char *username, const char *user_id);
 int sync_is_running(void);
 /* Waits for a sync running and holds the next back while files move. */
 void sync_pause(void);

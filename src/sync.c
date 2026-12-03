@@ -4637,6 +4637,36 @@ void sync_new_pairing(void) {
     LOGI("new pairing: the games are matched again");
 }
 
+/* Not while a sync runs: it would find the new address with the old id and
+ * take it for another server. */
+int sync_server_moved(const char *base, const char *username, const char *user_id) {
+    char was[sizeof g_cfg.server_url], name[sizeof g_cfg.username], uid[sizeof g_cfg.user_id], id[700];
+    if (pthread_mutex_trylock(&g_run_lock) != 0) return -2;
+    config_lock();
+    str_copy(was, sizeof was, g_cfg.server_url);
+    str_copy(name, sizeof name, g_cfg.username);
+    str_copy(uid, sizeof uid, g_cfg.user_id);
+    str_copy(g_cfg.server_url, sizeof g_cfg.server_url, base);
+    if (username[0]) str_copy(g_cfg.username, sizeof g_cfg.username, username);
+    if (user_id[0]) str_copy(g_cfg.user_id, sizeof g_cfg.user_id, user_id);
+    int rc = config_save() ? -1 : 0;
+    if (rc) {
+        str_copy(g_cfg.server_url, sizeof g_cfg.server_url, was);
+        str_copy(g_cfg.username, sizeof g_cfg.username, name);
+        str_copy(g_cfg.user_id, sizeof g_cfg.user_id, uid);
+    }
+    config_unlock();
+    if (!rc) {
+        server_id(id, sizeof id);
+        state_lock();
+        jset_str(state_section("server"), "id", id);
+        state_save();
+        state_unlock();
+    }
+    pthread_mutex_unlock(&g_run_lock);
+    return rc;
+}
+
 /* The same check at every sync, for a config changed some other way. A state
  * from before servers were recorded belongs to the server paired now. */
 static void forget_other_server(void) {
@@ -4748,6 +4778,7 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         return;
     }
     romm_update_device_name();
+    romm_update_user_id();
     n64_split_pass(&c);
     share_saves(&c);
     scan_saves(&c);
