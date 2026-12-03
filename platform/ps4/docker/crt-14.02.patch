@@ -1,0 +1,32 @@
+--- a/crt/kernel.c
++++ b/crt/kernel.c
+@@ -984,6 +984,15 @@
+     KERNEL_OFFSET_VMSPACE_P_ROOT = 0; // TODO
+     break;
+ 
++  case 0x14020000:
++    KERNEL_ADDRESS_IMAGE_BASE = lstar - 0x000001C0;
++    KERNEL_ADDRESS_TARGETID   = KERNEL_ADDRESS_IMAGE_BASE + 0x021CC60D;
++    KERNEL_ADDRESS_COPYIN     = KERNEL_ADDRESS_IMAGE_BASE + 0x002BDD40;
++    KERNEL_ADDRESS_COPYOUT    = KERNEL_ADDRESS_IMAGE_BASE + 0x002BDC50;
++
++    KERNEL_OFFSET_VMSPACE_P_ROOT = 0; // TODO
++    break;
++
+   default:
+     if(fw < 0x14000000) {
+       return -ENOSYS;
+--- a/crt/patch.c
++++ b/crt/patch.c
+@@ -366,6 +366,11 @@
+     patch2 = 0x003B38C0;
+     patch3 = 0x001FC801;
+     break;
++  case 0x1402:
++    patch1 = 0x003B3C10;
++    patch2 = 0x003B3C30;
++    patch3 = 0x001FCC01;
++    break;
+   default:
+     klog_printf("Unsupported firmware %x\n", fw);
+   }
