@@ -1226,14 +1226,25 @@ hist() { curl -sf "$API/api/status" | python3 -c "import json,sys; print(len(jso
 n=$(hist)
 post /api/pair/forget >/dev/null
 post /api/config '{"tls_verify":false}' >/dev/null
+# The matching that follows takes a while with many games (here: a slow RomM).
+curl -sfk -X POST "https://127.0.0.1:$TLS_PORT/_admin/slow_platforms" -d '{"seconds":3}' >/dev/null
 post /api/pair/start "{\"server_url\":\"https://127.0.0.1:$TLS_PORT\"}" >/dev/null
-for _ in $(seq 1 20); do [[ "$(curl -sf "$API/api/status" | python3 -c "import json,sys; print(json.load(sys.stdin)['paired'])")" == True ]] && break; sleep 0.5; done
+for _ in $(seq 1 40); do [[ "$(curl -sf "$API/api/status" | python3 -c "import json,sys; print(json.load(sys.stdin)['paired'])")" == True ]] && break; sleep 0.2; done
 grep -q "new pairing: the games are matched again" "$T/daemon.log" || fail "pairing again didn't forget the old server's records"
+# Until it's done, a game here that isn't matched yet looks like it isn't
+# here: no download starts, and the answer says to wait.
+early=$(curl -s -X POST "$API/api/download" -d '{"rom_id":950,"name":"Zelda"}')
+[[ "$early" == *"still being matched"* ]] || fail "a download asked for while the games are matched must be told to wait: $early"
+early=$(curl -s -X POST "$API/api/download" -d '{"collection_id":"1","collection_kind":"regular"}')
+[[ "$early" == *"still being matched"* ]] || fail "a collection asked for while the games are matched must be told to wait: $early"
+curl -sfk -X POST "https://127.0.0.1:$TLS_PORT/_admin/slow_platforms" -d '{"seconds":0}' >/dev/null
 # Pairing syncs by itself: everything goes up to the new server, nothing fails.
 wait_sync $((n + 1))
 [[ "$(last reason)" == "paired" ]] || fail "expected the pairing's own sync: $(last reason)"
 [[ "$(last failed)" == 0 ]] || fail "after pairing with another server nothing may fail: $(last failed) failed"
 [[ "$(last uploaded)" -ge 1 ]] || fail "the saves must go up to the new server: $(last uploaded)"
+late=$(curl -s -X POST "$API/api/download" -d '{"collection_id":"999999","collection_kind":"regular"}')
+[[ "$late" != *"still being matched"* ]] || fail "once the games are matched, downloads must be taken again: $late"
 
 echo "18. a game's details, the folder picker, and folders picked for a system no emulator plays"
 det=$(curl -sf "$API/api/roms/11/details" | python3 -c "
