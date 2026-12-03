@@ -37,6 +37,12 @@ cJSON *romm_get_lean(const char *path, const char *const *drop, long *status);
 /* Tells RomM the console's name when it changed (or was never sent): the
  * console was renamed, or its name set in the web UI. One request, only then. */
 void romm_update_device_name(void);
+/* The user's id out of a reply that carries one as a number under key
+ * (/api/users/me's "id", a device's "user_id"); "" when it doesn't. */
+void romm_user_id(const cJSON *j, const char *key, char *out, size_t n);
+/* Asks RomM who the token is when the id isn't saved yet (a pairing from
+ * before it was kept). One request, only then. */
+void romm_update_user_id(void);
 
 /* GETs a paged RomM list such as /api/roms?..., limit items from offset, 60
  * at a time (the library's page), 16 on the PS4. RomM's game lists carry each

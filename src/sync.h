@@ -11,6 +11,10 @@ void sync_init(void);                    /* starts the worker thread */
 void sync_request(const char *reason);   /* queued; repeats are merged */
 /* After pairing: forgets the game and save ids of any server before. */
 void sync_new_pairing(void);
+/* The server paired with is at another address (pair_move): its records stay.
+ * username and user_id are who the token is there. 0 once saved, -2 while a
+ * sync runs (nothing changes: it would take the new address for another server). */
+int sync_server_moved(const char *base, const char *username, const char *user_id);
 int sync_is_running(void);
 /* Waits for a sync running and holds the next back while files move. */
 void sync_pause(void);

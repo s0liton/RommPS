@@ -203,6 +203,8 @@ class RommPS final : public app::Concept
         // Settings' Emulators opens that setup step on its own.
         if (settings_.take_emulators_request())
             setup_.edit_emulators();
+        if (settings_.take_server_request())
+            setup_.edit_server();
         const bool setting_up = (!ready && app_.status().known && app_.status().reachable) || setup_.editing();
         if (setting_up && !setting_up_ && !setup_.editing())
             setup_.enter();

@@ -774,6 +774,7 @@ void App::refresh_status()
         status_.uptime = num(j.get(), "uptime");
         const cJSON *sync = cJSON_GetObjectItemCaseSensitive(j.get(), "sync");
         status_.syncing = flag(sync, "running");
+        status_.busy = status_.syncing || flag(j.get(), "busy");
         status_.phase = plain(str(sync, "phase"));
         status_.last_run = num(sync, "last_run");
         status_.sync_count = static_cast<int>(num(sync, "sync_count"));
@@ -1578,6 +1579,24 @@ void App::pair_start(const std::string &server_url, bool tls_verify)
         status_.user_code = str(j.get(), "user_code");
         status_.verification_url = str(j.get(), "verification_url");
         config_.known = false; // the server's address changed
+    });
+}
+
+void App::server_move(const std::string &server_url, bool tls_verify, Api::Callback done)
+{
+    std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
+    cJSON_AddStringToObject(body.get(), "server_url", server_url.c_str());
+    cJSON_AddBoolToObject(body.get(), "tls_verify", tls_verify);
+    char *text = cJSON_PrintUnformatted(body.get());
+    const std::string json = text ? text : "{}";
+    cJSON_free(text);
+    api_.post("/api/server/move", json, [this, done = std::move(done)](const Response &r) {
+        if (r.ok())
+        {
+            config_.known = false; // the server's address changed
+            refresh_status();
+        }
+        done(r);
     });
 }
 
