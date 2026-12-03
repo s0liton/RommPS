@@ -4626,12 +4626,14 @@ static void forget_other_server(void) {
 }
 
 /* gopher64's name for a game's save files (n64_gopher_name: a SHA-256 of
- * the whole ROM), kept in the state's roms entry while the file stays the same. */
+ * the whole ROM), kept in the state's roms entry while the file and the
+ * naming rules stay the same. */
 static int gopher_name(const local_rom *r, const char *file, char *out, size_t n) {
     const double size = (double)file_size(file), mtime = (double)file_mtime(file);
     state_lock();
     const cJSON *e = state_entry("roms", r->path);
-    const int fresh = e && jget_num(e, "g64_size", -1) == size && jget_num(e, "g64_mtime", -1) == mtime;
+    const int fresh = e && jget_num(e, "g64_size", -1) == size && jget_num(e, "g64_mtime", -1) == mtime &&
+                      jget_num(e, "g64_rules", 1) == N64_GOPHER_RULES;
     str_copy(out, n, fresh ? jget_str(e, "g64_name", "") : "");
     state_unlock();
     if (out[0]) return 0;
@@ -4642,9 +4644,25 @@ static int gopher_name(const local_rom *r, const char *file, char *out, size_t n
         jset_str(w, "g64_name", out);
         jset_num(w, "g64_size", size);
         jset_num(w, "g64_mtime", mtime);
+        jset_num(w, "g64_rules", N64_GOPHER_RULES);
     }
     state_unlock();
     return 0;
+}
+
+/* A .7z gopher64 plays but RommPS can't hash: said once a file, not every
+ * sync. 1 the first time for this file as it is. */
+static int seven_zip_news(const local_rom *r, const char *file) {
+    const double size = (double)file_size(file), mtime = (double)file_mtime(file);
+    state_lock();
+    cJSON *w = state_entry("roms", r->path);
+    const int news = w && (jget_num(w, "g64_7z_size", -1) != size || jget_num(w, "g64_7z_mtime", -1) != mtime);
+    if (news) {
+        jset_num(w, "g64_7z_size", size);
+        jset_num(w, "g64_7z_mtime", mtime);
+    }
+    state_unlock();
+    return news;
 }
 
 /* Mupen64Plus standalone's N64 saves (n64.h). A .srm newer than its
@@ -4660,7 +4678,11 @@ static void n64_split_pass(const scan_ctx *c) {
         if (game_file(r, file, sizeof file) != 0) continue;
         if (!strcmp(m->emulator, "gopher64")) {
             if (gopher_name(r, file, name, sizeof name) != 0) {
-                LOGD("%s: no name for its save (not an N64 ROM gopher64 reads)", path_basename(file));
+                if (str_ieq(path_ext(file), ".7z") && seven_zip_news(r, file))
+                    LOGI("not syncing %s saves for %s: it's a .7z file, and RommPS can't open .7z files to work out the save's name",
+                         emu_name(m), path_basename(file));
+                else
+                    LOGD("%s: no name for its save (not an N64 ROM gopher64 reads)", path_basename(file));
                 continue;
             }
         } else if (n64_mupen_name(m->n64_split_dir, m->n64_ini, file, r->n64_md5, name, sizeof name) != 0) {
