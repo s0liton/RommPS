@@ -28,9 +28,10 @@ int n64_mupen_name(const char *dir, const char *ini, const char *rom, const char
  * [a-zA-Z0-9_ -] kept, trimmed; nothing when it isn't UTF-8 by Rust's rules),
  * else the game id at 0x3B ("UNK" with a NUL in it), then "-" and the
  * SHA-256 of the ROM in .z64 order in capitals. A .zip is the first entry
- * with a ROM's extension in it, as gopher64 picks it. Its .eep, .sra, .fla
- * and .mpk are Mupen64Plus's. 0, or -1 when it isn't an N64 ROM it can read
- * (a .7z included). */
+ * with a ROM's extension in it, as gopher64 picks it. Its .eep, .fla and
+ * .mpk are Mupen64Plus's; its .sra has the bytes in the console's order,
+ * where Mupen64Plus turns each 32-bit word around (console_order below). 0,
+ * or -1 when it isn't an N64 ROM it can read (a .7z included). */
 int n64_gopher_name(const char *rom, char *out, size_t n);
 
 /* Goes up whenever n64_gopher_name answers differently for some ROM, so
@@ -40,12 +41,12 @@ int n64_gopher_name(const char *rom, char *out, size_t n);
 /* The files newer than the shadow: joined into it, the parts of the .srm the
  * game doesn't use kept as they were. 1 when the shadow was written, 0 when
  * there was nothing to do, -1 on an error. */
-int n64_fold(const char *dir, const char *name, const char *shadow);
+int n64_fold(const char *dir, const char *name, const char *shadow, int console_order);
 
 /* The shadow newer than the files (or, force, whatever the dates: RomM's
  * save just put there): what the game uses in it written to them, dated as
  * the shadow. 1 when files were written, 0 when there was nothing to do, -1
  * on an error. */
-int n64_unfold(const char *dir, const char *name, const char *shadow, int force);
+int n64_unfold(const char *dir, const char *name, const char *shadow, int force, int console_order);
 
 #endif
