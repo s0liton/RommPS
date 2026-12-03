@@ -558,6 +558,9 @@ void SetupPage::load_emulators(App &app)
                                          : str(cJSON_GetObjectItemCaseSensitive(c, "profile"), "save_layout");
                 if (sy.key == "ps2" && std::string(layout) == "ps2")
                     e.ps2_game_saves = true;
+                const cJSON *none = cJSON_GetObjectItemCaseSensitive(p, "no_saves");
+                if (cJSON_IsTrue(none ? none : cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(c, "profile"), "no_saves")))
+                    e.no_saves.insert(sy.key);
                 e.systems.push_back(std::move(sy));
             }
             // No preset: each of its systems is set up with folders the user picks.
@@ -1003,11 +1006,16 @@ std::vector<Row> SetupPage::emulator_rows(const App &app, std::vector<RowRef> *r
                 also_names += (also_names.empty() ? "Also in " : ", ") + o.label;
         }
         const bool open = expanded_ == c.key && !main.empty();
+        // A system that keeps no saves at all (in the emulator that plays it):
+        // said so, where its save sync would be.
+        bool no_saves = false;
+        for (const Emulator &e : emulators_)
+            no_saves |= e.root == main && e.no_saves.count(c.key);
         std::string detail;
         if (!open && !main.empty())
         {
             detail = also_names;
-            if (saves && sync_index(c.key))
+            if (saves && sync_index(c.key) && !no_saves)
                 detail += std::string(detail.empty() ? "" : "  \xC2\xB7  ") + "Sync: " + kSyncLabel[sync_index(c.key)];
         }
         Row platform{RowKind::choice, system_name(c.key), label, detail};
@@ -1072,7 +1080,7 @@ std::vector<Row> SetupPage::emulator_rows(const App &app, std::vector<RowRef> *r
                 continue;
             static const char *const kLabels[] = {"      Games folder", "      Saves folder", "      States folder"};
             static const char *const kKeys[] = {"rom_dir", "save_dir", "state_dir"};
-            for (int k = 0; k < (saves ? 3 : 1); ++k)
+            for (int k = 0; k < (saves && !no_saves ? 3 : 1); ++k)
             {
                 const std::string picked = sys->second.at(o->root)[static_cast<std::size_t>(k)];
                 const std::string def = found != em->dirs.end() ? found->second[static_cast<std::size_t>(k)] : "";
@@ -1086,7 +1094,9 @@ std::vector<Row> SetupPage::emulator_rows(const App &app, std::vector<RowRef> *r
             }
         }
         // Then what's this platform's own: its save sync, PS2's memory cards.
-        if (saves)
+        if (saves && no_saves)
+            add({RowKind::info, "   Saves", "This system has no save files", ""}, {});
+        else if (saves)
             add({RowKind::choice, "   Sync", kSyncLabel[sync_index(c.key)], ""}, {RowRef::kSysSync, -1, c.key});
         // Memory cards: one method per system, never both. PS2 can be chosen
         // when an emulator keeps either (LRPS2), or when RomM Sync gives each

@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "2026.11.30.1",
+  "version": "2026.12.03.1",
   "console": "steamdeck",
   "emulators": [
     {
@@ -3138,7 +3138,8 @@
             ],
             "dir": "atari2600",
             "emulator": "stella",
-            "rom_dir": "{games}/atari2600"
+            "rom_dir": "{games}/atari2600",
+            "no_saves": true
           }
         ]
       }
