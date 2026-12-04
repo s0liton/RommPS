@@ -70,6 +70,7 @@ static const char *retroarch_rom_dir(const char *root);
 static int retroarch_label(const char *root, char *label, size_t ln, char *name, size_t nn);
 static int refresh(void);
 static int autostart_enabled(void);
+static int esde_dirs(char (*roms)[1024], char (*media)[1024], int max);
 
 /* A release carries the service once for each kind of machine: the Deck's
  * (x86_64) under the names it always had, the ARM build's with -aarch64. Each
@@ -103,6 +104,7 @@ static plat_info_t INFO = {
     .autostart_enabled = autostart_enabled,
     .here = "Deck",
     .peers = "devices",
+    .esde_dirs = esde_dirs,
 };
 
 const plat_info_t *plat_info(void) { return &INFO; }
@@ -433,20 +435,18 @@ static void ed_cloud_sync_check(void) {
     write_file_atomic(p, "", 0);
 }
 
-/* Where emulators installed on their own keep games ({roms}/<system>, as
- * ES-DE names systems): EmuDeck's roms folder when it's set up, else the one
- * ES-DE is set to, else ES-DE's default, ~/ROMs. */
-static void roms_dir(char *out, size_t n) {
-    if (g_ed[ED_SAVES][0]) {
-        str_copy(out, n, g_ed[ED_ROMS]);
-        return;
-    }
+/* A setting from ES-DE's own es_settings.xml (<string name="ROMDirectory"
+ * value="~/ROMs" />), "~" as the home folder and without trailing slashes.
+ * 1 if it's set to something; 0 also when ES-DE has never run here. */
+static int esde_setting(const char *name, char *out, size_t n) {
     static const char *const settings[] = {"ES-DE/settings/es_settings.xml", ".emulationstation/es_settings.xml"};
+    char key[64];
+    snprintf(key, sizeof key, "name=\"%s\"", name);
     for (size_t i = 0; i < sizeof settings / sizeof settings[0]; i++) {
         char p[PATH_MAX_LEN], v[PATH_MAX_LEN];
         path_join(p, sizeof p, g_home, settings[i]);
         char *txt = read_file(p, NULL);
-        const char *at = txt ? strstr(txt, "name=\"ROMDirectory\"") : NULL;
+        const char *at = txt ? strstr(txt, key) : NULL;
         const char *val = at ? strstr(at, "value=\"") : NULL;
         size_t l = val ? strcspn(val + 7, "\"\n") : 0;
         if (l && l < sizeof v) {
@@ -456,11 +456,62 @@ static void roms_dir(char *out, size_t n) {
             size_t ol = strlen(out);
             while (ol > 1 && out[ol - 1] == '/') out[--ol] = 0;
             free(txt);
-            return;
+            return 1;
         }
         free(txt);
     }
-    path_join(out, n, g_home, "ROMs");
+    return 0;
+}
+
+/* Where emulators installed on their own keep games ({roms}/<system>, as
+ * ES-DE names systems): EmuDeck's roms folder when it's set up, else the one
+ * ES-DE is set to, else ES-DE's default, ~/ROMs. */
+static void roms_dir(char *out, size_t n) {
+    if (g_ed[ED_SAVES][0]) {
+        str_copy(out, n, g_ed[ED_ROMS]);
+        return;
+    }
+    if (!esde_setting("ROMDirectory", out, n)) path_join(out, n, g_home, "ROMs");
+}
+
+/* One ES-DE install, unless it's one already listed: its games and media
+ * folders must be there, or at least the folder the media one goes in. */
+static int add_esde(char (*roms)[1024], char (*media)[1024], int n, int max, const char *r, const char *m) {
+    char parent[PATH_MAX_LEN];
+    if (n >= max || !r[0] || !m[0] || !dir_exists(r)) return n;
+    str_copy(parent, sizeof parent, m);
+    char *slash = strrchr(parent, '/');
+    if (slash && slash > parent) *slash = 0;
+    if (!dir_exists(m) && !dir_exists(parent)) return n;
+    for (int i = 0; i < n; i++)
+        if (!strcmp(roms[i], r) && !strcmp(media[i], m)) return n;
+    str_copy(roms[n], sizeof roms[n], r);
+    str_copy(media[n], sizeof media[n], m);
+    return n + 1;
+}
+
+/* RetroDECK's ES-DE (inside its Flatpak) and the one installed on its own,
+ * EmuDeck's included, as its es_settings.xml has it: that's what ES-DE
+ * reads, so it wins over EmuDeck's ESDEscrapData, which only counts before
+ * ES-DE has run (an empty MediaDirectory is ~/ES-DE/downloaded_media, not
+ * EmuDeck's folder). */
+static int esde_dirs(char (*roms)[1024], char (*media)[1024], int max) {
+    int n = 0;
+    if (g_rd[RD_SAVES][0]) {
+        for (size_t i = 0; i < RD_NDIRS; i++)
+            if (!strcmp(RD_DIRS[i].var, "rdmedia")) n = add_esde(roms, media, n, max, g_rd[RD_ROMS], g_rd[i]);
+    }
+    char es[PATH_MAX_LEN], r[PATH_MAX_LEN], m[PATH_MAX_LEN];
+    path_join(es, sizeof es, g_home, "ES-DE/settings/es_settings.xml");
+    if (file_exists(es)) {
+        if (!esde_setting("ROMDirectory", r, sizeof r)) path_join(r, sizeof r, g_home, "ROMs");
+        if (!esde_setting("MediaDirectory", m, sizeof m)) path_join(m, sizeof m, g_home, "ES-DE/downloaded_media");
+        if (!strstr(m, "%ESPATH%")) n = add_esde(roms, media, n, max, r, m);
+    } else if (g_ed[ED_SAVES][0]) {
+        for (size_t i = 0; i < ED_NDIRS; i++)
+            if (!strcmp(ED_DIRS[i].var, "edmedia")) n = add_esde(roms, media, n, max, g_ed[ED_ROMS], g_ed[i]);
+    }
+    return n;
 }
 
 static int catalog_var(const char *name, char *out, size_t n) {

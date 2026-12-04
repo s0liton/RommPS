@@ -1474,6 +1474,7 @@ void App::refresh_config()
         c.conflict_policy = str(j.get(), "conflict_policy", "ask");
         c.ps2_cards = str(j.get(), "ps2_cards", "per_game");
         c.cover_cache = flag(j.get(), "cover_cache");
+        c.esde_media = flag(j.get(), "esde_media");
         c.download_concurrency = static_cast<int>(num(j.get(), "download_concurrency", 1));
         config_ = c;
     });

@@ -19,6 +19,7 @@ So here's RommPS for the Steam Deck. I guess we'll call it... **RommDeck**. Yeah
   - Settings > Diagnostic bundle saves the logs for a bug report, with your server, names and addresses left out.
 - **Interactive library**
   - Browse your RomM library, download games and BIOS files straight into the folders your emulators read (SD card included), and resolve save conflicts.
+  - Games you download show up in ES-DE with their artwork already there: RomM's cover, plus the back cover, 3D box, disc, wheel, fanart, mix image, title screen and a screenshot when RomM keeps them from ScreenScraper. Artwork ES-DE scraped itself, or that you put there, is never touched, and ours leaves with the game. Settings > Artwork for ES-DE turns it off.
 - **BIOS and system files**
   - Get the BIOS files and firmware your emulators need: Switch keys and firmware straight into Eden, PS3 and Vita firmware ready to install.
 - **Built for the Deck**

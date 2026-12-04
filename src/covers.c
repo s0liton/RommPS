@@ -200,8 +200,49 @@ static int have(const char *p) {
     return miss && time(NULL) - miss < MISSING_SEC;
 }
 
+/* An asset's URL on RomM, and the header that lets us fetch it. */
+static void asset_url(const char *p, char *url, size_t un, char *auth, size_t an) {
+    char base[512];
+    config_lock();
+    str_copy(base, sizeof base, g_cfg.server_url);
+    snprintf(auth, an, "Bearer %s", g_cfg.token);
+    config_unlock();
+    /* Cover paths come with literal spaces in them ("?ts=2026-08-03 07:20:30"),
+     * which libcurl refuses: they get encoded. */
+    size_t o = (size_t)snprintf(url, un, "%s", base);
+    for (const unsigned char *c = (const unsigned char *)p; *c && o + 4 < un; c++) {
+        if (*c <= 0x20 || *c >= 0x7f || *c == '"' || *c == '<' || *c == '>' || *c == '\\' || *c == '^' ||
+            *c == '`' || *c == '{' || *c == '|' || *c == '}')
+            o += (size_t)snprintf(url + o, un - o, "%%%02X", *c);
+        else
+            url[o++] = (char)*c;
+    }
+    url[o] = 0;
+}
+
+int covers_get(const char *p, char **out, size_t *out_len) {
+    char auth[300], url[3200];
+    *out = NULL;
+    if (!valid_path(p)) return -2;
+    asset_url(p, url, sizeof url, auth, sizeof auth);
+    http_resp resp;
+    if (http_request("GET", url, auth, NULL, NULL, 0, &resp) != 0 || resp.status != 200) {
+        const int gone = resp.status == 404;
+        http_resp_free(&resp);
+        return gone ? 1 : -1;
+    }
+    *out = malloc(resp.len + 1);
+    if (*out) {
+        memcpy(*out, resp.body, resp.len);
+        (*out)[resp.len] = 0;
+        *out_len = resp.len;
+    }
+    http_resp_free(&resp);
+    return *out ? 0 : -1;
+}
+
 int covers_fetch(const char *p, char **out, size_t *out_len, const char **type) {
-    char base[512], auth[300], url[3200], cached[PATH_MAX_LEN], missing[PATH_MAX_LEN];
+    char auth[300], url[3200], cached[PATH_MAX_LEN], missing[PATH_MAX_LEN];
     if (!valid_path(p)) return -2;
     *type = image_type(p);
     cache_path(p, "", cached, sizeof cached);
@@ -215,21 +256,7 @@ int covers_fetch(const char *p, char **out, size_t *out_len, const char **type) 
     }
     time_t miss = file_mtime(missing);
     if (miss && time(NULL) - miss < MISSING_SEC) return 1;
-    config_lock();
-    str_copy(base, sizeof base, g_cfg.server_url);
-    snprintf(auth, sizeof auth, "Bearer %s", g_cfg.token);
-    config_unlock();
-    /* Cover paths come with literal spaces in them ("?ts=2026-08-03 07:20:30"),
-     * which libcurl refuses: they get encoded. */
-    size_t o = (size_t)snprintf(url, sizeof url, "%s", base);
-    for (const unsigned char *c = (const unsigned char *)p; *c && o + 4 < sizeof url; c++) {
-        if (*c <= 0x20 || *c >= 0x7f || *c == '"' || *c == '<' || *c == '>' || *c == '\\' || *c == '^' ||
-            *c == '`' || *c == '{' || *c == '|' || *c == '}')
-            o += (size_t)snprintf(url + o, sizeof url - o, "%%%02X", *c);
-        else
-            url[o++] = (char)*c;
-    }
-    url[o] = 0;
+    asset_url(p, url, sizeof url, auth, sizeof auth);
     http_resp resp;
     if (http_request("GET", url, auth, NULL, NULL, 0, &resp) != 0 || resp.status != 200) {
         int gone = resp.status == 404;

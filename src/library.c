@@ -1,6 +1,7 @@
 #include "library.h"
 #include "sync.h"
 #include "covers.h"
+#include "esde.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -76,7 +77,10 @@ static double mono_now(void) {
 
 /* A game came or went through us: the installed fingerprint (library_installed_sig) is worked out again. */
 static volatile int g_sig_stale = 1;
-static void installed_changed(void) { g_sig_stale = 1; }
+static void installed_changed(void) {
+    g_sig_stale = 1;
+    esde_wake();
+}
 
 static int progress_cb(void *ud, int64_t done, int64_t total) {
     job *j = ud;

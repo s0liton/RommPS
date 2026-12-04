@@ -80,6 +80,10 @@ typedef struct {
      * syncs with ("devices"); NULL: "console" and "consoles". */
     const char *here;
     const char *peers;
+    /* The ES-DE installs here: each one's ROMs folder and the media folder
+     * it shows artwork from (downloaded_media), up to max of them. Returns
+     * how many. NULL: no ES-DE on this machine. */
+    int (*esde_dirs)(char (*roms)[1024], char (*media)[1024], int max);
 } plat_info_t;
 
 const plat_info_t *plat_info(void);

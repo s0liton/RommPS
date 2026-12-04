@@ -35,7 +35,7 @@ SIGIL_SRCS := $(addprefix $(SIGIL)/src/,sync.c sync_state.c sync_kinds.c sync_ki
         zip_entries.c md5.c sha1.c io_file.c n64_save.c clock_gb.c rzip.c sfo_parser.c psp_sfo.c) \
         $(SIGIL)/third_party/tiny-AES-c/aes.c
 SRCS := src/main.c src/util.c src/version.c src/http.c src/clientcert.c src/romm.c src/config.c src/state.c \
-        src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/library.c src/firmware.c src/pair.c src/web.c src/update.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c \
+        src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/esde.c src/library.c src/firmware.c src/pair.c src/web.c src/update.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c \
         third_party/cJSON.c third_party/md5.c third_party/monocypher.c third_party/monocypher-ed25519.c \
         $(CHDR_SRCS) $(SIGIL_SRCS)
 HDRS := $(wildcard src/*.h) third_party/cJSON.h third_party/md5.h third_party/monocypher.h third_party/monocypher-ed25519.h \

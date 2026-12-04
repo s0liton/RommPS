@@ -14,6 +14,7 @@
 #include "config.h"
 #include "events.h"
 #include "covers.h"
+#include "esde.h"
 #include "detect.h"
 #include "http.h"
 #include "library.h"
@@ -167,6 +168,7 @@ static void *app_main(void *arg) {
     cfgwrite_init();
     library_init();
     covers_init();
+    esde_init();
     int port = g_cfg.web_port;
     if (web_start(port) != 0) LOGE("web UI unavailable");
 

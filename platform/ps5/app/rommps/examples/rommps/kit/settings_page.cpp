@@ -91,6 +91,8 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
             std::snprintf(detail, sizeof detail, "%s", "");
         r[kCovers] = {RowKind::toggle, "Keep all covers on the " ROMM_HERE, "", detail, c.cover_cache};
     }
+    r[kEsde] = {RowKind::toggle, "Artwork for ES-DE", "", "Covers, boxes and logos of the games you download",
+                c.esde_media};
 
     Row &update = r[kUpdate];
     update.kind = RowKind::action;
@@ -144,7 +146,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     if (armed_ == kSetup || armed_ == kForget)
         r[static_cast<std::size_t>(armed_)].value = "Press again to confirm";
     if (!c.known)
-        for (int i = kInterval; i <= kCovers; ++i)
+        for (int i = kInterval; i <= kEsde; ++i)
             r[static_cast<std::size_t>(i)].enabled = false;
 
     // In sections.
@@ -154,7 +156,11 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
         int ids[7];
     } kSections[] = {
         {"Sync", {kSaveSync, kInterval, kOnExit, kOnStart, kOnChange, kPolicy, kStates}},
+#if defined(ROMMPS_DECK)
+        {"Downloads", {kConcurrency, kCovers, kEsde, -1}},
+#else
         {"Downloads", {kConcurrency, kCovers, -1}},
+#endif
         {"Theme, sounds and notifications", {kLook, kSounds, kNotify, -1}},
         {"Emulators", {kEmulators, -1}},
         {"Updates", {kUpdate, kUpdateCheck, -1}},
@@ -314,6 +320,9 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         break;
     case kCovers:
         app.set_config(flag_json("cover_cache", !c.cover_cache), [](Config &k) { k.cover_cache = !k.cover_cache; });
+        break;
+    case kEsde:
+        app.set_config(flag_json("esde_media", !c.esde_media), [](Config &k) { k.esde_media = !k.esde_media; });
         break;
     case kUpdate:
         if (app.update().available && app.update().self_update)

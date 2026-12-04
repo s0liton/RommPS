@@ -45,6 +45,10 @@ DB = {
         10: {"id": 10, "platform_id": 1, "name": "Chrono Trigger", "fs_name": "Chrono Trigger (USA).sfc"},
         11: {"id": 11, "platform_id": 1, "name": "Super Metroid", "fs_name": "Super Metroid (USA).sfc",
              "summary": "A test summary.",
+             # What RomM keeps of ScreenScraper's pictures, and its screenshots.
+             "ss_metadata": {"box3d_path": "roms/1/11/box3d/box3d.png", "logo_path": "roms/1/11/logo/logo.png",
+                             "box2d_url": "https://screenscraper.example/media.php?ssid=secret"},
+             "merged_screenshots": ["/assets/romm/resources/roms/1/11/screenshots/0.jpg"],
              "metadatum": {"first_release_date": 764553600000, "publishers": ["Nintendo"], "developers": ["Nintendo R&D1"],
                            "genres": ["Platform", "Adventure"], "player_count": "1", "average_rating": 92.5},
              "hltb_metadata": {"main_story": 28800, "release_year": 1994},
@@ -137,6 +141,7 @@ def rom_public(r):
     stem = r["fs_name"].rsplit(".", 1)[0] if "." in r["fs_name"] else r["fs_name"]
     cover = "/assets/romm/resources/roms/%d/%d/cover/small.png?ts=%s" % (
         r["platform_id"], r["id"], DB["cover_ts"].get(r["id"], "2026-01-01 00:00:00"))
+    large = cover.replace("/small.png", "/big.png")
     fs_path = r.get("fs_path", p["fs_slug"])
     if r.get("files"):
         # file_path is the file's folder: the game's own, or one inside it ("sub").
@@ -148,13 +153,13 @@ def rom_public(r):
                 "platform_slug": p["slug"], "platform_fs_slug": p["fs_slug"], "platform_display_name": p["name"],
                 "has_multiple_files": len(files) > 1, "files": files,
                 "md5_hash": hashlib.md5(b"".join(f["content"] for f in r["files"])).hexdigest(),
-                "path_cover_small": cover}
+                "path_cover_small": cover, "path_cover_large": large}
     content = ("ROM:" + r["fs_name"]).encode()
     return {**r, "fs_name_no_ext": stem, "fs_path": fs_path, "fs_size_bytes": len(content), "platform_slug": p["slug"],
             "platform_fs_slug": p["fs_slug"], "platform_display_name": p["name"], "has_multiple_files": False, "files": [],
             "md5_hash": hashlib.md5(content).hexdigest(),
             # Like RomM's: the cover's path carries a stamp that changes with it.
-            "path_cover_small": cover}
+            "path_cover_small": cover, "path_cover_large": large}
 
 
 def save_public(s):

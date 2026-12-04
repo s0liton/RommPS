@@ -19,6 +19,10 @@ void covers_init(void);
  * couldn't be asked this time (worth trying again), -2 for a path that isn't one. */
 int covers_fetch(const char *path, char **body, size_t *len, const char **type);
 
+/* The same, straight from RomM and without keeping it: for artwork that
+ * goes somewhere else (esde.h), so it doesn't crowd the covers out. */
+int covers_get(const char *path, char **body, size_t *len);
+
 /* Fetches a cover ahead of time, in the background, if it isn't cached. */
 void covers_warm(const char *path);
 

@@ -283,6 +283,7 @@ struct Config
     std::string conflict_policy = "ask"; // ask, newest, local, server
     std::string ps2_cards = "per_game";  // per_game, backup
     bool cover_cache = true;
+    bool esde_media = true; // the Deck: artwork for ES-DE
     int download_concurrency = 1;
 };
 

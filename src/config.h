@@ -43,6 +43,7 @@ typedef struct {
     int ps2_cards_checked;    /* memcard_keep_shared ran: from 1.4.0, one card per game is the default */
     char ui_theme[24];        /* web UI theme id (ui/themes/<id>.css) */
     int cover_cache;          /* keep every game's cover on the console (covers.h) */
+    int esde_media;           /* give ES-DE the artwork of the games we download (esde.h) */
     char server_version[32];
 } config_t;
 

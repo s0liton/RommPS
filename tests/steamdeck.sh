@@ -79,6 +79,9 @@ post /api/setup/emulators "$body" >/dev/null
 post /api/setup/finish '{"conflict_policy":"ask"}' >/dev/null
 curl -sf -X POST "http://127.0.0.1:$MOCK_PORT/_admin/save" \
     -d '{"rom_id":11,"slot":"autosave","file_name":"Super Metroid (USA).srm","content":"server-save"}' >/dev/null
+# ES-DE already has its own cover for one of them: it stays.
+MEDIA="$SD/ES-DE/downloaded_media"
+mkdir -p "$MEDIA/psx/covers"; echo users-cover > "$MEDIA/psx/covers/Test Quest (USA).jpg"
 for r in '11,"name":"Super Metroid"' '50,"name":"Test Quest"' '20,"name":"Okami"' '40,"name":"Wind Waker"'; do
     post /api/download "{\"rom_id\":$r}" >/dev/null
 done
@@ -89,6 +92,31 @@ wait_file "$SD/roms/ps2/Okami.iso"
 wait_file "$SD/roms/gc/Wind Waker (USA).iso"
 wait_file "$RD/saves/snes/Super Metroid (USA).srm"
 [[ "$(cat "$RD/saves/snes/Super Metroid (USA).srm")" == server-save ]] || fail "RetroArch's save didn't come down"
+
+echo "3b. ES-DE gets RomM's artwork by file name, never over its own, and loses ours with the game"
+wait_file "$MEDIA/snes/covers/Super Metroid (USA).png"
+wait_file "$MEDIA/ps2/covers/Okami.png"
+for k in 3dboxes/"Super Metroid (USA).png" marquees/"Super Metroid (USA).png" screenshots/"Super Metroid (USA).jpg"; do
+    wait_file "$MEDIA/snes/$k"
+done
+grep -q 'big.png' "$MEDIA/snes/covers/Super Metroid (USA).png" || fail "the cover should be RomM's large one"
+[[ ! -e "$MEDIA/snes/backcovers" ]] || fail "a picture RomM hasn't got must not be written"
+[[ "$(cat "$MEDIA/psx/covers/Test Quest (USA).jpg")" == users-cover ]] || fail "ES-DE's own cover was replaced"
+[[ ! -e "$MEDIA/psx/covers/Test Quest (USA).png" ]] || fail "a second cover was put next to ES-DE's own"
+post /api/delete '{"rom_id":20}' >/dev/null
+for _ in $(seq 1 60); do [[ ! -e "$MEDIA/ps2/covers/Okami.png" ]] && break; sleep 0.5; done
+[[ ! -e "$MEDIA/ps2" ]] || fail "a removed game's artwork stayed: $(find "$MEDIA/ps2")"
+# ES-DE's media folder moves: ours go with it, by the next look (a download here).
+sed -i "s#$SD/ES-DE/downloaded_media#$SD/ES-DE/media2#" "$APP/config/retrodeck/retrodeck.json"
+curl -sf "$API/api/setup/detect" >/dev/null
+post /api/download '{"rom_id":20,"name":"Okami"}' >/dev/null
+wait_file "$SD/ES-DE/media2/ps2/covers/Okami.png"
+wait_file "$SD/ES-DE/media2/snes/covers/Super Metroid (USA).png"
+for _ in $(seq 1 20); do [[ ! -e "$MEDIA/snes" ]] && break; sleep 0.5; done
+[[ ! -e "$MEDIA/snes" ]] || fail "artwork left in the old media folder: $(find "$MEDIA/snes")"
+[[ "$(cat "$MEDIA/psx/covers/Test Quest (USA).jpg")" == users-cover ]] || fail "ES-DE's own cover went with ours"
+sed -i "s#$SD/ES-DE/media2#$SD/ES-DE/downloaded_media#" "$APP/config/retrodeck/retrodeck.json"
+curl -sf "$API/api/setup/detect" >/dev/null
 
 echo "4. an emulator closing syncs"
 mkdir -p "$T/proc/4242"; echo pcsx2-qt > "$T/proc/4242/comm"
@@ -864,6 +892,9 @@ post /api/config "$(cat "$T/profiles.json")" >/dev/null
   || fail "Switch 2 isn't named"
 post /api/download '{"rom_id":948,"name":"Test Zelda"}' >/dev/null
 wait_file "$LM/roms/switch2/Test Zelda/0400486024dec000_v131072.nup"
+# ES-DE lists the folder and, inside it, the .nup: each gets the cover (EmuDeck's media folder, no ES-DE settings yet).
+wait_file "$LM/tools/downloaded_media/switch2/covers/Test Zelda.png"
+wait_file "$LM/tools/downloaded_media/switch2/covers/Test Zelda/0400486024dec000_v131072.png"
 for _ in $(seq 1 30); do [[ "$(ini "$LQ" UI 'Paths\gamedirs\size')" == 4 ]] && break; sleep 0.5; done
 [[ "$(ini "$LQ" UI 'Paths\gamedirs\4\path')" == "$LM/roms/switch2" && "$(ini "$LQ" UI 'Paths\gamedirs\4\deep_scan')" == true ]] \
   || fail "Lichii's list of game folders: $(grep gamedirs "$LQ")"

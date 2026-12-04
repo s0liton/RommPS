@@ -57,6 +57,7 @@ class SettingsPage
         kNotify,
         kUpdateCheck,
         kCovers,
+        kEsde, // the Deck only
         kUpdate,
         kEmulators,
         kMove,
