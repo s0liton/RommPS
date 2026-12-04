@@ -2,7 +2,7 @@
 
 ![Project Screenshot](assets/library.png)
 
-A [RomM](https://romm.app) companion client for jailbroken PS5 consoles (etaHEN or onionHEN, with kstuff) and PS4 consoles (GoldHEN). Through my insatiable need to mod everything electronic I encounter, I had my 12.70 PS5 jailbroken the minute that P2JB was out. I maintain a RomM server to centralize all my _legal_ ROMs, saves, and savestates, which all my devices sync with, and the PS5 needs similar treatment.
+A [RomM](https://romm.app) companion client for jailbroken PS5 consoles and PS4 consoles (GoldHEN). Through my insatiable need to mod everything electronic I encounter, I had my 12.70 PS5 jailbroken the minute that P2JB was out. I maintain a RomM server to centralize all my _legal_ ROMs, saves, and savestates, which all my devices sync with, and the PS5 needs similar treatment.
 
 > **RommDeck has launched.** Your Steam Deck has been feeling left out, so it's getting the same treatment. It lives in its own repository, [s0liton/RommDeck](https://github.com/s0liton/RommDeck). It is now live, go take a look!
 
@@ -32,18 +32,16 @@ A [RomM](https://romm.app) companion client for jailbroken PS5 consoles (etaHEN 
 - **Easter Eggs**
   - Check in the Settings, scroll the settings list, see if you find the X. This **hint** won't be here forever.
 
-# Steam Deck Support
-Having finally built this damn thing for the PS5, I tried to tame my excitement as I sat down to set up a RomM client on my Steam Deck. Grinning ear to ear, I set everything up and went to play my favorite game on PS2. The smile faded quickly as I realized that it didn't support PSX, PS2, and a shitload of other emulators. I restrained my self from throwing my Steam Deck at the tree outside my office window. 
-
-Anyway, here's a port of RommPS for the Steam Deck. It has full feature parity with the PS5 version, and will use RommPS as its upstream. It features an identical UI app to manage everything, and works with RetroDeck and EmuDeck configurations today. It also has a companion Decky plugin if you're too lazy to open the main app. 
-
-I guess we'll call it....**RommDeck**. Yeah, sure. Whatever. Enjoy it.
 
 ## Requirements
 
-- A PS5 running etaHEN or onionHEN, or a PS4 running GoldHEN
+- A jailbroken PS5
 - RomM 5.2.0 or newer (may work on older versions)
 - Whichever other emulators you want
+
+Optional:
+- etaHen, goldHen, hyperHen allow for autostarting the RommPS background service once hen loads. The app will copy our payload to the respective hen folder and enable it for autostart. The benefit is that you can go right into games, and syncing is ready in the background. Otherwise, the service starts once you run the app.
+
   
 ## Install
 
@@ -54,7 +52,7 @@ I guess we'll call it....**RommDeck**. Yeah, sure. Whatever. Enjoy it.
 | <img src="/assets/prospero-store-rommps.png" width="300" alt="ProsperoStore Install QR"> | <img src="/assets/recomp-store-rommps.png" width="300" alt="RecompStore Install QR"> |
 
 ### Manual Install
-Download `PPSA76677.zip` from the releases page, unzip it and copy the `PPSA76677` folder to `/data/homebrew/` on the console. Launch RommPS and it will deploy the background service, and set itself to autostart with etaHen or onionHen. 
+Download `PPSA76677.zip` from the releases page, unzip it and copy the `PPSA76677` folder to `/data/homebrew/` on the console. Launch RommPS and it will deploy the background service, and set itself to autostart with etaHen or onionHen if you're using it.
 
 If you'd rather run just the payload, without the app:
 1. Download the latest `romm-sync.elf` from the releases page.
@@ -68,7 +66,8 @@ If you'd rather run just the payload, without the app:
 
 > **Experimental.** The PS4 is currently considered experimental
 Needs GoldHEN 2.4b18.5 or newer, whose payload menu runs ELF payloads.
-R
+
+
 1. Download the latest `romm-sync-ps4.pkg` from the releases page and install it with your package installer.
 2. Open **RommPS** from the home screen. It copies its payload, `romm-sync-ps4.elf`, to `/data/payloads/`.
 3. In GoldHEN Settings, open the payloader, pick `romm-sync-ps4.elf` and run it. Add it to the AutoRun queue there and it starts on every jailbreak.
@@ -78,15 +77,10 @@ The app only installs the payload and shows the web UI; the payload does the syn
 
 **Note:** Don't send the payload to GoldHEN's network loader on port 9090: GoldHEN 2.4 crashes on ELFs sent there. Make sure the console's date and time are set (GoldHEN can keep them updated), or HTTPS won't work.
 
-### How it runs
 
-RommPS starts with your HEN, and setup turns this on for you. Both HENs start `payloads/romm-sync.elf` when `romm-sync.elf.auto_start` sits next to it, and RommPS puts both in every HEN's folder on the console (`/data/etaHEN/payloads` and `/data/OnionHEN/payloads`), so switching HENs keeps working. If a payload manager like pldmgr has its own copy, that copy is kept up to date too. On a console with neither HEN, RommPS sets nothing up: have your payload loader's autoload start `romm-sync.elf`. If you build it yourself, `make install PS5_HOST=<ps5-ip>` copies it over FTP (add `PS5_FTP=ftp://<ps5-ip>:1337 PS5_HEN_DIR=/data/OnionHEN` for onionHEN's FTP plugin).
+## Dev Builds
 
-## Updates
-
-- On the PS5, just update RommPS: from ProsperoStore (or other homebrew storefronts eventually), or by copying the new zip's folder over the old one. The background service comes with it, and RommPS swaps it in the next time you open it, once nothing is syncing or downloading. An older version never replaces a newer one. 
-- On the PS4, the payload updates itself from Settings.
-- Dev builds (the `dev-build` pre-release) are for testing. The next release installs over one like any other update.
+- A development pre-release is typically available showing you the upcoming version's features. It should serve as the true bleeding edge of the code that's been written and compiles so far.
 
 ## Setup Wizard
 
@@ -112,11 +106,8 @@ If your RomM server sits behind a reverse proxy that asks for a client certifica
   "client_cert_password": "your password"
   ```
 
-The certificate is only shown to your RomM server, never to GitHub (updates). The password is kept in `config.json` like RomM's token, and never shown by the web UI or put in diagnostics.
 
-If the server turns the connection down, RommPS says so: that it wants a certificate, or that it didn't accept this one (wrong CA, expired, revoked).
-
-Older `.p12` files encrypted with RC2 (OpenSSL 1.x's default, older Windows exports) can't be read on the PS5. Export yours again with AES:
+FYI: Older `.p12` files encrypted with RC2 (OpenSSL 1.x's default, older Windows exports) can't be read on the PS5. Export yours again with AES:
 
 ```sh
 openssl pkcs12 -in old.p12 -nodes -legacy -out cert.pem   # OpenSSL 1.1: without -legacy
@@ -124,14 +115,20 @@ openssl pkcs12 -export -in cert.pem -out client.p12 -keypbe AES-256-CBC -certpbe
 rm cert.pem   # it holds the unencrypted key
 ```
 
-**Pangolin:** its own login for a resource (SSO, PIN, password) happens in a browser, which RommPS can't do. Turn authentication off for the RomM resource, or add a rule that lets it through, and let the client certificate (checked by Traefik) and RomM's own login guard it.
+**Pangolin:** its own login for a resource (SSO, PIN, password) happens in a browser, which RommPS can't do. Turn authentication off for the RomM resource, or add a rule that lets it through, and let the client certificate (checked by Traefik) and RomM's own login guard it. I'll try and figure this out at some point.
 
 ## Emulators
-RommPS has built-in profiles for most known emulators on the PS5, and will set the correct default game, save/save state, and bios directories for them. Since there is a huge influx of new emulators popping up, I will be doing my very best to keep up with them and add profiles accordingly.  
+RommPS has built-in profiles for most known emulators on the PS5, and will set the correct default game, save/save state, and bios directories for them. Since there is a huge influx of new emulators popping up, I will be doing my very best to keep up with them and add profiles accordingly. 
 
-Note: RommPS relies on your emulator **NOT** being sandboxed. Some emulators require a separate payload that must be launched to be able to access outside of the sandbox, so make sure you've followed their instructions to properly install. Sandboxed emulators will not be able to read games or save files.
+To keep up with the **insane** number of emulators that are popping up, RommPS now updates its emulator presets directly from GitHub. This means that I don't have to issue a new app version to add/modify/remove emulator profiles. This should make support new emulators much quicker, but be aware that some emulators end up requiring a small code change, and would typically added on the next release.
 
-> The emulators listed below are those I've tested and have created profiles for to auto-detect them. You can also manually set the directories for each emulator/platform via the PS5 app or or the Web UI; you can use whichever emulators you wish.
+> [!NOTE]
+> RommPS relies on your emulator **NOT** being sandboxed. Some emulators require a separate payload that 
+> must be launched to be able to access outside of the sandbox, so make sure you've followed their
+> instructions to properly install. Sandboxed emulators will not be able to read games or save files.
+
+[!IMPORTANT]
+> Some people have asked if I will be adding support for any of the game "ports" that you see emerging on the PS5 and not just emulators. Not at this time. Due to the numerous ways those ports are created, it would be a significant effort to figure out how each one handles saves.
 
 ### PS5
 
@@ -185,7 +182,9 @@ Note: RommPS relies on your emulator **NOT** being sandboxed. Some emulators req
 | Mednafen, PS2 ISOs | As on the PS5 | As on the PS5 | Built-in profiles, off until you turn them on |
 
 ### Save states
-Some users have recently reported issues with being able to pull down save states from their servers. They don't see them on the destination save folder for that emulator, or if they do, they don't work. Save states typically cannot be used across different emulators (cores), and even within the same core, the definition of a save state may different with the file version, and version of the app. In my opinion, save states should be for quick resume or to save you when you forgot to save your game, so they truly don't need to be synced across devices.
+Some users have recently reported issues with being able to pull down save states from their servers. They don't see them on the destination save folder for that emulator, or if they do, they don't work. Save states typically cannot be used across different emulators (cores), and even within the same core, the definition of a save state may different with the file version, and version of the app. 
+
+In my opinion, save states should be for quick resume or to save you when you forgot to save your game. They truly don't need to be synced across devices.
 
 ### Memory cards
 PS2 saves go up as one 8 MB card per game holding only that game's saves, which is what RomM's own [argosy-sigil](https://github.com/rommapp/argosy-sigil) makes, so Argosy and friends can load them. By default, RommPS gives each game its own card in PS5SX2 and RetroArch's PS5SX2 core (it writes the game's settings for you, no menu diving required), copies the game's saves over from the shared card, and leaves the shared card alone. Slot 2 stays shared, for the games that go looking for another game's save. Nothing on a card changes while the emulator is open.
@@ -194,7 +193,7 @@ PSP, GameCube and Wii saves are synced as one zip per game, the same format othe
 
 ## PS4/PS5 Games
 
-If you are interested in downloading PS4 and PS5 games from your RomM server, RomM has direct FPKGi support, simply add it as a library. This sync client does NOT handle PS4/PS5 save syncing at this time, but is being researched for potential future inclusion.
+If you are interested in downloading PS4 and PS5 games from your RomM server, RomM has direct FPKGi support, simply add it as a library. This sync client does NOT do anything with PS4/PS5 saves at this time. I might add in backup support later.
 
 ## Web UI
 
