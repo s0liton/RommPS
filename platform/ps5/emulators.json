@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.03.2",
+  "version": "2026.12.04.2",
   "console": "ps5",
   "emulators": [
   {
@@ -477,6 +477,63 @@
         "firmware": {"only_named": true, "names": {"3240872c70984b6cbfda1586cab68dbe": "bios.bin",
                                                    "85ec9ca47d8f6807718151cbcca8b964": "bios.bin"}},
         "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "shared", "modes": "shared"}}]
+      }
+    },
+    {
+      "id": "ymirstation", "name": "YmirStation",
+      "title_ids": ["PPSA98642"],
+      "detect": ["/data/YmirStation", "/data/homebrew/PPSA98642"],
+      "note": "Sega Saturn. Each game's own backup memory, named after the disc's product number, syncs as its save; the shared one (Settings > System) is backed up as a RomM memory card while YmirStation is closed. Cartridge memories and save states don't sync yet.",
+      "profile": {
+        "root": "/data/YmirStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves/backup", "save_exts": ".bup", "disc_id": "saturn",
+        "save_stems": "{game_id}", "save_name": "{game_id}{ext}", "state_exts": "",
+        "memcards": "{root}/saves/ymir_internal.bup", "memcards_closed": true,
+        "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "per_game", "modes": "per_game,shared",
+                       "change": "Set the backup memory to each game's own in YmirStation's Settings > System",
+                       "setting": {"file": "{root}/YmirStation.ini", "key": "saturn_bup_shared", "per_game": "0", "shared": "1"}}}]
+      }
+    },
+    {
+      "id": "cyclestation", "name": "CycleStation",
+      "title_ids": ["PPSA98646"],
+      "detect": ["/data/CycleStation", "/data/homebrew/PPSA98646"],
+      "note": "SNES games (bsnes), .sfc and .smc, zipped or not. Saves are shared with Snes9x PS5 and RetroArch's SNES cores. Save states don't sync yet.",
+      "profile": {
+        "root": "/data/CycleStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves", "save_exts": ".sav", "save_format": "snes-sram", "state_exts": "",
+        "platforms": [{"romm": ["snes", "sfam"], "dir": "snes"}]
+      }
+    },
+    {
+      "id": "turbostation", "name": "TurboStation",
+      "title_ids": ["PPSA98643"],
+      "detect": ["/data/TurboStation", "/data/homebrew/PPSA98643"],
+      "note": "PC Engine and SuperGrafx HuCards (.pce, .sgx), CD games (.chd, .cue) and the System Cards (Geargrafx). Saves are shared with Beetle PCE PS5 and RetroArch's Beetle PCE. Save states don't sync yet.",
+      "profile": {
+        "root": "/data/TurboStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves", "save_exts": ".sav", "save_format": "pce-sram", "state_exts": "",
+        "platforms": [
+          {"romm": ["tg16", "turbografx16--1", "pce", "pcengine"], "dir": "tg16"},
+          {"romm": ["turbografx-cd", "pcecd"], "dir": "turbografx-cd"},
+          {"romm": ["supergrafx"], "dir": "supergrafx"}
+        ]
+      }
+    },
+    {
+      "id": "megastation", "name": "MegaStation",
+      "title_ids": ["PPSA98645"],
+      "detect": ["/data/MegaStation", "/data/homebrew/PPSA98645"],
+      "note": "Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of their own; Sega CD saves (one backup RAM per region) and save states don't sync yet.",
+      "profile": {
+        "root": "/data/MegaStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves", "save_exts": ".sav", "state_exts": "",
+        "platforms": [
+          {"romm": ["genesis", "genesis-slash-megadrive", "megadrive"], "dir": "genesis"},
+          {"romm": ["sega32", "sega-32x"], "dir": "sega32"},
+          {"romm": ["segacd", "sega-cd", "megacd"], "dir": "segacd", "sync_saves": false,
+           "sync_note": "Sega CD saves are one backup RAM per region, shared by every disc: they don't sync yet."}
+        ]
       }
     }
   ]

@@ -2302,6 +2302,36 @@ static size_t folder_game_name(const char *path, char *out, size_t n) {
     return strlen(name);
 }
 
+/* The disc a Saturn game's product number is read from, as YmirStation picks
+ * it: a playlist's first disc; in a folder, its playlist's, else the first
+ * disc image by name ("(Disc 1)"). "" when there's none. */
+static void saturn_first_disc(const char *path, char *out, size_t n) {
+    char pick[PATH_MAX_LEN];
+    str_copy(pick, sizeof pick, path);
+    if (dir_exists(path)) {
+        char best[256] = "";
+        int best_list = 0;
+        DIR *d = opendir(path);
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            const int list = str_ends_with_ci(de->d_name, ".m3u");
+            if (de->d_name[0] == '.' || (!list && !ext_in_list(de->d_name, ".chd,.cue,.iso")) || list < best_list) continue;
+            if (best[0] && list == best_list && strcmp(de->d_name, best) >= 0) continue;
+            str_copy(best, sizeof best, de->d_name);
+            best_list = list;
+        }
+        if (d) closedir(d);
+        pick[0] = 0;
+        if (best[0]) path_join(pick, sizeof pick, path, best);
+    }
+    if (str_ends_with_ci(pick, ".m3u")) {
+        char first[PATH_MAX_LEN];
+        if (duck_m3u_first(pick, first, sizeof first) != 0) first[0] = 0;
+        str_copy(pick, sizeof pick, first);
+    }
+    str_copy(out, n, pick);
+}
+
 /* The game's id: from the disc image, RomM (title_id, 5.3+), or its PSP saves. */
 static int rom_game_id(const local_rom *r, char *out, size_t n) {
     out[0] = 0;
@@ -2316,11 +2346,15 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
     if (out[0]) return 0;
 
     /* A front end that lists its games' ids (PSFlyCast), then the disc
-     * ("disc_id": "dreamcast"). RomM has no title id for these, so it isn't asked. */
-    if (r->map->game_ids[0] || !strcmp(r->map->disc_id, "dreamcast")) {
+     * ("disc_id": "dreamcast" or "saturn"). RomM has no title id for these, so
+     * it isn't asked. */
+    const int saturn = !strcmp(r->map->disc_id, "saturn");
+    if (r->map->game_ids[0] || !strcmp(r->map->disc_id, "dreamcast") || saturn) {
         char disc[PATH_MAX_LEN] = "";
         int ok = r->map->game_ids[0] && gameid_from_list(r->map->game_ids, r->map->root, r->path, out, n) == 0;
-        if (!ok && dir_exists(r->path)) {
+        if (!ok && saturn) {
+            saturn_first_disc(r->path, disc, sizeof disc);
+        } else if (!ok && dir_exists(r->path)) {
             DIR *d = opendir(r->path);
             struct dirent *de;
             while (d && (de = readdir(d)) && !disc[0])
@@ -2329,7 +2363,7 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
         } else if (!ok) {
             str_copy(disc, sizeof disc, r->path);
         }
-        if (!ok && (!disc[0] || gameid_dreamcast(disc, out, n) != 0)) {
+        if (!ok && (!disc[0] || (saturn ? gameid_saturn(disc, out, n) : gameid_dreamcast(disc, out, n)) != 0)) {
             out[0] = 0;
             return -1;
         }

@@ -224,7 +224,8 @@ typedef struct {
      * "<path>\t<id>" lines; PSFlyCast's), read before the disc: {game_id}. */
     char game_ids[PATH_MAX_LEN];
     /* Which disc header {game_id} is read from when no list has it
-     * ("disc_id": "dreamcast": IP.BIN's product number). */
+     * ("disc_id": "dreamcast": IP.BIN's product number; "saturn": the system
+     * ID's, from a playlist's or a folder's first disc). */
     char disc_id[16];
     /* Its memory cards ("cards"): the default and the modes it can keep
      * ("per_game", "shared"), where the user switches, how to tell which is

@@ -284,6 +284,42 @@ Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced wh
 |---|---|---|---|---|---|---|---|
 | saturn | `{root}/games` | `{rom_dir}` | `.srm,.sav` | `{rom_stem}{ext}` | not synced |  | shared by every game. Shared cards (synced whole, while the system uses shared cards): `{root}/backup.bin`, only while the emulator is closed |
 
+### YmirStation
+
+Sega Saturn. Each game's own backup memory, named after the disc's product number, syncs as its save; the shared one (Settings > System) is backed up as a RomM memory card while YmirStation is closed. Cartridge memories and save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| saturn | `{root}/games` | `{root}/saves/backup` | `.bup` | `{game_id}{ext}` | not synced |  | one per game; can be shared by every game. One per game: Set the backup memory to each game's own in YmirStation's Settings > System (read from `{root}/YmirStation.ini`, `saturn_bup_shared`). Shared cards (synced whole, while the system uses shared cards): `{root}/saves/ymir_internal.bup`, only while the emulator is closed |
+
+### CycleStation
+
+SNES games (bsnes), .sfc and .smc, zipped or not. Saves are shared with Snes9x PS5 and RetroArch's SNES cores. Save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| snes, sfam | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+
+### TurboStation
+
+PC Engine and SuperGrafx HuCards (.pce, .sgx), CD games (.chd, .cue) and the System Cards (Geargrafx). Saves are shared with Beetle PCE PS5 and RetroArch's Beetle PCE. Save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| tg16, turbografx16--1, pce, pcengine | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| turbografx-cd, pcecd | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| supergrafx | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+
+### MegaStation
+
+Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of their own; Sega CD saves (one backup RAM per region) and save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| genesis, genesis-slash-megadrive, megadrive | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| sega32, sega-32x | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| segacd, sega-cd, megacd | `{root}/games` | not synced |  |  | not synced |  |  |
+
 ## PS4
 
 ### pSNES

@@ -570,6 +570,30 @@ int gameid_dreamcast(const char *path, char *out, size_t n) {
     return rc;
 }
 
+/* ---- Saturn ----
+ * A disc's product number ("MK-81086", "T-12705H") from the system ID in
+ * track 1's first sector: .chd, .cue, .bin or .iso. YmirStation names each
+ * game's own backup memory by it, spaces trimmed and anything but letters,
+ * digits and "-" made "_" (its FileKey). */
+int gameid_saturn(const char *path, char *out, size_t n) {
+    psx_disc d;
+    unsigned char s[SECTOR];
+    int rc = -1;
+    if (psx_open(&d, path) == 0 && psx_sector(&d, 0, s) == 0 && !memcmp(s, "SEGA SEGASATURN ", 16)) {
+        const unsigned char *p = s + 0x20;
+        size_t len = 10;
+        while (len && *p == ' ') p++, len--;
+        while (len && p[len - 1] == ' ') len--;
+        if (len && len < n) {
+            for (size_t i = 0; i < len; i++) out[i] = isalnum(p[i]) || p[i] == '-' ? (char)p[i] : '_';
+            out[len] = 0;
+            rc = 0;
+        }
+    }
+    psx_close(&d);
+    return rc;
+}
+
 int gameid_from_list(const char *list, const char *app_root, const char *path, char *out, size_t n) {
     char *txt = read_file(list, NULL);
     if (!txt) return -1;

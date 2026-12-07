@@ -80,6 +80,12 @@ printf '[scummvm]\nsavepath=/saves\n\n[sky]\ngameid=sky\npath=%s/\n\n[loom-fm]\n
 [[ $("$CLI" scummvm "$T/svm/Loom" "$T/svm/scummvm.ini")/$("$CLI" scummvm "$T/svm/Sky" "$T/svm/scummvm.ini") == loom-fm/sky ]] \
   || fail "scummvm.ini's targets: $("$CLI" scummvm "$T/svm/Loom" "$T/svm/scummvm.ini")/$("$CLI" scummvm "$T/svm/Sky" "$T/svm/scummvm.ini")"
 [[ $("$CLI" scummvm "$T/svm/Loom") == - ]] || fail "a ScummVM game with no .scummvm and no ini"
+python3 "$ROOT/tests/make_disc.py" saturn "$T/saturn.iso" MK-81086
+[[ $("$CLI" saturn "$T/saturn.iso") == MK-81086 ]] || fail "saturn iso: $("$CLI" saturn "$T/saturn.iso")"
+python3 "$ROOT/tests/make_disc.py" saturnbin "$T/saturn.bin" " T-127 5H"   # spaces around are trimmed, one inside is "_"
+printf 'FILE "saturn.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n' > "$T/saturn.cue"
+[[ $("$CLI" saturn "$T/saturn.cue")/$("$CLI" saturn "$T/saturn.bin") == T-127_5H/T-127_5H ]] || fail "saturn cue: $("$CLI" saturn "$T/saturn.cue")"
+[[ $("$CLI" saturn "$T/ps1.bin")/$("$CLI" saturn "$T/no-such.chd") == -/- ]] || fail "a PS1 disc or a missing file read as a Saturn one"
 head -c 40000 /dev/urandom > "$T/junk.iso"
 expect "$T/junk.iso" "- -"
 [[ $("$CLI" xbox "$T/junk.iso")/$("$CLI" x360 "$T/junk.iso") == -/- ]] || fail "junk read as an Xbox game"

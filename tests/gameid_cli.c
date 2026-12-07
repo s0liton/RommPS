@@ -5,6 +5,7 @@
  *   gameid_cli x360 <game>   prints the Xbox 360 title id, or "-"
  *   gameid_cli vita <game> [ux0/app]   prints "<title id> <save folder>", or "-"
  *   gameid_cli ps4 <game>    prints the PS4 title id, or "-"
+ *   gameid_cli saturn <disc>   prints the Saturn product number as YmirStation names files by it, or "-"
  *   gameid_cli scummvm <game> [scummvm.ini]   prints the ScummVM target, or "-"
  *   gameid_cli xbox-short <game>   prints "<needs> <has>" for an image cut short, or "-" */
 #include <stdio.h>
@@ -40,6 +41,10 @@ int main(int argc, char **argv) {
     }
     if ((argc == 3 || argc == 4) && !strcmp(argv[1], "scummvm")) {
         printf("%s\n", gameid_scummvm(argv[2], argc == 4 ? argv[3] : NULL, serial, sizeof serial) == 0 ? serial : "-");
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "saturn")) {
+        printf("%s\n", gameid_saturn(argv[2], serial, sizeof serial) == 0 ? serial : "-");
         return 0;
     }
     if (argc == 3 && !strcmp(argv[1], "ps3")) {

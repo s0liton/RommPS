@@ -9,6 +9,8 @@
     make_disc.py psxbin <out.bin> <BOOT EXE>  the same as raw 2352-byte mode 2 sectors
     make_disc.py ps2 <out.iso> <BOOT ELF> [DIR]  a PS2 ISO whose SYSTEM.CNF BOOT2 is the ELF (in DIR when given);
                                                  prints PCSX2's CRC of it
+    make_disc.py saturn <out.iso> <PRODUCT>   a Saturn disc's first sectors, its product number as written
+    make_disc.py saturnbin <out.bin> <PRODUCT>  the same as raw 2352-byte mode 1 sectors
 """
 import struct
 import sys
@@ -133,6 +135,20 @@ def raw_mode2(iso):
     return bytes(out)
 
 
+def saturn_iso(product):
+    """A Saturn disc's system ID: the product number at 0x20, ten characters, padded with spaces."""
+    head = b"SEGA SEGASATURN " + b"SEGA TP T-999   " + product.encode().ljust(10)[:10] + b"V1.000" + b"19960101CD-1/1  "
+    return head.ljust(SECTOR, b"\0") + bytes(15 * SECTOR)
+
+
+def raw_mode1(iso):
+    """2048-byte sectors as 2352-byte mode 1 ones (sync, header, data, no EDC/ECC)."""
+    out = bytearray()
+    for i in range(0, len(iso), SECTOR):
+        out += b"\0" + b"\xff" * 10 + b"\0" + bytes(3) + b"\x01" + iso[i:i + SECTOR] + bytes(288)
+    return bytes(out)
+
+
 def cso(iso, block=2048):
     import zlib
     blocks = [iso[i:i + block] for i in range(0, len(iso), block)]
@@ -235,6 +251,10 @@ if __name__ == "__main__":
         data = psx_iso(sys.argv[3])
     elif kind == "psxbin":
         data = raw_mode2(psx_iso(sys.argv[3]))
+    elif kind == "saturn":
+        data = saturn_iso(sys.argv[3])
+    elif kind == "saturnbin":
+        data = raw_mode1(saturn_iso(sys.argv[3]))
     elif kind == "ps2":
         data, crc = ps2_iso(sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
         print("%08X" % crc)

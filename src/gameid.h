@@ -28,6 +28,10 @@ int gameid_from_library(const char *library_json, const char *system, const char
  * .chd or a one-track image (not .cdi). */
 int gameid_dreamcast(const char *path, char *out, size_t n);
 
+/* Saturn product number ("MK-81086") from the disc's system ID, as
+ * YmirStation names a game's backup memory: .chd, .cue, .bin or .iso. */
+int gameid_saturn(const char *path, char *out, size_t n);
+
 /* The id a front end keeps for a game file in a "<path>\t<id>" per line list
  * (PSFlyCast's data/game-ids.txt), /app0/ standing for its app_root. */
 int gameid_from_list(const char *list, const char *app_root, const char *path, char *out, size_t n);
