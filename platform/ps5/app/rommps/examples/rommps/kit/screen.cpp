@@ -1244,7 +1244,23 @@ class RommPS final : public app::Concept
         const bool old_payload = s.reachable && app_.payload_too_old();
         const bool connected = s.known && s.reachable && !old_payload && s.paired;
         float left = 1824; // where the line starts, for the dot
-        if (connected)
+        // Downloads under way take the server's place: how fast, and how many.
+        double speed = 0;
+        int running = 0, waiting = 0;
+        for (const rommps::Download &d : app_.queue())
+            if (d.running())
+                speed += d.speed, ++running;
+            else if (d.status == "queued")
+                ++waiting;
+        if (connected && (running || waiting))
+        {
+            char count[48];
+            std::snprintf(count, sizeof count, running ? "  \xC2\xB7  %d downloading" : "%d waiting", running ? running : waiting);
+            left -= ui::text(list, fonts.regular, count, left, 90, 22, L.muted, gfx::Align::right);
+            if (running)
+                left -= ui::text(list, fonts.semibold, rommps::human_size(speed) + "/s", left, 90, 22, accent(), gfx::Align::right);
+        }
+        else if (connected)
         {
             // "<user> @ host:port", the user in bold, and a lock when it's HTTPS.
             const std::size_t scheme = s.server.find("://");
@@ -1308,9 +1324,7 @@ class RommPS final : public app::Concept
                  !s.known ? "Connecting to the background service" : starting ? "Starting the background service" : "The background service isn't running", x,
                  panel.y + 120, 56, L.panel_text);
         ui::paragraph(list, fonts.regular,
-                      starting ? ROMM_APP " syncs through a background service, and starts it for you. "
-                                 "This takes a few seconds."
-                               : ROMM_SERVICE_DOWN,
+                      starting ? "" : ROMM_SERVICE_DOWN,
                       x, panel.y + 190, 28, 1060, 42, L.panel_muted, 4);
         if (!starting && !app_.payload_error().empty())
             ui::text(list, fonts.regular, fonts.regular.font->fit(rommps::plain_text(app_.payload_error().c_str()), 22, 1060), x,
@@ -1548,8 +1562,6 @@ class RommPS final : public app::Concept
         if (games.empty())
         {
             ui::text(list, fonts.regular, "Nothing on this " ROMM_HERE " yet.", kMargin, 310, 28, L.muted);
-            ui::text(list, fonts.regular, "Games you download from your library land here.", kMargin, 348, 22,
-                     L.muted.with_alpha(0.7f));
             list.pop_opacity();
             return;
         }
@@ -1702,6 +1714,28 @@ class RommPS final : public app::Concept
                 list.star(x + w + 24 + 9, y - 8, 10, acc);
                 ui::text(list, fonts.semibold, rating, x + w + 24 + 26, y, 22, L.panel_text.with_alpha(0.85f));
             }
+            y += 40;
+        }
+        // The download's size, and the achievements RomM knows of, after a cup.
+        {
+            std::string size = rommps::human_size(g->size) + (g->multi ? ", several files" : "");
+            if (info.updates || info.dlc)
+                size += " + " + std::string(info.updates ? "update" : "") + (info.updates && info.dlc ? " and " : "") +
+                        (info.dlc ? std::to_string(info.dlc) + " DLC" : "");
+            const float w = ui::text(list, fonts.semibold, size, x, y, 22, L.panel_text);
+            if (info.achievements > 0)
+            {
+                const float cx = x + w + 24 + 9, top = y - 17;
+                list.ring(cx - 7, top + 5, 5, 2, acc);
+                list.ring(cx + 7, top + 5, 5, 2, acc);
+                list.rounded_rect({cx - 7, top, 14, 8}, 1, acc);
+                list.circle(cx, top + 7, 7, acc);
+                list.rounded_rect({cx - 1.5f, top + 12, 3, 5}, 0, acc);
+                list.rounded_rect({cx - 6, top + 16, 12, 3}, 1, acc);
+                ui::text(list, fonts.semibold,
+                         std::to_string(info.achievements_earned) + "/" + std::to_string(info.achievements) + " achievements",
+                         cx + 17, y, 22, L.panel_text.with_alpha(0.85f));
+            }
             y += 52;
         }
         if (!info.summary.empty())
@@ -1737,13 +1771,8 @@ class RommPS final : public app::Concept
         std::string line;
         for (const std::string &f : facts)
             line += (line.empty() ? "" : "  \xC2\xB7  ") + f;
-        // The file and emulator, last; for an archive, why it can't come down.
-        std::string file = rommps::human_size(g->size) + (g->multi ? ", several files" : "");
-        if (info.updates || info.dlc)
-            file += " + " + std::string(info.updates ? "update" : "") + (info.updates && info.dlc ? " and " : "") +
-                    (info.dlc ? std::to_string(info.dlc) + " DLC" : "");
-        if (p && !p->profile.empty())
-            file += "  \xC2\xB7  plays with " + p->profile;
+        // The emulator, last; for an archive, why it can't come down.
+        std::string file = p && !p->profile.empty() ? "Plays with " + p->profile : std::string();
         const bool archived = g->archived || !info.archived.empty();
         if (archived)
             file = info.archived.empty() ? "This download is archived. Decompress it on your RomM server first."

@@ -65,7 +65,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     r[kOnExit] = {RowKind::toggle, "Sync when a game closes", "", "", c.sync_on_game_exit};
     r[kOnStart] = {RowKind::toggle, "Sync when a game starts", "", "",
                    c.sync_on_game_start};
-    r[kOnChange] = {RowKind::toggle, "Upload saves as they change", "", "While you play", c.sync_on_change};
+    r[kOnChange] = {RowKind::toggle, "Upload saves as they change", "", "", c.sync_on_change};
     r[kStates] = {RowKind::choice, "Save states", label_of(rommps::kStates, c.states), ""};
     r[kPolicy] = {RowKind::choice, "Resolving save conflicts", label_of(kPolicies, c.conflict_policy),
                   "What " ROMM_APP " will do by default whenever a save conflict exists between this " ROMM_MODEL " and your RomM Server"};
@@ -76,17 +76,14 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
         const Status &s = app.status();
         char detail[96];
         if (!c.cover_cache)
-            std::snprintf(detail, sizeof detail, "Covers come from RomM as you browse");
-        else if (s.covers_state == "paused")
-            std::snprintf(detail, sizeof detail, "Paused while you play or download (%d of %d saved)", s.covers_done,
-                          s.covers_total);
+            std::snprintf(detail, sizeof detail, "%s", "");
         else if (s.covers_state == "full")
-            std::snprintf(detail, sizeof detail, "The cover space is nearly full (%d of %d saved)", s.covers_done,
-                          s.covers_total);
+            std::snprintf(detail, sizeof detail, "The cover space is nearly full (%d saved)", s.covers_kept);
         else if (s.covers_total > 0 && s.covers_done < s.covers_total)
-            std::snprintf(detail, sizeof detail, "Saving covers: %d of %d", s.covers_done, s.covers_total);
-        else if (s.covers_total > 0)
-            std::snprintf(detail, sizeof detail, "All %d covers are on the " ROMM_HERE, s.covers_total);
+            std::snprintf(detail, sizeof detail, s.covers_state == "paused" ? "Paused while you play or download (%d of %d checked)" : "Checking covers: %d of %d",
+                          s.covers_done, s.covers_total);
+        else if (s.covers_kept > 0)
+            std::snprintf(detail, sizeof detail, "%d covers saved", s.covers_kept);
         else
             std::snprintf(detail, sizeof detail, "%s", "");
         r[kCovers] = {RowKind::toggle, "Keep all covers on the " ROMM_HERE, "", detail, c.cover_cache};

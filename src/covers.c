@@ -32,6 +32,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_wake = PTHREAD_COND_INITIALIZER;
 static int g_prune; /* the cache went past its limit */
 static long long g_cached_bytes = -1; /* -1 until counted */
+static int g_cached_files;
 
 /* Covers to fetch soon (the pages being looked at), newest first. */
 static char g_warm[WARM_SLOTS][512];
@@ -126,6 +127,7 @@ struct age_scan {
     long long total, bins[AGE_BINS];
     time_t oldest, newest;
     int pass, cutoff; /* cutoff: the newest slice deleted */
+    int files;
 };
 
 static int age_bin(const struct age_scan *a, time_t t) {
@@ -138,12 +140,14 @@ static void age_visit(const char *path, const struct stat *st, void *ud) {
     struct age_scan *a = ud;
     if (a->pass == 0) {
         a->total += st->st_size;
+        a->files++;
         if (!a->oldest || st->st_mtime < a->oldest) a->oldest = st->st_mtime;
         if (st->st_mtime > a->newest) a->newest = st->st_mtime;
     } else if (a->pass == 1) {
         a->bins[age_bin(a, st->st_mtime)] += st->st_size;
     } else if (age_bin(a, st->st_mtime) <= a->cutoff && unlink(path) == 0) {
         a->total -= st->st_size;
+        a->files--;
     }
 }
 
@@ -167,6 +171,7 @@ static long long cache_scan(int prune) {
     }
     pthread_mutex_lock(&g_lock);
     g_cached_bytes = a.total;
+    g_cached_files = a.files;
     pthread_mutex_unlock(&g_lock);
     return a.total;
 }
@@ -175,6 +180,7 @@ static void cache_store(const char *path, const void *body, size_t len) {
     char tmp[PATH_MAX_LEN + 32];
     snprintf(tmp, sizeof tmp, "%s.%lx.tmp", path, (unsigned long)pthread_self());
     mkdir_parent(path);
+    const int fresh = access(path, F_OK) != 0;
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
     int ok = fwrite(body, 1, len, f) == len;
@@ -184,6 +190,7 @@ static void cache_store(const char *path, const void *body, size_t len) {
     }
     pthread_mutex_lock(&g_lock);
     if (g_cached_bytes >= 0) g_cached_bytes += (long long)len;
+    g_cached_files += fresh;
     if (g_cached_bytes > cache_limit()) g_prune = 1; /* the planner prunes, not a request's thread */
     pthread_mutex_unlock(&g_lock);
 }
@@ -724,6 +731,7 @@ cJSON *covers_status(void) {
     cJSON_AddStringToObject(j, "state", g_state);
     cJSON_AddNumberToObject(j, "done", g_done);
     cJSON_AddNumberToObject(j, "total", g_total);
+    cJSON_AddNumberToObject(j, "kept", g_cached_files);
     cJSON_AddNumberToObject(j, "cached_mb", g_cached_bytes > 0 ? (double)(g_cached_bytes / (1024 * 1024)) : 0);
     pthread_mutex_unlock(&g_lock);
     cJSON_AddNumberToObject(j, "limit_mb", (double)(cache_limit() / (1024 * 1024)));

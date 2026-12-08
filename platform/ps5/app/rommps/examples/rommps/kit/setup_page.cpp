@@ -979,7 +979,7 @@ std::vector<Row> SetupPage::emulator_rows(const App &app, std::vector<RowRef> *r
         add({RowKind::info, "Couldn't look for emulators", "", error_}, {});
     else if (emulators_.empty())
         add({RowKind::info, "No emulators found", "",
-             "RetroArch's usual folders. You can change them later."},
+             "RetroArch's usual folders"},
             {});
     // Every platform an emulator here plays: the one playing it (or off).
     // Cross shows its details: the others that also play it, its save sync
@@ -1882,7 +1882,7 @@ void SetupPage::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, cons
     if (step_ == kEmulators)
     {
         draw_heading(list, fonts, look, editing_ ? "Emulators" : "Your emulators",
-                     dirty() ? "Unsaved changes. Press " ROMM_BTN_NORTH " to save them." : "Choose the emulator for each platform.");
+                     dirty() ? "Unsaved changes. Press " ROMM_BTN_NORTH " to save them." : "");
         std::vector<RowRef> refs;
         rows = emulator_rows(app, &refs);
         // Each platform's row, with its logo before its name.
@@ -1899,7 +1899,7 @@ void SetupPage::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, cons
         draw_heading(list, fonts, look, save_sync_ ? "Before the first sync" : "Games only",
                      !save_sync_          ? "Turn save sync on any time in Settings."
                      : preview_.loading     ? "Comparing your saves with RomM's"
-                     : preview_.error.empty() ? "What the first sync will do."
+                     : preview_.error.empty() ? ""
                                               : "Couldn't compare: " + preview_.error);
         rows = preview_rows();
         struct Tile
@@ -1944,7 +1944,7 @@ void SetupPage::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, cons
     }
     else
     {
-        draw_heading(list, fonts, look, "When to sync", "You can change all of this later in Settings.");
+        draw_heading(list, fonts, look, "When to sync", "");
         rows = finish_rows();
     }
     list.push_opacity(in);

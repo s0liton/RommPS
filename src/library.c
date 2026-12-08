@@ -153,6 +153,8 @@ static const struct {
     {"ps3", "Sony PlayStation 3"},
     {"psp", "Sony PlayStation Portable"},
     {"psvita", "Sony PlayStation Vita"},
+    {"ps4", "Sony PlayStation 4"},
+    {"ps5", "Sony PlayStation 5"},
     {"xbox", "Microsoft Xbox"},
     {"xbox360", "Microsoft Xbox 360"},
     {"nes,famicom", "Nintendo Entertainment System"},
@@ -2375,6 +2377,39 @@ static void join_strings(cJSON *out, const char *key, const cJSON *arr, int max)
     if (buf[0]) cJSON_AddStringToObject(out, key, buf);
 }
 
+/* How many of a game's achievements the user has, from the progress RomM
+ * keeps on their account: asked for at most every five minutes, and only
+ * the counts kept (the list of every badge earned runs to megabytes). */
+static int achievements_earned(int ra_id) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { int id, earned; } *got;
+    static int ngot;
+    static time_t at;
+    int earned = 0;
+    pthread_mutex_lock(&lock);
+    if (!at || time(NULL) - at > 300) {
+        long st = 0;
+        cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
+        const cJSON *res = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(me, "ra_progression"), "results"), *x;
+        if (st == 200) {
+            free(got);
+            ngot = 0;
+            got = calloc((size_t)cJSON_GetArraySize(res) + 1, sizeof *got);
+            cJSON_ArrayForEach(x, res) {
+                if (!got) break;
+                got[ngot].id = (int)jget_num(x, "rom_ra_id", 0);
+                got[ngot++].earned = (int)jget_num(x, "num_awarded", 0);
+            }
+            at = time(NULL);
+        }
+        cJSON_Delete(me);
+    }
+    for (int i = 0; i < ngot; i++)
+        if (got[i].id == ra_id) earned = got[i].earned;
+    pthread_mutex_unlock(&lock);
+    return earned;
+}
+
 cJSON *library_details(int rom_id, char *err, int en) {
     double now = mono_now();
     pthread_mutex_lock(&g_details_lock);
@@ -2489,6 +2524,14 @@ cJSON *library_details(int rom_id, char *err, int en) {
     if (status[0]) cJSON_AddStringToObject(out, "status", status);
     if (jget_num(mine, "completion", 0) > 0) cJSON_AddNumberToObject(out, "completion", jget_num(mine, "completion", 0));
     if (jget_num(mine, "rating", 0) > 0) cJSON_AddNumberToObject(out, "my_rating", jget_num(mine, "rating", 0));
+    /* RetroAchievements, where RomM knows the game there: how many it has,
+     * and how many of them the user's account has earned. */
+    const int ra_id = (int)jget_num(rom, "ra_id", 0);
+    const int ra_all = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(rom, "merged_ra_metadata"), "achievements"));
+    if (ra_id > 0 && ra_all > 0) {
+        cJSON_AddNumberToObject(out, "achievements", ra_all);
+        cJSON_AddNumberToObject(out, "achievements_earned", achievements_earned(ra_id));
+    }
     cJSON_Delete(rom);
 
     /* Play time: the sessions RomM has for the game, from every device. */

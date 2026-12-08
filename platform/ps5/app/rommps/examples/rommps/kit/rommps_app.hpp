@@ -81,6 +81,7 @@ struct Details
     double main_story_s = 0; // How Long to Beat, the main story
     double play_ms = 0;      // every device's sessions RomM has
     int sessions = 0, completion = 0, my_rating = 0;
+    int achievements = 0, achievements_earned = 0; // RetroAchievements: the game's, and the user's
     std::string archived;    // why it can't be downloaded: it's an archive
     int updates = 0, dlc = 0; // a Switch game's, downloaded with it
     std::string title_id;     // a Switch game's ("0100ABF008968000"), "" otherwise
@@ -259,7 +260,8 @@ struct Status
     std::string server_version;
     // Every cover kept on the console (covers.h in the payload).
     std::string covers_state;
-    int covers_done = 0, covers_total = 0;
+    int covers_done = 0, covers_total = 0; // of the pass under way, which may be none
+    int covers_kept = 0;                  // on disk
     // Pairing in progress (/api/pair/start): "pending" while RomM waits for
     // the code to be approved, "error" when it failed, "" otherwise.
     std::string pairing, pairing_message, user_code, verification_url;

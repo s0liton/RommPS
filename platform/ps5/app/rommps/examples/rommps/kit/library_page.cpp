@@ -679,7 +679,9 @@ void LibraryPage::draw_tile_name(hui::gfx::DrawList &list, const hui::ui::Fonts 
         start = end + 1;
     }
     const std::vector<std::string> lines = fonts.semibold.font->wrap(model, size, width);
-    const bool fits = lines.size() <= 2 && fonts.semibold.font->measure(lines.empty() ? "" : lines[0], size) <= width;
+    bool fits = lines.size() <= 2; // and neither line wider than the tile (a word that long isn't wrapped)
+    for (std::size_t i = 0; fits && i < lines.size(); ++i)
+        fits = fonts.semibold.font->measure(lines[i], size) <= width;
     if (fits || focused < 0)
     {
         // At most two lines, each cut short with an ellipsis rather than

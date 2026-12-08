@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <strings.h>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
@@ -799,6 +800,7 @@ void App::refresh_status()
         status_.covers_state = str(covers, "state");
         status_.covers_done = static_cast<int>(num(covers, "done"));
         status_.covers_total = static_cast<int>(num(covers, "total"));
+        status_.covers_kept = static_cast<int>(num(covers, "kept"));
         // A game came or went (deleted by hand included): the lists load again.
         const double sig = num(j.get(), "installed_sig", -1);
         if (sig != installed_sig_ && installed_sig_ >= 0 && sig >= 0)
@@ -862,11 +864,9 @@ void App::refresh_platforms()
             if (plat.rom_count > 0)
                 list.push_back(std::move(plat));
         }
-        // Platforms with an emulator first, then by name.
+        // By name, whatever the case.
         std::stable_sort(list.begin(), list.end(), [](const Platform &a, const Platform &b) {
-            if (a.profile.empty() != b.profile.empty())
-                return !a.profile.empty();
-            return a.name < b.name;
+            return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
         });
         platforms_ = std::move(list);
     });
@@ -1128,6 +1128,8 @@ const Details &App::details(int rom_id)
         out.sessions = static_cast<int>(num(j.get(), "sessions"));
         out.completion = static_cast<int>(num(j.get(), "completion"));
         out.my_rating = static_cast<int>(num(j.get(), "my_rating"));
+        out.achievements = static_cast<int>(num(j.get(), "achievements"));
+        out.achievements_earned = static_cast<int>(num(j.get(), "achievements_earned"));
         out.archived = plain(str(j.get(), "archived"));
         out.updates = static_cast<int>(num(j.get(), "updates"));
         out.dlc = static_cast<int>(num(j.get(), "dlc"));
