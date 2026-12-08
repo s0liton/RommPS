@@ -70,7 +70,7 @@ enum Tab
     kSettings,
     kTabs
 };
-constexpr const char *kTabNames[kTabs] = {"Home", "Library", "Downloads", "Queue", "Settings"};
+constexpr const char *kTabNames[kTabs] = {"Home", "Library", "On " ROMM_MODEL, "Queue", "Settings"};
 
 constexpr const char *kTechniques[] = {
     "The background service's state, read through its local API on a worker thread",
@@ -461,6 +461,7 @@ class RommPS final : public app::Concept
     {
         sheet_game_ = g;
         app_.check_on_console(g.id);
+        sheet_since_ = clock_;
         sheet_open_ = true;
         addons_open_ = false;
         addons_drag_ = 0.0f;
@@ -511,7 +512,7 @@ class RommPS final : public app::Concept
             // turned it down, or the game was deleted from the console).
             if (g->package && !g->app_installed)
                 actions.push_back({"Install", true, 7});
-            actions.push_back({g->package && g->app_installed ? "Hold to uninstall this game" : "Hold to delete this game", true, 3});
+            actions.push_back({g->package && g->app_installed ? "Uninstall (hold)" : "Delete (hold)", true, 3});
             actions.push_back({"Saves and states", true, 4});
         }
         else if (p && p->profile.empty())
@@ -1718,8 +1719,7 @@ class RommPS final : public app::Concept
         if (!about.empty() || rating[0])
         {
             float w = about.empty() ? -24.0f
-                                    : ui::text(list, fonts.semibold, fonts.semibold.font->fit(about, 22, 660 - rating_w - 24),
-                                               x, y, 22, acc);
+                                    : rommps::marquee(list, fonts.semibold, about, x, y, 22, 660 - rating_w - 24, acc, clock_ - sheet_since_);
             if (rating[0])
             {
                 list.star(x + w + 24 + 9, y - 8, 10, acc);
@@ -1783,7 +1783,16 @@ class RommPS final : public app::Concept
         for (const std::string &f : facts)
             line += (line.empty() ? "" : "  \xC2\xB7  ") + f;
         // The emulator, last; for an archive, why it can't come down.
-        std::string file = p && !p->profile.empty() && !p->native ? "Plays with " + p->profile : std::string();
+        std::string file;
+        if (p && !p->native && !p->profile.empty())
+        {
+            // "Playable in A", "A and B", "A, B and C".
+            const std::vector<std::string> one{p->profile};
+            const std::vector<std::string> &in = p->profiles.empty() ? one : p->profiles;
+            file = "Playable in ";
+            for (std::size_t i = 0; i < in.size(); ++i)
+                file += (i == 0 ? "" : i + 1 == in.size() ? " and " : ", ") + in[i];
+        }
         const bool archived = g->archived || !info.archived.empty();
         if (archived)
             file = info.archived.empty() ? "This download is archived. Decompress it on your RomM server first."
@@ -1980,6 +1989,7 @@ class RommPS final : public app::Concept
     float nudge_direction_ = 0.0f;
     mutable float hints_left_ = kScreenW; // where this frame's button hints start, for the toast
     bool sheet_open_ = false;
+    double sheet_since_ = 0.0; // when it opened: its long lines scroll from then
     bool addons_open_ = false; // the sheet lists the game's update and DLC
     int addons_top_ = 0;       // the first of them shown
     float addons_drag_ = 0.0f; // a touch drag on them, not yet a row's worth

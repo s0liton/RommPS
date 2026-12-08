@@ -2101,6 +2101,18 @@ cJSON *library_platforms(char *err, int en) {
         if (m) {
             cJSON_AddStringToObject(o, "profile", m->profile_name);
             cJSON_AddStringToObject(o, "rom_dir", m->rom_dir);
+            /* Every emulator that plays it, the main one first, each once. */
+            cJSON *all = cJSON_AddArrayToObject(o, "profiles");
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < n; i++) {
+                    const cJSON *had;
+                    int dup = 0;
+                    if (maps[i].extra != pass || !maps[i].profile_name[0] ||
+                        !profile_map_handles(&maps[i], jget_str(p, "slug", ""), jget_str(p, "fs_slug", "")))
+                        continue;
+                    cJSON_ArrayForEach(had, all) dup |= !strcmp(had->valuestring, maps[i].profile_name);
+                    if (!dup) cJSON_AddItemToArray(all, cJSON_CreateString(maps[i].profile_name));
+                }
             if (m->console_games) cJSON_AddBoolToObject(o, "native", 1); /* the console plays them itself */
         }
         cJSON_AddItemToArray(out, o);

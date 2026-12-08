@@ -120,6 +120,7 @@ struct Platform
     std::string name, slug, profile; // profile: the emulator, "" if none plays it
     int rom_count = 0;
     bool native = false; // the console's own games: nothing "plays" them
+    std::vector<std::string> profiles; // every emulator that plays it, the main one first
 };
 
 // One of RomM's collections. kind is the payload's name for its sort

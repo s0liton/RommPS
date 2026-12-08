@@ -25,6 +25,7 @@
 #include "ui/glyphs.hpp"
 #include "ui/motion.hpp"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,28 @@ std::string human_size(double bytes);
 std::string details_line(const Details &d);
 // "1 h 30 min" of play time.
 std::string play_time(double ms);
+
+// A line wider than its room goes round and round: it rests, then runs off
+// to the left while a second copy follows it in from the right, a gap
+// behind, until that one is where the first began. One that fits is drawn
+// as it is. Returns the width it took.
+template <class Font>
+float marquee(hui::gfx::DrawList &list, const Font &font, const std::string &text, float x, float y, float size,
+              float width, hui::gfx::Color color, double clock)
+{
+    const float full = font.font->measure(text, size);
+    if (full <= width)
+        return hui::ui::text(list, font, text, x, y, size, color);
+    const float rest = 1.5f, speed = 60.0f, lap = full + size * 2.0f; // the gap: two letters' height
+    const float t = static_cast<float>(std::fmod(clock, static_cast<double>(rest + lap / speed)));
+    const float shift = t < rest ? 0.0f : (t - rest) * speed;
+    list.push_clip({x, y - size - 6, width, size + 16});
+    hui::ui::text(list, font, text, x - shift, y, size, color);
+    if (shift > 0.0f)
+        hui::ui::text(list, font, text, x - shift + lap, y, size, color);
+    list.pop_clip();
+    return width;
+}
 
 class LibraryPage
 {

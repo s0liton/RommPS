@@ -861,6 +861,10 @@ void App::refresh_platforms()
             plat.slug = str(p, "slug");
             plat.profile = plain(str(p, "profile"));
             plat.native = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "native"));
+            const cJSON *e;
+            cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(p, "profiles"))
+                if (cJSON_IsString(e))
+                    plat.profiles.push_back(plain(e->valuestring));
             plat.rom_count = static_cast<int>(num(p, "rom_count"));
             if (plat.rom_count > 0)
                 list.push_back(std::move(plat));

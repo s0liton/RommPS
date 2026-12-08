@@ -653,8 +653,7 @@ void split_maker(const std::string &name, std::string *maker, std::string *model
 
 // A tile's name: the maker small and upper case, the model under it in up to
 // two lines, a little smaller when its longest word wouldn't fit. On the
-// focused tile, a model that still doesn't fit scrolls: it rests, slides to
-// its end, rests, and slides back.
+// focused tile, a model that still doesn't fit scrolls round (marquee).
 void LibraryPage::draw_tile_name(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app,
                                  const std::string &name, float x, float top, int focused) const
 {
@@ -700,16 +699,7 @@ void LibraryPage::draw_tile_name(hui::gfx::DrawList &list, const hui::ui::Fonts 
         marquee_tile_ = focused;
         marquee_since_ = app.clock();
     }
-    const float overflow = fonts.semibold.font->measure(model, size) - width;
-    const float rest = 1.2f, speed = 60.0f, slide = overflow / speed;
-    const float t = std::fmod(static_cast<float>(app.clock() - marquee_since_), 2.0f * (rest + slide));
-    const float shift = t < rest ? 0.0f
-                        : t < rest + slide ? (t - rest) * speed
-                        : t < 2.0f * rest + slide ? overflow
-                                                  : overflow - (t - 2.0f * rest - slide) * speed;
-    list.push_clip({x, y - size - 6, width, size + 16});
-    ui::text(list, fonts.semibold, model, x - shift, y, size, look.panel_text);
-    list.pop_clip();
+    marquee(list, fonts.semibold, model, x, y, size, width, look.panel_text, app.clock() - marquee_since_);
 }
 #endif
 
@@ -791,7 +781,32 @@ void LibraryPage::draw_platforms(hui::gfx::DrawList &list, const hui::ui::Fonts 
 #if defined(ROMMPS_DECK)
         draw_tile_name(list, fonts, look, app, p.name, r.x + 28, r.y, on ? i : -1);
 #else
-        ui::paragraph(list, fonts.semibold, p.name, r.x + 28, r.y + 56, 28, 165, 34, look.panel_text, 2);
+        {
+            // Two lines; a name that needs more is cut short, and on the
+            // focused tile what follows its first line scrolls instead.
+            const std::vector<std::string> lines = fonts.semibold.font->wrap(p.name, 28, 165);
+            bool fits = lines.size() <= 2;
+            for (std::size_t l = 0; fits && l < lines.size(); ++l)
+                fits = fonts.semibold.font->measure(lines[l], 28) <= 165;
+            if (fits || !on || lines.empty())
+                ui::paragraph(list, fonts.semibold, p.name, r.x + 28, r.y + 56, 28, 165, 34, look.panel_text, 2);
+            else
+            {
+                if (marquee_tile_ != i)
+                {
+                    marquee_tile_ = i;
+                    marquee_since_ = clock;
+                }
+                const bool first = fonts.semibold.font->measure(lines[0], 28) <= 165 &&
+                                   p.name.compare(0, lines[0].size(), lines[0]) == 0;
+                std::string rest = first ? p.name.substr(lines[0].size()) : p.name;
+                rest.erase(0, rest.find_first_not_of(' '));
+                if (first)
+                    ui::text(list, fonts.semibold, lines[0], r.x + 28, r.y + 56, 28, look.panel_text);
+                marquee(list, fonts.semibold, rest, r.x + 28, r.y + 56 + (first ? 34.0f : 0.0f), 28, 165, look.panel_text,
+                        clock - marquee_since_);
+            }
+        }
 #endif
         char count[48];
         std::snprintf(count, sizeof count, p.count == 1 ? "%d game" : "%d games", p.count);
