@@ -106,6 +106,44 @@ const char *plat_ca_bundle(void) {
 
 void plat_remove_old_tile(void) {}
 
+int plat_uninstall_app(const char *title_id, char *err, size_t en) {
+    char p[PATH_MAX_LEN], dirs[PATH_MAX_LEN], *save = NULL;
+    path_join(p, sizeof p, g_data, "uninstalls");
+    FILE *f = fopen(p, "a");
+    if (!f) {
+        snprintf(err, en, "cannot write %s", p);
+        return -1;
+    }
+    fprintf(f, "%s\n", title_id);
+    fclose(f);
+    const char *env = getenv("ROMM_SYNC_APP_DIRS");
+    str_copy(dirs, sizeof dirs, env ? env : "");
+    for (char *d = strtok_r(dirs, ",", &save); d; d = strtok_r(NULL, ",", &save)) {
+        path_join(p, sizeof p, d, title_id);
+        remove_tree(p);
+    }
+    return 0;
+}
+
+int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+    char p[PATH_MAX_LEN];
+    (void)name;
+    path_join(p, sizeof p, g_data, "install_fail");
+    char *why = read_file(p, NULL);
+    if (why) {
+        why[strcspn(why, "\r\n")] = 0;
+        snprintf(err, en, "%s", why);
+        free(why);
+        return -1;
+    }
+    path_join(p, sizeof p, g_data, "installs");
+    FILE *f = fopen(p, "a");
+    if (!f) return -1;
+    fprintf(f, "%s\n", path);
+    fclose(f);
+    return 0;
+}
+
 int plat_app_installed(void) {
     const char *e = getenv("ROMM_SYNC_APP_INSTALLED");
     return e && *e == '1';

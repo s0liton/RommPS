@@ -664,16 +664,59 @@ static int not_placed(const char *path) {
 }
 
 /* Puts the folder from where to (replacing to), across drives too. */
+/* The permissions a folder and the files right in it had, to give back to
+ * what replaces them: a console's own save files aren't all alike (0600 for
+ * one, 0777 for the next), and who reads them isn't ours to change. */
+#define MODES_MAX 64
+typedef struct {
+    int n, had;
+    mode_t dir;
+    struct { char name[128]; mode_t mode; } f[MODES_MAX];
+} modes;
+
+static void modes_take(modes *m, const char *dir) {
+    struct stat st;
+    m->n = 0;
+    m->had = stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
+    if (!m->had) return;
+    m->dir = st.st_mode & 07777;
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    while (d && (de = readdir(d)) && m->n < MODES_MAX) {
+        char p[PATH_MAX_LEN];
+        path_join(p, sizeof p, dir, de->d_name);
+        if (de->d_name[0] == '.' || strlen(de->d_name) >= sizeof m->f[0].name || stat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        str_copy(m->f[m->n].name, sizeof m->f[m->n].name, de->d_name);
+        m->f[m->n++].mode = st.st_mode & 07777;
+    }
+    if (d) closedir(d);
+}
+
+static void modes_give(const modes *m, const char *dir) {
+    if (!m->had) return;
+    chmod(dir, m->dir);
+    for (int i = 0; i < m->n; i++) {
+        char p[PATH_MAX_LEN];
+        path_join(p, sizeof p, dir, m->f[i].name);
+        chmod(p, m->f[i].mode); /* not in the new save: nothing to do */
+    }
+}
+
 static int put_folder(const char *from, const char *to) {
     struct stat st;
+    modes *was = malloc(sizeof *was);
+    if (was) modes_take(was, to);
     remove_tree(to);
     if (lstat(to, &st) == 0) {
+        free(was);
         errno = EACCES; /* what's left of it is someone else's */
         return not_placed(to);
     }
-    if (mkdir_parent(to) != 0) return not_placed(to);
-    if (rename_over(from, to) == 0) return 0;
-    return link_or_copy(from, to) == 0 ? 0 : not_placed(to);
+    int rc = mkdir_parent(to) != 0 ? not_placed(to) : 0;
+    if (!rc && rename_over(from, to) != 0 && link_or_copy(from, to) != 0) rc = not_placed(to);
+    if (!rc && was) modes_give(was, to);
+    free(was);
+    return rc;
 }
 
 /* Moves every file under from to the same place under to, over what's there,

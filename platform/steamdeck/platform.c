@@ -834,6 +834,18 @@ const char *plat_ca_bundle(void) {
 
 void plat_remove_old_tile(void) {}
 
+int plat_uninstall_app(const char *title_id, char *err, size_t en) {
+    (void)title_id;
+    snprintf(err, en, "nothing here uninstalls games");
+    return -1;
+}
+
+int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+    (void)path, (void)name;
+    snprintf(err, en, "packages can't be installed from here on this machine yet");
+    return -1;
+}
+
 /* RommDeck, which install.sh puts beside this program's copy. */
 int plat_app_installed(void) {
     char p[PATH_MAX_LEN];

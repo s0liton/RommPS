@@ -887,6 +887,38 @@ static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const 
     }
 }
 
+/* The console user whose saves sync, for the console's own games: the one
+ * the profile names ("ps_user", a folder of "ps_users"), else the first one
+ * made, whose folder has the lowest number ("10000000"). Never another's. */
+static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
+    char homes[PATH_MAX_LEN], first[sizeof m->ps_user] = "";
+    str_template(homes, sizeof homes, jstr(p, e, "ps_users", ""), vars);
+    str_copy(m->ps_user, sizeof m->ps_user, jstr(p, e, "ps_user", ""));
+    DIR *d = m->ps_user[0] ? NULL : opendir(homes);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        char dir[PATH_MAX_LEN];
+        const size_t l = strlen(de->d_name);
+        if (l != 8 || strspn(de->d_name, "0123456789abcdefABCDEF") != l) continue;
+        path_join(dir, sizeof dir, homes, de->d_name);
+        if (dir_exists(dir) && (!first[0] || strcasecmp(de->d_name, first) < 0)) str_copy(first, sizeof first, de->d_name);
+    }
+    if (d) closedir(d);
+    if (!m->ps_user[0]) str_copy(m->ps_user, sizeof m->ps_user, first);
+    if (!m->ps_user[0]) {
+        m->sync_saves = m->base_sync_saves = 0;
+        snprintf(m->off_note, sizeof m->off_note, "No console user found in %s: its saves can't sync.", homes);
+        str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
+        return;
+    }
+    /* {ps_home} in bundle_dirs: that user's folder. */
+    char home[PATH_MAX_LEN], dirs[sizeof m->bundle_dirs];
+    path_join(home, sizeof home, homes, m->ps_user);
+    const char *hv[] = {"ps_home", home, "ps_user", m->ps_user, NULL};
+    str_template(dirs, sizeof dirs, m->bundle_dirs, hv);
+    str_copy(m->bundle_dirs, sizeof m->bundle_dirs, dirs);
+}
+
 /* The folder an emulator's own file says one of o's keys is in ("named_in":
  * {"user_dir": {"file": "{root}/storage.txt", "format": "line", "key": "/"}}),
  * read as the catalog's vars read a setting (cfgvars_lookup, "ini" unless
@@ -1482,6 +1514,10 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             check_requirement(m, NULL, NULL, &m->sync_saves, m->sync_note, sizeof m->sync_note);
             if (!strcmp(m->save_layout, "switch") || !strcmp(m->save_layout, "ryujinx")) switch_user_for(m, p, e, vars);
             if (!strcmp(m->save_layout, "x360")) x360_user_for(m, p, e, vars);
+            m->console_games = jbool(p, e, "console_games", 0);
+            str_template(m->image_mounts, sizeof m->image_mounts, jstr(p, e, "image_mounts", ""), vars);
+            str_template(m->manual_list, sizeof m->manual_list, jstr(p, e, "manual_list", ""), vars);
+            if (m->console_games) ps_user_for(m, p, e, vars);
             if (m->sync_off) str_copy(m->sync_note, sizeof m->sync_note, "Save sync is off for this platform.");
             cnt++;
         }

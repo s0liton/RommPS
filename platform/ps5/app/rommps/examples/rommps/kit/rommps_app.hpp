@@ -65,6 +65,8 @@ struct Game
     bool not_game = false; // a file RomM scanned beside the games (metadata.txt...), or a Switch update or DLC: hidden
     std::string addon;     // "update" or "dlc": a Switch add-on on this console whose game isn't
     bool archived = false; // a .rar (or any archive, for Switch) nothing here plays: not downloaded
+    bool package = false;  // a package for the console's own installer: "Install", not "Download"
+    bool app_installed = false; // a package here that the console has installed
     std::string version;   // what sets this version apart, when RomM has others of the game
     int versions = 0;      // how many versions RomM has, this one included; 0 if just one
     std::vector<int> siblings; // the other versions' ids
@@ -117,6 +119,7 @@ struct Platform
     int id = 0;
     std::string name, slug, profile; // profile: the emulator, "" if none plays it
     int rom_count = 0;
+    bool native = false; // the console's own games: nothing "plays" them
 };
 
 // One of RomM's collections. kind is the payload's name for its sort
@@ -419,6 +422,8 @@ class App
     // quiet: no notification, one of several going together. disc: one disc
     // of a game kept as a folder of discs, 0 for all of it.
     void remove_game(int rom_id, bool quiet = false, int disc = 0);
+    // A package already on the console, handed to its installer again.
+    void install(int rom_id, const std::string &name);
     void clear_finished_queue();
     void sync_now();
 

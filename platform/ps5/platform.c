@@ -26,6 +26,7 @@
 #include "console.h"
 #include "ps5.h"
 #include "util.h" /* APP_VERSION */
+#include "web.h"
 
 /* The "RomM Sync" tile versions before 1.1.1 installed, opening the web UI,
  * and RommPS, which took its place. */
@@ -54,6 +55,27 @@ int sceSystemServiceGetAppTitleId(int app_id, char *title_id);
 /* libSceAppInstUtil: ftpsrv install-ps5.c */
 int sceAppInstUtilInitialize(void);
 int sceAppInstUtilAppUnInstall(const char *);
+/* The call the SDK's own installers make (ps5-payload-dev websrv and shsrv,
+ * pkg_install.c): the package by path or URL, and room for what the console
+ * reads out of it. */
+typedef struct {
+    const char *uri, *ex_uri, *playgo_scenario_id, *content_id, *content_name, *icon_url;
+    /* The console reads past the six pointers everyone lists. Anything but
+     * zero in the next 8 bytes and it takes the package for a patch and
+     * refuses it (0x80b2150f on this console, with stack leftovers there). */
+    uint64_t zero[8];
+} appinst_package;
+typedef struct {
+    char content_id[48];
+    int type, platform;
+} appinst_info;
+typedef struct {
+    char lang[8][30];
+    char scenario_ids[3][64];
+    char content_ids[64];
+    long unknown[810];
+} appinst_playgo;
+int sceAppInstUtilInstallByPackage(const appinst_package *, appinst_info *, appinst_playgo *);
 
 
 static const char *const HOMEBREW_DIRS[] = {
@@ -76,8 +98,18 @@ static const char *const ONIONHEN_ALSO[] = {"/data/etaHEN/payloads", NULL};
 static const char *const PAYLOAD_COPIES[] = {"/data/pldmgr/payloads/romm-sync/romm-sync.elf",
                                              "/data/pldmgr/payloads/local/romm-sync/romm-sync.elf", NULL};
 
+/* The catalog's {console_users}: where the console keeps its users' folders.
+ * The entry for the console's own games is found by it, so a RommPS from
+ * before those (no placeholder filled, nothing found) never offers it. */
+static int catalog_var(const char *name, char *out, size_t n) {
+    if (strcmp(name, "console_users") != 0) return 0;
+    snprintf(out, n, "/user/home");
+    return 1;
+}
+
 static plat_info_t INFO = {
     .name = "ps5",
+    .catalog_var = catalog_var,
     .console = "PlayStation 5",
     .client = "romm-sync-ps5",
     .loader = "etaHEN",
@@ -341,6 +373,55 @@ void plat_remove_old_tile(void) {
     if (!err) err = sceAppInstUtilAppUnInstall(OLD_TILE_ID);
     if (err) LOGW("could not remove the old RomM Sync tile (0x%x)", (unsigned)err);
     else LOGI("removed the old RomM Sync tile: RommPS is the app now");
+}
+
+int plat_uninstall_app(const char *title_id, char *err, size_t en) {
+    int rc = sceAppInstUtilInitialize();
+    if (!rc) rc = sceAppInstUtilAppUnInstall(title_id);
+    if (rc) {
+        snprintf(err, en, "the console said 0x%08x", (unsigned)rc);
+        LOGW("%s: not uninstalled (0x%08x)", title_id, (unsigned)rc);
+        return -1;
+    }
+    LOGI("%s: uninstalled", title_id);
+    return 0;
+}
+
+int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+    static appinst_playgo playgo; /* 7 KB the console fills in: not on a thread's stack */
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    appinst_info info;
+    appinst_package pkg = {.uri = path, .ex_uri = "", .playgo_scenario_id = "", .content_id = "",
+                           .content_name = name && name[0] ? name : "", .icon_url = ""};
+    /* By web address first: the installer refuses a package by its path
+     * (0x80b2150f here), and fetches the same file from us without a word.
+     * The path is the second try, and the address's answer the one reported. */
+    char url[128];
+    const char *from[2] = {web_offer_file(path, url, sizeof url) == 0 ? url : NULL, path};
+    pthread_mutex_lock(&lock);
+    int rc = sceAppInstUtilInitialize(), first = 0;
+    for (int i = 0; !rc && i < 2; i++) {
+        if (!from[i]) continue;
+        memset(&playgo, 0, sizeof playgo);
+        memset(&info, 0, sizeof info);
+        pkg.uri = from[i];
+        const int r = sceAppInstUtilInstallByPackage(&pkg, &info, &playgo);
+        if (!r) {
+            first = 0;
+            break;
+        }
+        LOGD("%s: not taken as %s (0x%08x)", path, from[i], (unsigned)r);
+        if (!first) first = r;
+    }
+    if (!rc) rc = first;
+    pthread_mutex_unlock(&lock);
+    if (rc) {
+        snprintf(err, en, "the console's installer said 0x%08x", (unsigned)rc);
+        LOGW("%s: not taken by the console's installer (0x%08x)", path, (unsigned)rc);
+        return -1;
+    }
+    LOGI("%s: handed to the console's installer as %s", path, info.content_id[0] ? info.content_id : "a package");
+    return 0;
 }
 
 /* etaHEN's loader runs whatever arrives on port 9021, loopback included

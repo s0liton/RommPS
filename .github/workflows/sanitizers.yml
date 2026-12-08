@@ -40,6 +40,7 @@ jobs:
         run: make host tools EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
       - run: tests/e2e.sh
       - run: tests/ps2_e2e.sh
+      - run: tests/psgames_e2e.sh
       - run: tests/autostart.sh
       - name: No sanitizer reports
         if: always()

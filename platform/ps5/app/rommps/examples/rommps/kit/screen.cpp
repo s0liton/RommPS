@@ -483,7 +483,7 @@ class RommPS final : public app::Concept
     {
         std::string label;
         bool enabled;
-        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions (Circle closes the sheet)
+        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions, 7 install (Circle closes the sheet)
     };
 
     std::vector<SheetAction> sheet_actions() const
@@ -507,7 +507,11 @@ class RommPS final : public app::Concept
             actions.push_back({"Hold to cancel download", true, 1});
         else if (g && app_.on_console(*g))
         {
-            actions.push_back({"Hold to delete this game", true, 3});
+            // A package that's down and the console hasn't installed (it
+            // turned it down, or the game was deleted from the console).
+            if (g->package && !g->app_installed)
+                actions.push_back({"Install", true, 7});
+            actions.push_back({g->package && g->app_installed ? "Hold to uninstall this game" : "Hold to delete this game", true, 3});
             actions.push_back({"Saves and states", true, 4});
         }
         else if (p && p->profile.empty())
@@ -515,7 +519,7 @@ class RommPS final : public app::Concept
         else if (g->archived || !info.archived.empty())
             actions.push_back({"Archived: can't download", false, 0});
         else
-            actions.push_back({"Download", true, 0});
+            actions.push_back({g->package ? "Install" : "Download", true, 0}); // a package installs once it's down
         // A Switch game's update and DLC, which come with it.
         if (!info.addons.empty())
             actions.push_back({std::string(info.bundle ? "In this folder (" : "Updates and DLC (") +
@@ -728,6 +732,13 @@ class RommPS final : public app::Concept
             else if (a.kind == 0 && g)
             {
                 app_.download(g->id, g->name);
+                feedback.play(audio::Cue::launch);
+                feedback.rumble(0.7f, 0.18f);
+                sheet_open_ = false;
+            }
+            else if (a.kind == 7 && g)
+            {
+                app_.install(g->id, g->name);
                 feedback.play(audio::Cue::launch);
                 feedback.rumble(0.7f, 0.18f);
                 sheet_open_ = false;
@@ -1772,7 +1783,7 @@ class RommPS final : public app::Concept
         for (const std::string &f : facts)
             line += (line.empty() ? "" : "  \xC2\xB7  ") + f;
         // The emulator, last; for an archive, why it can't come down.
-        std::string file = p && !p->profile.empty() ? "Plays with " + p->profile : std::string();
+        std::string file = p && !p->profile.empty() && !p->native ? "Plays with " + p->profile : std::string();
         const bool archived = g->archived || !info.archived.empty();
         if (archived)
             file = info.archived.empty() ? "This download is archived. Decompress it on your RomM server first."

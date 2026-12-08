@@ -75,6 +75,14 @@ int library_cancel(int id, char *err, int en);
 int library_retry(int id, char *err, int en);
 int library_clear_finished(void);
 int library_delete_rom(int rom_id, char *err, int en);
+/* A package already on the console (one of the console's own games), handed
+ * to its installer again. 0, or -1 with err set. */
+int library_install_rom(int rom_id, char *err, int en);
+
+/* Packages the console has finished installing are deleted (an empty file of
+ * the name stays as the game's record), and games since uninstalled on the
+ * console come off the installed ones. Cheap: called before lists and syncs. */
+void library_settle_installs(void);
 cJSON *library_downloads(void);
 int library_busy(void); /* a download is queued or running */
 

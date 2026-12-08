@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.04.2",
+  "version": "2026.12.07.1",
   "console": "ps5",
   "emulators": [
   {
@@ -533,6 +533,25 @@
           {"romm": ["sega32", "sega-32x"], "dir": "sega32"},
           {"romm": ["segacd", "sega-cd", "megacd"], "dir": "segacd", "sync_saves": false,
            "sync_note": "Sega CD saves are one backup RAM per region, shared by every disc: they don't sync yet."}
+        ]
+      }
+    },
+    {
+      "id": "ps-games", "name": "PS4 and PS5 games",
+      "title_ids": [],
+      "detect": ["{console_users}"],
+      "note": "The console's own games. Packages are installed by the console; game folders and disk images go on ShadowMountPlus's list. Save data syncs as the console keeps it, in a slot of its own, only while the game is closed.",
+      "profile": {
+        "root": "/data", "rom_dir": "{root}/games/PS5", "bios_dir": "", "state_exts": "",
+        "sync_saves": true, "save_layout": "ps4", "console_games": true, "keep_all_files": true,
+        "ps_users": "/user/home", "image_mounts": "/mnt/shadowmnt,/mnt/shadowmnt/pfsc",
+        "manual_list": "/data/shadowmount/manual.lst",
+        "firmware": {"skip": true},
+        "platforms": [
+          {"romm": ["ps5"], "dir": "ps5", "emulator": "ps5-console", "apart": true,
+           "bundle_dirs": "{ps_home}/savedata_prospero/{game_id}"},
+          {"romm": ["ps4"], "dir": "ps4", "emulator": "ps5-console", "apart": true, "rom_dir": "{root}/games/PS4",
+           "bundle_dirs": "{ps_home}/savedata/{game_id}"}
         ]
       }
     }

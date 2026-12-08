@@ -129,6 +129,20 @@ int plat_app_installed(void);
 /* That app's version ("1.1.0"), or "" if it isn't installed or doesn't say. */
 void plat_app_version(char *out, size_t n);
 
+/* Hands a package on the console's own storage (a .pkg, by its full path) to
+ * the console's installer, named as its downloads list will show it. 0 once
+ * the console took it: it installs in the background from then on, and the
+ * file has to stay until it's done. -1 with why in err, also where there's
+ * no installer to hand it to (anything but the PS5).
+ * Host: adds the path to <data>/installs, or fails with what <data>/install_fail says. */
+int plat_install_package(const char *path, const char *name, char *err, size_t en);
+
+/* Uninstalls one of the console's own games by its title id ("CUSA01728"):
+ * the game goes, its saves stay. 0, or -1 with why in err (also where there's
+ * nothing to ask: anything but the PS5).
+ * Host: adds the id to <data>/uninstalls and removes its folder from ROMM_SYNC_APP_DIRS. */
+int plat_uninstall_app(const char *title_id, char *err, size_t en);
+
 /* Starts a payload through the console's loader on loopback, if can_relaunch.
  * The new copy
  * stops this one when it starts (plat_init). -1 with errno set on failure.

@@ -320,6 +320,15 @@ Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of t
 | sega32, sega-32x | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
 | segacd, sega-cd, megacd | `{root}/games` | not synced |  |  | not synced |  |  |
 
+### PS4 and PS5 games
+
+The console's own games. Packages are installed by the console; game folders and disk images go on ShadowMountPlus's list. Save data syncs as the console keeps it, in a slot of its own, only while the game is closed.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| ps5 | `{root}/games/PS5` | `{rom_dir}` | a zip per game (ps4), from `{ps_home}/savedata_prospero/{game_id}` |  | not synced |  |  |
+| ps4 | `{root}/games/PS4` | `{rom_dir}` | a zip per game (ps4), from `{ps_home}/savedata/{game_id}` |  | not synced |  |  |
+
 ## PS4
 
 ### pSNES

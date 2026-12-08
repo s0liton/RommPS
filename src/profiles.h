@@ -93,6 +93,10 @@
  * "sync" is the user's choice for the emulator: "all" (saves and states, the
  * default), "saves" (no states) or "off" (games only).
  *
+ * "console_games": true makes the profile the console's own games (see
+ * profile_map.console_games), with "ps_users" the folder its users' homes
+ * are in, "ps_user" one of them by name, "image_mounts" and "manual_list".
+ *
  * "no_saves" (a preset's, on a platform entry or the profile) says the system
  * itself keeps no saves, an Atari 2600 or a ZX Spectrum: nothing of its syncs,
  * and the UI says so instead of offering save sync. Not for saves that exist
@@ -257,6 +261,22 @@ typedef struct {
      * profile's "x360_user", else the emulator's player 1 ("x360_users", its
      * local-players.txt). */
     char xuid[20];
+    /* The console's own games ("console_games": PS4 and PS5 games on a PS5):
+     * each is an app, its title id the game id, and its save data the
+     * console's, images only it can read. They sync as they are, only while
+     * the game is closed, and RomM's only goes over one the console already
+     * has. ps_user is the console user whose saves sync ({ps_user} in
+     * bundle_dirs): the profile's "ps_user", else the first one made, of the
+     * folders in "ps_users". image_mounts is where disk images show up
+     * mounted (gameid_ps_image). */
+    int console_games;
+    char ps_user[16];
+    char image_mounts[256];
+    /* ShadowMountPlus's list of games outside the folders it scans
+     * ("manual_list": /data/shadowmount/manual.lst, a folder or disk image a
+     * line): a game folder or image downloaded gets a line, and loses it
+     * when it's deleted. */
+    char manual_list[PATH_MAX_LEN];
     /* ps2: "pcsx2_cards" (above). Folders are filled in, the game's names
      * ({rom_stem}, {serial}, {crc}) are left for each game. */
     char pc_dirs[512], pc_game_ini[PATH_MAX_LEN], pc_global_ini[PATH_MAX_LEN];

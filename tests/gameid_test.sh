@@ -71,6 +71,18 @@ python3 "$ROOT/tests/make_disc.py" ps4pkg "$T/game.pkg4" UP9000-CUSA00552_00-THE
 mkdir -p "$T/ps4game/CUSA07408/sce_sys" && python3 "$ROOT/tests/make_disc.py" sfo "$T/ps4game/CUSA07408/sce_sys/param.sfo" TITLE_ID=CUSA07408
 [[ $("$CLI" ps4 "$T/ps4game") == CUSA07408 ]] || fail "ps4 game folder: $("$CLI" ps4 "$T/ps4game")"
 [[ $("$CLI" ps4 "$T/game.pkg") == - ]] || fail "a Vita .pkg read as a PS4 one"
+# The console's own games: a PS5 folder's param.json, a title id in the name, a disk image where it's mounted.
+mkdir -p "$T/ps5game/sce_sys" && echo '{"contentId": "UP0001-PPSA01234_00-GAME000000000000", "titleId": "PPSA01234"}' > "$T/ps5game/sce_sys/param.json"
+[[ $("$CLI" ps4 "$T/ps5game") == PPSA01234 ]] || fail "ps5 game folder: $("$CLI" ps4 "$T/ps5game")"
+: > "$T/Some Game [PPSA04321] v1.02.ffpkg"; : > "$T/Plain Name.exfat"; mkdir -p "$T/Dump CUSA11111"
+[[ $("$CLI" ps4 "$T/Some Game [PPSA04321] v1.02.ffpkg") == PPSA04321 ]] || fail "title id in a file's name"
+[[ $("$CLI" ps4 "$T/Dump CUSA11111") == CUSA11111 ]] || fail "title id in a folder's name"
+[[ $("$CLI" ps4 "$T/Plain Name.exfat") == - ]] || fail "a name with no title id gave one"
+: > "$T/NOTATITLE12345.bin"; [[ $("$CLI" ps4 "$T/NOTATITLE12345.bin") == - ]] || fail "letters and digits inside a word passed for a title id"
+mkdir -p "$T/mnt/Other_1a2b/sce_sys" "$T/mnt/Plain Name_9f8e/sce_sys"
+echo '{"titleId":"PPSA09999"}' > "$T/mnt/Other_1a2b/sce_sys/param.json"; echo '{"titleId":"PPSA07777"}' > "$T/mnt/Plain Name_9f8e/sce_sys/param.json"
+[[ $("$CLI" psimage "$T/Plain Name.exfat" "$T/none,$T/mnt") == PPSA07777 ]] || fail "a mounted image's title id: $("$CLI" psimage "$T/Plain Name.exfat" "$T/none,$T/mnt")"
+[[ $("$CLI" psimage "$T/Some Game [PPSA04321] v1.02.ffpkg" "$T/mnt") == - ]] || fail "an image that isn't mounted gave a title id"
 mkdir -p "$T/svm/Monkey Island 2.scummvm" "$T/svm/Sky" "$T/svm/Loom"
 printf 'scumm:monkey2\n' > "$T/svm/Monkey Island 2.scummvm/Monkey Island 2.scummvm"
 [[ $("$CLI" scummvm "$T/svm/Monkey Island 2.scummvm") == monkey2 ]] || fail "scummvm .scummvm in the folder: $("$CLI" scummvm "$T/svm/Monkey Island 2.scummvm")"

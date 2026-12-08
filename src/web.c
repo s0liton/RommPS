@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "autostart.h"
@@ -61,6 +63,7 @@ typedef struct {
     size_t body_len;
     /* For telling our own pages from other sites' (cross_site). */
     char host[256], origin[256], fetch_site[32];
+    char range[64];
 } request;
 
 
@@ -234,6 +237,7 @@ static int read_request(int fd, request *r) {
     for (char *h = strstr(buf, "\r\n"); h && h < hdr_end; h = strstr(h + 2, "\r\n")) {
         if (!strncasecmp(h + 2, "Content-Length:", 15)) clen = (size_t)strtoul(h + 17, NULL, 10);
         else if (!strncasecmp(h + 2, "Host:", 5)) header_value(h + 7, r->host, sizeof r->host);
+        else if (!strncasecmp(h + 2, "Range:", 6)) header_value(h + 8, r->range, sizeof r->range);
         else if (!strncasecmp(h + 2, "Origin:", 7)) header_value(h + 9, r->origin, sizeof r->origin);
         else if (!strncasecmp(h + 2, "Sec-Fetch-Site:", 15)) header_value(h + 17, r->fetch_site, sizeof r->fetch_site);
     }
@@ -932,8 +936,136 @@ static cJSON *fs_folders(const char *path, char *err, int en) {
     return j;
 }
 
+/* Packages on their way to the console's installer. It takes a package from
+ * a web address and refuses the same file by path, so it gets it from us,
+ * over loopback, in the ranges it asks for. The fetch starts after the
+ * install call has returned and can run for an hour: an offer stays until
+ * newer ones push it out. */
+static int g_port, g_srv = -1;
+#define OFFERS 8
+static struct { char key[20], path[PATH_MAX_LEN]; long long sent; time_t last; } g_offers[OFFERS];
+static int g_offer_next;
+static pthread_mutex_t g_offer_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int web_offer_file(const char *path, char *url, size_t n) {
+    uint64_t rnd = (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)path;
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (f) {
+        if (fread(&rnd, sizeof rnd, 1, f) != 1) rnd ^= (uint64_t)clock();
+        fclose(f);
+    }
+    if (g_srv < 0) return -1;
+    pthread_mutex_lock(&g_offer_lock);
+    int at = -1;
+    for (int i = 0; i < OFFERS; i++)
+        if (!strcmp(g_offers[i].path, path)) at = i;
+    if (at < 0) {
+        at = g_offer_next;
+        g_offer_next = (g_offer_next + 1) % OFFERS;
+        str_copy(g_offers[at].path, sizeof g_offers[at].path, path);
+        g_offers[at].sent = 0;
+        g_offers[at].last = time(NULL);
+        snprintf(g_offers[at].key, sizeof g_offers[at].key, "%016llx", (unsigned long long)rnd);
+    }
+    snprintf(url, n, "http://127.0.0.1:%d/pkg/%s/package.pkg", g_port, g_offers[at].key);
+    pthread_mutex_unlock(&g_offer_lock);
+    return 0;
+}
+
+int web_offer_progress(const char *path, long long *sent, time_t *last) {
+    int rc = -1;
+    pthread_mutex_lock(&g_offer_lock);
+    for (int i = 0; i < OFFERS; i++)
+        if (g_offers[i].key[0] && !strcmp(g_offers[i].path, path)) {
+            *sent = g_offers[i].sent;
+            *last = g_offers[i].last;
+            rc = 0;
+        }
+    pthread_mutex_unlock(&g_offer_lock);
+    return rc;
+}
+
+static void offer_sent(const char *key, long long n) {
+    pthread_mutex_lock(&g_offer_lock);
+    for (int i = 0; i < OFFERS; i++)
+        if (!strcmp(g_offers[i].key, key)) {
+            g_offers[i].sent += n;
+            g_offers[i].last = time(NULL);
+        }
+    pthread_mutex_unlock(&g_offer_lock);
+}
+
+static int from_this_machine(int fd) {
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    if (getpeername(fd, (struct sockaddr *)&a, &al) != 0 || a.sin_family != AF_INET) return 0;
+    return (ntohl(a.sin_addr.s_addr) >> 24) == 127;
+}
+
+static void send_offer(const request *r) {
+    char path[PATH_MAX_LEN] = "", key[20] = "";
+    sscanf(r->path, "/pkg/%19[0-9a-f]/", key);
+    pthread_mutex_lock(&g_offer_lock);
+    for (int i = 0; i < OFFERS && key[0]; i++)
+        if (!strcmp(g_offers[i].key, key)) str_copy(path, sizeof path, g_offers[i].path);
+    pthread_mutex_unlock(&g_offer_lock);
+    struct stat st;
+    int file = path[0] && from_this_machine(r->fd) ? open(path, O_RDONLY) : -1;
+    if (file < 0 || fstat(file, &st) != 0) {
+        if (file >= 0) close(file);
+        send_error(r->fd, 404, "not found");
+        return;
+    }
+    long long size = (long long)st.st_size, from = 0, to = size - 1;
+    int part = 0;
+    if (!strncmp(r->range, "bytes=", 6)) {
+        char *end = NULL;
+        const char *v = r->range + 6;
+        if (*v == '-') {
+            from = size - strtoll(v + 1, NULL, 10);
+            if (from < 0) from = 0;
+        } else {
+            from = strtoll(v, &end, 10);
+            if (end && *end == '-' && end[1]) to = strtoll(end + 1, NULL, 10);
+        }
+        if (to >= size) to = size - 1;
+        part = 1;
+    }
+    char hdr[400];
+    int n;
+    if (part && (from < 0 || from > to)) {
+        n = snprintf(hdr, sizeof hdr, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%lld\r\n"
+                                      "Content-Length: 0\r\nConnection: close\r\n\r\n", size);
+        send_all(r->fd, hdr, (size_t)n);
+        close(file);
+        return;
+    }
+    n = snprintf(hdr, sizeof hdr, "HTTP/1.1 %s\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
+                                  "Content-Length: %lld\r\nConnection: close\r\n",
+                 part ? "206 Partial Content" : "200 OK", to - from + 1);
+    if (part) n += snprintf(hdr + n, sizeof hdr - (size_t)n, "Content-Range: bytes %lld-%lld/%lld\r\n", from, to, size);
+    n += snprintf(hdr + n, sizeof hdr - (size_t)n, "\r\n");
+    const size_t cap = 256 * 1024;
+    char *buf = malloc(cap);
+    if (buf && send_all(r->fd, hdr, (size_t)n) == 0 && strcmp(r->method, "HEAD") && lseek(file, (off_t)from, SEEK_SET) >= 0) {
+        long long left = to - from + 1;
+        while (left > 0) {
+            ssize_t got = read(file, buf, left < (long long)cap ? (size_t)left : cap);
+            if (got <= 0 || send_all(r->fd, buf, (size_t)got) != 0) break;
+            left -= got;
+            offer_sent(key, got);
+        }
+    }
+    free(buf);
+    close(file);
+}
+
 static void route(request *r) {
     int fd = r->fd;
+    if ((!strcmp(r->method, "GET") || !strcmp(r->method, "HEAD")) && !strncmp(r->path, "/pkg/", 5)) {
+        send_offer(r);
+        return;
+    }
     int is_get = !strcmp(r->method, "GET"), is_post = !strcmp(r->method, "POST");
     /* Only our own pages and apps change anything: a page on another site
      * could otherwise post here from any browser on the network. */
@@ -1550,6 +1682,14 @@ static void route(request *r) {
         else send_ok(fd);
         return;
     }
+    if (is_post && !strcmp(r->path, "/api/install")) {
+        cJSON *j = body_json(r);
+        const int rc = library_install_rom((int)jget_num(j, "rom_id", 0), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 400, err);
+        else send_ok(fd);
+        return;
+    }
     if (is_post && !strcmp(r->path, "/api/delete")) {
         cJSON *j = body_json(r);
         const int disc = (int)jget_num(j, "disc", 0);
@@ -1721,7 +1861,7 @@ static int open_listener(int port) {
     return srv;
 }
 
-static int g_port, g_srv = -1, g_reopened;
+static int g_reopened;
 
 int web_take_reopened(void) {
     return __atomic_exchange_n(&g_reopened, 0, __ATOMIC_SEQ_CST);

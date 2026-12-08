@@ -860,6 +860,7 @@ void App::refresh_platforms()
             plat.name = plain(str(p, "name"));
             plat.slug = str(p, "slug");
             plat.profile = plain(str(p, "profile"));
+            plat.native = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "native"));
             plat.rom_count = static_cast<int>(num(p, "rom_count"));
             if (plat.rom_count > 0)
                 list.push_back(std::move(plat));
@@ -1083,6 +1084,8 @@ void App::send_page(const std::string &key, int page)
                 game.multi = flag(g, "multi");
                 game.not_game = flag(g, "not_game");
                 game.archived = flag(g, "archived");
+                game.package = flag(g, "package");
+                game.app_installed = flag(g, "app_installed");
                 game.version = plain(str(g, "version"));
                 game.versions = static_cast<int>(num(g, "versions"));
                 game.siblings.clear();
@@ -1442,6 +1445,16 @@ void App::remove_game(int rom_id, bool quiet, int disc)
         refresh_lists();
         refresh_installed();
         refresh_queue();
+    });
+}
+
+void App::install(int rom_id, const std::string &name)
+{
+    char body[64];
+    std::snprintf(body, sizeof body, "{\"rom_id\":%d}", rom_id);
+    api_.post("/api/install", body, [this, name](const Response &r) {
+        say(r.ok() ? "Installing " + name + ". The console's downloads show it." : "Couldn't install: " + r.message());
+        refresh_lists();
     });
 }
 

@@ -177,6 +177,18 @@ void plat_describe(char *buf, size_t n) {
 
 void plat_remove_old_tile(void) {}
 
+int plat_uninstall_app(const char *title_id, char *err, size_t en) {
+    (void)title_id;
+    snprintf(err, en, "nothing here uninstalls games");
+    return -1;
+}
+
+int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+    (void)path, (void)name;
+    snprintf(err, en, "packages can't be installed from here on the PS4 yet");
+    return -1;
+}
+
 int plat_is_mount(const char *path) { (void)path; return 0; }
 
 void plat_mounts_set(const plat_mount *mounts, int n) { (void)mounts; (void)n; }

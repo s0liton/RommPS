@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "platform.h"
 #include "profiles.h"
@@ -443,6 +444,23 @@ static int app_installed(const char *title_id) {
     }
     return 0;
 }
+
+int64_t detect_app_package(const char *title_id, time_t *mtime) {
+    const char *env = getenv("ROMM_SYNC_APP_DIRS");
+    char dirs[PATH_MAX_LEN], p[PATH_MAX_LEN + 32], *save = NULL;
+    if (!title_id || !title_id[0]) return -1;
+    str_copy(dirs, sizeof dirs, env && *env ? env : "/user/app,/mnt/ext0/user/app,/mnt/ext1/user/app");
+    for (char *d = strtok_r(dirs, ",", &save); d; d = strtok_r(NULL, ",", &save)) {
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s/app.pkg", d, title_id);
+        if (stat(p, &st) != 0) continue;
+        if (mtime) *mtime = st.st_mtime;
+        return (int64_t)st.st_size;
+    }
+    return -1;
+}
+
+int detect_app_installed(const char *title_id) { return title_id && title_id[0] && app_installed(title_id); }
 
 /* The folder itself or anything in it. */
 static int within(const char *path, const char *folder) {
