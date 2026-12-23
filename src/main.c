@@ -303,7 +303,9 @@ static void *app_main(void *arg) {
 
         if (exit_at && now >= exit_at) {
             exit_at = 0;
-            sync_request("game exited");
+            /* Someone else signed in: their last sync does it, and the saves
+             * go as soon as it's done (users_tick). */
+            if (!users_changing()) sync_request("game exited");
         }
         if (interval > 0 && !sync_is_running() && sync_last_run() &&
             now - sync_last_run() >= (time_t)interval * 60) {

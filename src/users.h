@@ -13,6 +13,8 @@ void users_init(void);
 void users_tick(const char *title);
 /* Turns it on or off. 0, or -1 with why not in err. */
 int users_enable(int on, char *err, int en);
+/* The saves in place are about to change hands. */
+int users_changing(void);
 /* Someone else's saves and pairing are still in place: 1, and why in err. */
 int users_waiting(char *err, int en);
 /* {"supported", "on", "account", "first", "waiting"} for the status. */

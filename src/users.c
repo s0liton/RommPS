@@ -37,6 +37,17 @@ static int emulators_closed(const char *title) {
     return closed;
 }
 
+static int is_emulator(const char *title) {
+    profile_map *maps = NULL;
+    config_lock();
+    const int n = profiles_expand(g_cfg.profiles, &maps);
+    config_unlock();
+    int is = 0;
+    for (int i = 0; i < n && !is; i++) is = maps[i].app_title[0] && !strcmp(maps[i].app_title, title);
+    profiles_free(maps);
+    return is;
+}
+
 static void active_account(char *out, size_t n) {
     config_lock();
     str_copy(out, n, g_cfg.account);
@@ -139,9 +150,14 @@ void users_tick(const char *title) {
     sync_stop(1);
     sync_pause();
     pair_cancel(); /* theirs, still waiting for RomM: not for who comes */
-    const int done = emulators_closed("") ? hand_over(id, name) : -1;
+    char front[32] = "";
+    /* One opened meanwhile, or opening: not now, and nothing went wrong. */
+    const int opened = plat_running_title(front, sizeof front) > 0 && is_emulator(front);
+    const int closed = !opened && emulators_closed("");
+    const int done = closed ? hand_over(id, name) : -1;
     sync_resume();
     sync_stop(0);
+    if (!closed) return;
     if (done) {
         failed = now;
         if (!told_failed) {
@@ -202,6 +218,8 @@ int users_enable(int on, char *err, int en) {
     LOGI("separate saves for each account: %s", on ? "on" : "off");
     return 0;
 }
+
+int users_changing(void) { return g_waiting; }
 
 int users_waiting(char *err, int en) {
     if (!g_waiting) return 0;

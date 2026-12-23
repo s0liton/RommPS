@@ -42,6 +42,9 @@ static const struct { const char *file, *moves; } files[] = {
     {"cemu/title/00040000/00033500/content/00.app", NULL},
     {"cemu/save/00050000/101c9400/user/80000001/a.sav", "cemu/save/00050000/101c9400/user"},
     {"cemu/save/00050000/101c9400/meta/meta.xml", NULL},
+    /* The console's own: its Miis, its menu. */
+    {"cemu/save/00050010/1004a100/user/common/db/FFL_ODB.dat", NULL},
+    {"gc/User/Wii/title/00000001/00000002/data/setting.txt", NULL},
     {"xb/hdd/Partition1/UDATA/4d530004/s/a.bin", "xb/hdd/Partition1/UDATA/4d530004"},
     {"xb/hdd/Partition1/TDATA/4d530004/a.bin", "xb/hdd/Partition1/TDATA/4d530004"},
     {"xb/hdd/Partition1/Dashboard/xbox.xbe", NULL},

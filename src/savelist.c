@@ -112,6 +112,11 @@ static void sub_each(list *l, const char *path, const char *name, const void *ar
     (void)name;
     if (is_dir(path)) each(l, path, sub, arg);
 }
+/* <base>/<kind>/<title>/<arg>. The console's own titles (the Wii's menu, the
+ * Wii U's Miis) are nobody's in particular: every game needs them. */
+static void title_kind(list *l, const char *path, const char *name, const void *arg) {
+    if (strcmp(name, "00000001") != 0 && strncmp(name, "0005001", 7) != 0) sub_each(l, path, name, arg);
+}
 static void gc_entry(list *l, const char *path, const char *name, const void *arg) {
     (void)arg;
     if (is_dir(path)) each(l, path, gc_entry, NULL);
@@ -137,11 +142,11 @@ static void bundle_base(list *l, const char *layout, const char *base) {
     } else if (!strcmp(layout, "wii")) {
         /* title/<kind>/<id>/data: its "content" is the installed game. */
         path_join(p, sizeof p, base, "title");
-        each(l, p, sub_each, "data");
+        each(l, p, title_kind, "data");
     } else if (!strcmp(layout, "3ds")) {
         each(l, base, sub_each, "data");
     } else if (!strcmp(layout, "wiiu")) {
-        each(l, base, sub_each, "user");
+        each(l, base, title_kind, "user");
     } else if (!strcmp(layout, "xbox")) {
         path_join(p, sizeof p, base, "Partition1"); /* E: */
         each(l, p, xbox_entry, NULL);

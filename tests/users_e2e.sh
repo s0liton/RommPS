@@ -136,8 +136,11 @@ has "$ZELDA" ana-2 || fail "her saves went while the emulator had them"
 [[ "$(status "d['users']['waiting']")" == True ]] || fail "the clients aren't told"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/api/pair/forget" -d '{}')" == 409 ]] || fail "Ben could unpair Ana"
 [[ "$(grep -c "these are Ana's saves" "$T/daemon.log")" == 1 ]] || fail "Ben must be told, once"
+was="$(grep -c 'sync (game exited)' "$T/daemon.log" || true)"
 rm "$T/data/foreground"
 until_ok "Ben's turn didn't come" is_who Ben
+[[ "$(grep -c 'sync (game exited)' "$T/daemon.log" || true)" == "$was" ]] || fail "a second sync held up the change"
+grep -q "couldn't be put away" "$T/daemon.log" && fail "told of a failure there wasn't"
 has "$ZELDA" ben-1 || fail "Ben's save: $(cat "$ZELDA")"
 
 echo "7. RomM gone: the saves change hands all the same, and go up once it's back"
