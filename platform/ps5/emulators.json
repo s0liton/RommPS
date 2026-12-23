@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.23.2",
+  "version": "2026.12.23.3",
   "console": "ps5",
   "emulators": [
   {
@@ -356,7 +356,7 @@
       "detect": ["/data/prosperoeden", "/data/homebrew/PPSA99008", "/data/homebrew/PPSA99186"],
       "note": "Games (with their updates and DLC), keys and saves: one Switch user's, its first unless you pick another. Its Switch UI app shares the same folders.",
       "profile": {
-        "root": "/data/prosperoeden", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
+        "root": "/data/prosperoeden", "mount_games": "data", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
         "bios_dir": "{root}",
         "firmware": {"by_ext": {".keys": "keys", ".nca": "firmware"}},
         "platforms": [{"romm": ["switch"], "dir": "switch", "emulator": "prosperoeden",
@@ -487,7 +487,7 @@
       "detect": ["/data/YmirPS5", "/data/homebrew/PPSA98567"],
       "note": "Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced whole as a RomM memory card while YmirPS5 is closed.",
       "profile": {
-        "root": "/data/YmirPS5", "rom_dir": "{root}/games", "bios_dir": "{root}/bios", "state_exts": "",
+        "root": "/data/YmirPS5", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios", "state_exts": "",
         "memcards": "{root}/backup.bin", "memcards_closed": true,
         "firmware": {"only_named": true, "names": {"3240872c70984b6cbfda1586cab68dbe": "bios.bin",
                                                    "85ec9ca47d8f6807718151cbcca8b964": "bios.bin"}},
@@ -500,7 +500,7 @@
       "detect": ["/data/YmirStation", "/data/homebrew/PPSA98642"],
       "note": "Sega Saturn. Each game's own backup memory, named after the disc's product number, syncs as its save; the shared one (Settings > System) is backed up as a RomM memory card while YmirStation is closed. Cartridge memories and save states don't sync yet.",
       "profile": {
-        "root": "/data/YmirStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "root": "/data/YmirStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
         "save_dir": "{root}/saves/backup", "save_exts": ".bup", "disc_id": "saturn",
         "save_stems": "{game_id}", "save_name": "{game_id}{ext}", "state_exts": "",
         "memcards": "{root}/saves/ymir_internal.bup", "memcards_closed": true,
@@ -515,7 +515,7 @@
       "detect": ["/data/CycleStation", "/data/homebrew/PPSA98646"],
       "note": "SNES games (bsnes), .sfc and .smc, zipped or not. Saves are shared with Snes9x PS5 and RetroArch's SNES cores. Save states don't sync yet.",
       "profile": {
-        "root": "/data/CycleStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "root": "/data/CycleStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
         "save_dir": "{root}/saves", "save_exts": ".sav", "save_format": "snes-sram", "state_exts": "",
         "platforms": [{"romm": ["snes", "sfam"], "dir": "snes"}]
       }
@@ -526,7 +526,7 @@
       "detect": ["/data/TurboStation", "/data/homebrew/PPSA98643"],
       "note": "PC Engine and SuperGrafx HuCards (.pce, .sgx), CD games (.chd, .cue) and the System Cards (Geargrafx). Saves are shared with Beetle PCE PS5 and RetroArch's Beetle PCE. Save states don't sync yet.",
       "profile": {
-        "root": "/data/TurboStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "root": "/data/TurboStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
         "save_dir": "{root}/saves", "save_exts": ".sav", "save_format": "pce-sram", "state_exts": "",
         "platforms": [
           {"romm": ["tg16", "turbografx16--1", "pce", "pcengine"], "dir": "tg16"},
@@ -541,7 +541,7 @@
       "detect": ["/data/MegaStation", "/data/homebrew/PPSA98645"],
       "note": "Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of their own; Sega CD saves (one backup RAM per region) and save states don't sync yet.",
       "profile": {
-        "root": "/data/MegaStation", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "root": "/data/MegaStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
         "save_dir": "{root}/saves", "save_exts": ".sav", "state_exts": "",
         "platforms": [
           {"romm": ["genesis", "genesis-slash-megadrive", "megadrive"], "dir": "genesis"},
