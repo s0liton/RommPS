@@ -87,7 +87,8 @@ void users_init(void) {
 void users_tick(const char *title) {
     static char leaving[24]; /* who the last sync was asked for */
     static time_t asked, failed;
-    static int told_open;
+    static char told_open[64]; /* the emulator whose user was told */
+    static int told_failed;
     char id[24] = "", name[64] = "", active[24];
     const int rc = plat_account(id, sizeof id, name, sizeof name);
     config_lock();
@@ -109,15 +110,17 @@ void users_tick(const char *title) {
     if (!on || rc <= 0 || !active[0] || !strcmp(id, active)) {
         g_waiting = 0;
         leaving[0] = 0;
-        told_open = 0;
+        told_open[0] = 0;
+        told_failed = 0;
         return;
     }
     g_waiting = 1;
+    if (!title[0]) told_open[0] = 0;
     if (!emulators_closed(title)) {
         /* Opened before the saves changed hands (or by a second account
          * signed in beside the first). */
-        if (title[0] && !told_open) {
-            told_open = 1;
+        if (title[0] && strcmp(told_open, title) != 0) {
+            str_copy(told_open, sizeof told_open, title);
             plat_notify("%s: these are %s's saves\nClose the emulator so %s's can take their place", plat_product(),
                         whose[0] ? whose : "someone else", name[0] ? name : "this account");
         }
@@ -141,11 +144,17 @@ void users_tick(const char *title) {
     sync_stop(0);
     if (done) {
         failed = now;
+        if (!told_failed) {
+            told_failed = 1;
+            plat_notify("%s: %s's saves couldn't be put away\nNothing changed: %s would still play with them", plat_product(),
+                        whose[0] ? whose : "someone else", name[0] ? name : "this account");
+        }
         return;
     }
     failed = 0;
     leaving[0] = 0;
-    told_open = 0;
+    told_open[0] = 0;
+    told_failed = 0;
     g_waiting = 0;
     romm_link_reset();
     sync_outage_over();

@@ -81,7 +81,7 @@ static int swap(const char *from, const char *to, int (*fn)(void *)) {
     return saveswap_run(from, to, paths, 4, fn, (void *)to);
 }
 static void anas(void) {
-    CHECK(has("saves/Zelda.srm", "ana") && has("saves/Mario.srm", "ana") && has("SAVEDATA/ULUS1/DATA.BIN", "ana"));
+    CHECK(has("saves/Zelda.srm", "ana") && has("saves/Mario.srm", "ana") && has("SAVEDATA/ULUS1/DATA.BIN", "ana") && has("SAVEDATA/ULUS1/SUB/MORE.BIN", "ana"));
     CHECK(!file_exists(P("saves/Kirby.srm")) && has("saves/readme.txt", "all"));
 }
 static void bens(void) {
@@ -110,6 +110,9 @@ static void setup(void) {
     put("saves/Zelda.srm", "ana");
     put("saves/Mario.srm", "ana");
     put("SAVEDATA/ULUS1/DATA.BIN", "ana");
+    put("SAVEDATA/ULUS1/SUB/MORE.BIN", "ana");
+    /* As PPSSPP makes them: nobody but itself may write there. */
+    CHECK(!chmod(P("SAVEDATA/ULUS1/SUB"), 0555) && !chmod(P("SAVEDATA/ULUS1"), 0555) && !chmod(P("SAVEDATA"), 0555));
     anas();
 }
 

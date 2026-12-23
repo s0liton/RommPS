@@ -65,11 +65,12 @@ static int copy_tree(const char *from, const char *to) {
         }
         closedir(d);
         if (rc) return -1;
-        chmod(to, st.st_mode & 07777);
-    } else {
-        if (copy_file(from, to)) return -1;
-        chmod(to, st.st_mode & 07777);
+    } else if (copy_file(from, to)) {
+        return -1;
     }
+    /* Still its emulator's own, or it couldn't write to it. */
+    if (chown(to, st.st_uid, st.st_gid)) LOGD("%s isn't its emulator's: %s", to, strerror(errno));
+    chmod(to, st.st_mode & 07777);
     /* The time says which of two saves is newer. */
     const struct timeval t[2] = {{st.st_atim.tv_sec, st.st_atim.tv_nsec / 1000}, {st.st_mtim.tv_sec, st.st_mtim.tv_nsec / 1000}};
     utimes(to, t); /* the PS4's SDK has no utimensat */
@@ -84,13 +85,22 @@ static int gone_path(char *out, size_t n, const char *path) {
     return (size_t)snprintf(out, n, "%s.swap-gone", path) < n ? 0 : -1;
 }
 
+/* A folder only its emulator may write to (PPSSPP's PSP saves) can't change
+ * place either: it's opened to everyone like the ones around it (util.h). */
+static int rename_in(const char *from, const char *to) {
+    if (rename_over(from, to) == 0) return 0;
+    if (errno != EACCES && errno != EPERM) return -1;
+    dir_share(from);
+    return rename(from, to);
+}
+
 /* Moves a file or folder to where nothing is. In one go on one drive; to
  * another, a whole copy appears under its name before the original goes. */
 static int move_to(const char *from, const char *to) {
     if (step_fails()) return -1;
     if (there(to)) return -1;
     mkdir_parent(to);
-    if (rename(from, to) == 0) return 0;
+    if (rename_in(from, to) == 0) return 0;
     if (errno != EXDEV) {
         LOGE("can't move %s to %s: %s", from, to, strerror(errno));
         return -1;
@@ -98,7 +108,7 @@ static int move_to(const char *from, const char *to) {
     char part[PATH_MAX_LEN];
     if (part_path(part, sizeof part, to)) return -1;
     remove_tree(part); /* half a copy of ours */
-    if (step_fails() || copy_tree(from, part) || step_fails() || rename(part, to)) {
+    if (step_fails() || copy_tree(from, part) || step_fails() || rename_in(part, to)) {
         LOGE("can't copy %s to %s: %s", from, to, strerror(errno));
         remove_tree(part);
         return -1;
@@ -108,7 +118,7 @@ static int move_to(const char *from, const char *to) {
     char gone[PATH_MAX_LEN];
     gone_path(gone, sizeof gone, from);
     remove_tree(gone);
-    if (step_fails() || rename(from, gone)) return -1; /* both whole: undo() takes either */
+    if (step_fails() || rename_in(from, gone)) return -1; /* both whole: undo() takes either */
     if (step_fails()) return -1;
     remove_tree(gone);
     return 0;
