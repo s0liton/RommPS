@@ -86,6 +86,12 @@
   </content_rating>
 
   <releases>
+    <release version="1.1.0" date="2026-12-23" type="stable">
+      <url type="details">https://github.com/s0liton/RommDeck/releases/tag/v1.1.0</url>
+      <description>
+        <p>Start games from RommDeck in every emulator, updates from inside the app, favorites, and ES-DE cover art.</p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-03" type="stable">
       <url type="details">https://github.com/s0liton/RommDeck/releases/tag/v1.0.3</url>
       <description>
