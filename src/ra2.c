@@ -72,7 +72,8 @@ int ra2_update_profile(cJSON *p, cJSON *moves) {
     cJSON *e;
     cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(p, "platforms")) {
         const char *db = detect_db_name(e), *esde = detect_esde_name(e);
-        const char *name = layout == 3 ? esde : db;
+        /* (2.x would have Neo Geo in with FBNeo's sets: it gets a folder of its own) */
+        const char *name = layout == 3 ? esde : !strcmp(profiles_system_key(e), "neogeomvs") ? NULL : db;
         char now[PATH_MAX_LEN], old[PATH_MAX_LEN], tpl[PATH_MAX_LEN], tpl_db[PATH_MAX_LEN], tpl_esde[PATH_MAX_LEN];
         if (!name) continue;
         snprintf(now, sizeof now, "%s/content/%s", root, name);

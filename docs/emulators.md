@@ -132,7 +132,8 @@ Arcade games, with their BIOS sets beside them. Saves (NVRAM and EEPROM) and sta
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
-| arcade, fbneo, neogeoaes, neogeomvs, cps1, cps2, cps3 | `{root}/roms` | `{root}/saves` | `.nvram,.nv` | `{rom_stem}{ext}` | `{root}/states` | `.state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10` |  |
+| arcade, fbneo, cps1, cps2, cps3 | `{root}/roms` | `{root}/saves` | `.nvram,.nv` | `{rom_stem}{ext}` | `{root}/states` | `.state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10` |  |
+| neogeomvs, neogeoaes | `{root}/roms` | `{root}/saves` | `.nvram,.nv` | `{rom_stem}{ext}` | `{root}/states` | `.state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10` |  |
 
 ### Porpoise
 
@@ -378,7 +379,8 @@ Arcade saves are the games' own memory (eeproms), backed up as they are.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
-| arcade, fbneo, neogeoaes, neogeomvs, cps1, cps2, cps3 | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
+| arcade, fbneo, cps1, cps2, cps3 | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
+| neogeomvs, neogeoaes | `{root}/arcade` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
 | neo-geo-pocket-color, neo-geo-pocket, ngpc, ngp | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
 | colecovision | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
 | msx | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |

@@ -61,7 +61,8 @@ static const struct {
     {"Sony - PlayStation", "psx,ps1", "psx"},
     {"Sony - PlayStation 2", "ps2", "ps2"},
     {"Sony - PlayStation Portable", "psp", "psp"},
-    {"FBNeo - Arcade Games", "arcade,fbneo,neogeoaes,neogeomvs,cps1,cps2,cps3", "fbneo"},
+    {"FBNeo - Arcade Games", "arcade,fbneo,cps1,cps2,cps3", "fbneo"},
+    {"FBNeo - Arcade Games", "neogeomvs,neogeoaes", "neogeo"}, /* a system of its own, so its sets stay out of FBNeo's */
     {"MAME", "arcade,mame", "mame"},
     {"NEC - PC Engine - TurboGrafx 16", "tg16,turbografx16--1,pce,pcengine", "pcengine"},
     {"NEC - PC Engine CD - TurboGrafx-CD", "turbografx-cd,pcecd", "pcenginecd"},
@@ -92,10 +93,15 @@ static const struct {
 };
 
 const char *detect_esde_name(const cJSON *entry) {
-    const char *db = detect_db_name(entry);
-    for (size_t i = 0; db && i < sizeof DB_MAP / sizeof DB_MAP[0]; i++)
-        if (!strcmp(DB_MAP[i].db, db)) return DB_MAP[i].esde;
-    return NULL;
+    const char *db = detect_db_name(entry), *key = profiles_system_key(entry), *any = NULL;
+    for (size_t i = 0; db && i < sizeof DB_MAP / sizeof DB_MAP[0]; i++) {
+        if (strcmp(DB_MAP[i].db, db) != 0) continue;
+        /* One database can hold two systems: the entry's own, else the first. */
+        const size_t l = strlen(key);
+        if (l && !strncmp(DB_MAP[i].slugs, key, l) && (!DB_MAP[i].slugs[l] || DB_MAP[i].slugs[l] == ',')) return DB_MAP[i].esde;
+        if (!any) any = DB_MAP[i].esde;
+    }
+    return any;
 }
 
 const char *detect_db_name(const cJSON *entry) {
@@ -947,6 +953,67 @@ static int fill_from_catalog(cJSON *p) {
     return added + dropped;
 }
 
+static int lists(const cJSON *p, const char *list, const char *key) {
+    const cJSON *x;
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(p, list))
+        if (cJSON_IsString(x) && str_ieq(x->valuestring, key)) return 1;
+    return 0;
+}
+
+/* Neo Geo used to share the arcade's entry. A saved one is split in two: the
+ * same emulator and settings, and a folder of its own unless the user picked
+ * the arcade's. The games already there stay the arcade entry's by their
+ * records, so their saves carry on as they were. */
+static int split_neogeo(cJSON *profiles) {
+    cJSON *p, *pe;
+    int n = 0;
+    cJSON_ArrayForEach(p, profiles) /* somebody set one up by hand already: left alone */
+        cJSON_ArrayForEach(pe, cJSON_GetObjectItemCaseSensitive(p, "platforms"))
+            if (!strncmp(profiles_system_key(pe), "neogeo", 6)) return 0;
+    cJSON_ArrayForEach(p, profiles) {
+        const char *id = jget_str(p, "id", "");
+        if (!strncmp(id, "custom", 6)) continue;
+        cJSON *plats = cJSON_GetObjectItemCaseSensitive(p, "platforms"), *own = NULL;
+        cJSON_ArrayForEach(pe, plats) {
+            if (strcmp(profiles_system_key(pe), "arcade") != 0) continue;
+            cJSON *romm = cJSON_GetObjectItemCaseSensitive(pe, "romm");
+            int had = 0;
+            for (int i = cJSON_GetArraySize(romm) - 1; i >= 0; i--) {
+                const cJSON *slug = cJSON_GetArrayItem(romm, i);
+                if (!cJSON_IsString(slug) || (!str_ieq(slug->valuestring, "neogeomvs") && !str_ieq(slug->valuestring, "neogeoaes"))) continue;
+                cJSON_DeleteItemFromArray(romm, i);
+                had = 1;
+            }
+            if (!had) continue;
+            own = cJSON_Duplicate(pe, 1);
+            break;
+        }
+        if (!own) continue;
+        cJSON_DeleteItemFromObjectCaseSensitive(own, "romm");
+        cJSON_AddItemToObject(own, "romm", slug_array("neogeomvs,neogeoaes"));
+        jset_str(own, "dir", "neogeomvs");
+        cJSON_DeleteItemFromObjectCaseSensitive(own, "moved_from");
+        /* RetroArch's own folder for the arcade isn't anyone's pick, and a
+         * frontend has one for Neo Geo beside its FBNeo one. */
+        const char *dir = jget_str(own, "rom_dir", ""), *base = path_basename(dir);
+        if (!strncmp(dir, "{root}/content/", 15)) cJSON_DeleteItemFromObjectCaseSensitive(own, "rom_dir");
+        else if (!strcmp(base, "fbneo")) {
+            char beside[PATH_MAX_LEN];
+            snprintf(beside, sizeof beside, "%.*sneogeo", (int)(base - dir), dir);
+            if (dir_exists(beside)) jset_str(own, "rom_dir", beside);
+        }
+        cJSON_AddItemToArray(plats, own);
+        /* Whoever plays the arcade plays it, as until now. */
+        static const char *const LISTS[] = {"exclude", "extra"};
+        for (int i = 0; i < 2; i++)
+            if (lists(p, LISTS[i], "arcade"))
+                cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(p, LISTS[i]), cJSON_CreateString("neogeomvs"));
+        LOGI("the %s profile has Neo Geo apart from its arcade games now", jget_str(p, "name", ""));
+        n++;
+    }
+    return n;
+}
+
 /* A system a newer preset adds to an emulator (Switch to PS5-ECAM, for
  * Eden) joins its saved profile. When another emulator already plays that
  * system, the new one comes in excluded from it, as the user's pick stands:
@@ -990,13 +1057,6 @@ static void unlist(cJSON *p, const char *list, const char *key) {
         if (cJSON_IsString(cJSON_GetArrayItem(a, i)) && str_ieq(cJSON_GetArrayItem(a, i)->valuestring, key))
             cJSON_DeleteItemFromArray(a, i);
     if (a && !cJSON_GetArraySize(a)) cJSON_DeleteItemFromObjectCaseSensitive(p, list);
-}
-
-static int lists(const cJSON *p, const char *list, const char *key) {
-    const cJSON *x;
-    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(p, list))
-        if (cJSON_IsString(x) && str_ieq(x->valuestring, key)) return 1;
-    return 0;
 }
 
 /* A system whose main emulator went: the first other one that plays it as
@@ -1059,7 +1119,7 @@ static int drop_phantoms(cJSON *profiles) {
 }
 
 int detect_refresh_profiles(cJSON *profiles) {
-    int changed = drop_phantoms(profiles);
+    int changed = drop_phantoms(profiles) + split_neogeo(profiles);
     cJSON *found = NULL;
     cJSON *each;
     cJSON_ArrayForEach(each, profiles) changed += fill_from_catalog(each) > 0;

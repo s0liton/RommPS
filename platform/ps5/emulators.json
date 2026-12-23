@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.23.1",
+  "version": "2026.12.23.2",
   "console": "ps5",
   "emulators": [
   {
@@ -232,7 +232,10 @@
         "root": "/data/fbneo", "rom_dir": "{root}/roms", "bios_dir": "{root}/roms", "mount_games": "data",
         "save_dir": "{root}/saves", "save_exts": ".nvram,.nv",
         "state_dir": "{root}/states", "state_exts": ".state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10", "state_format": "raw", "state_cores": "fbneops5",
-        "platforms": [{"romm": ["arcade", "fbneo", "neogeoaes", "neogeomvs", "cps1", "cps2", "cps3"], "dir": "arcade"}]
+        "platforms": [
+          {"romm": ["arcade", "fbneo", "cps1", "cps2", "cps3"], "dir": "arcade"},
+          {"romm": ["neogeomvs", "neogeoaes"], "dir": "neogeomvs"}
+        ]
       }
     },
     {
