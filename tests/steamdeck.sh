@@ -17,6 +17,16 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; echo "--- daemon log" >&2; tail -40 "$T/daemon.log" >&2; exit 1; }
 API="http://127.0.0.1:$API_PORT"
 post() { curl -sf -X POST "$API$1" -d "${2:-{\}}"; }
+# Refused while the games here are still being matched, just after a pairing: asked again.
+download() {
+    local said
+    for _ in $(seq 1 60); do
+        said=$(curl -s -X POST "$API/api/download" -d "$1")
+        [[ "$said" == *"still being matched"* ]] || break
+        sleep 0.5
+    done
+    [[ "$said" == *'"ok":true'* ]] || fail "a download was refused: $said"
+}
 
 # The machine: home, SD card, the Flatpak's folders, /proc.
 H="$T/home"; SD="$T/sd/Emulation/retrodeck"; RD="$H/retrodeck"; APP="$H/.var/app/net.retrodeck.retrodeck"
@@ -83,7 +93,7 @@ curl -sf -X POST "http://127.0.0.1:$MOCK_PORT/_admin/save" \
 MEDIA="$SD/ES-DE/downloaded_media"
 mkdir -p "$MEDIA/psx/covers"; echo users-cover > "$MEDIA/psx/covers/Test Quest (USA).jpg"
 for r in '11,"name":"Super Metroid"' '50,"name":"Test Quest"' '20,"name":"Okami"' '40,"name":"Wind Waker"'; do
-    post /api/download "{\"rom_id\":$r}" >/dev/null
+    download "{\"rom_id\":$r}"
 done
 wait_file() { for _ in $(seq 1 60); do [[ -e "$1" ]] && return 0; sleep 0.5; done; fail "missing: ${1#"$T"/}"; }
 wait_file "$SD/roms/snes/Super Metroid (USA).sfc"
