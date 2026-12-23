@@ -93,12 +93,19 @@ struct Named
 inline constexpr Named kPolicies[] = {
     {"ask", "Ask me"}, {"newest", "Keep the newest"}, {"local", "Keep this " ROMM_HERE "'s"}, {"server", "Keep RomM's"}};
 inline constexpr Named kStates[] = {{"off", "Off"}, {"upload", "Back up to RomM"}, {"sync", "Back up and restore"}};
-inline constexpr int kIntervals[] = {0, 15, 30, 60, 120, 360};
+// When saves sync, for the four settings the payload has for it. "custom" is
+// anything else, set on the web page or by an older version.
+inline constexpr Named kSyncTimes[] = {{"auto", "Automatically"}, {"games", "When a game starts or closes"}, {"manual", "Only when I ask"}};
+
+// Which of kSyncTimes the payload's four settings come to, or "custom".
+std::string sync_times(int interval, bool on_exit, bool on_start, bool on_change);
+const char *sync_times_label(const std::string &id);
+const char *sync_times_detail(const std::string &id);
+// The one before or after it. Anything custom starts from the first.
+std::string step_times(const std::string &id, int step);
 
 const char *label_of(std::span<const Named> options, const std::string &id);
 // The option before (-1) or after (+1) id, wrapping round.
 const char *step_option(std::span<const Named> options, const std::string &id, int step);
-std::string interval_label(int minutes);
-int step_interval(int minutes, int step);
 
 } // namespace rommps

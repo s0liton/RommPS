@@ -135,10 +135,14 @@ document.title = APP;
     <div class="wz" id="wz5">
       <h2>Background sync</h2>
       <div id="wzSyncOpts">
-      <div class="toggle"><input type="checkbox" id="wzChange" checked><label for="wzChange">Upload saves as soon as they change</label></div>
-      <div class="toggle"><input type="checkbox" id="wzExit" checked><label for="wzExit">Sync when a game closes</label></div>
-      <div class="toggle"><input type="checkbox" id="wzStart" checked><label for="wzStart">Download new saves when a game starts</label></div>
-      <label for="wzInterval">Sync every (minutes, 0 to turn off)</label><input id="wzInterval" type="number" min="0" value="15">
+      <label for="wzTimes">When to sync</label>
+      <select id="wzTimes">
+        <option value="auto">Automatically</option>
+        <option value="games">When a game starts or closes</option>
+        <option value="manual">Only when I ask</option>
+        <option value="custom">As it is now</option>
+      </select>
+      <p class="muted" id="wzTimesHint"></p>
       </div>
       <div class="toggle"><input type="checkbox" id="wzNotify" checked><label for="wzNotify">Notifications</label></div>
       <h3>Start with the <span class="here-name">console</span></h3>
@@ -261,21 +265,20 @@ document.title = APP;
 
 <section id="settings">
   <div class="card">
-    <h2>Server</h2>
+    <h2>RomM</h2>
     <p id="srvInfo"></p>
-    <div class="row"><button id="moveOpen">Update Server Connection</button><button id="editEmus">Emulators</button><button id="rerunSetup">Run setup again</button><button class="danger" id="forget">Unpair</button></div>
+    <div class="row"><button id="moveOpen">Server connection</button><button id="accounts" style="display:none">Users</button><span class="muted" id="accountsInfo"></span></div>
     <div id="moveBox" style="display:none">
-      <label for="moveSrv">This RomM server's new address</label>
-      <div class="row"><input id="moveSrv" autocomplete="off"><button class="primary" id="moveGo">Update</button><button id="moveCancel">Cancel</button></div>
+      <label for="moveSrv">Server address</label>
+      <div class="row"><input id="moveSrv" autocomplete="off"><button class="primary" id="moveGo">Update</button></div>
+      <div class="toggle"><input type="checkbox" id="tls"><label for="tls">Verify TLS certificate</label></div>
       <p class="err" id="moveErr"></p>
+      <h3>Client certificate (mTLS)</h3>
+      <div class="certBox" id="setCert"></div>
+      <h3>Pairing</h3>
+      <p id="againCode" style="display:none"></p>
+      <div class="row"><button id="again">Pair again</button><button class="danger" id="forget">Unpair</button><button id="moveCancel">Close</button></div>
     </div>
-    <div id="accountsBox" style="display:none">
-      <h3>Users</h3>
-      <p class="muted" id="accountsInfo"></p>
-      <div class="row"><button id="accounts">Users</button></div>
-    </div>
-    <h3>Client certificate (mTLS)</h3>
-    <div class="certBox" id="setCert"></div>
     <div id="pkgFeeds">
     <h3>PS4 and PS5 packages</h3>
     <p class="muted">Add these feeds to FPKGi. They use your RomM username and password.</p>
@@ -283,26 +286,23 @@ document.title = APP;
     </div>
   </div>
   <div class="card">
-    <div class="row"><h2 style="margin:0">Updates</h2><button id="updCheck">Check now</button></div>
-    <div id="updBody"><p class="muted">Checking</p></div>
-    <div class="toggle"><input type="checkbox" id="updAuto"><label for="updAuto">Check for updates once a day</label></div>
-  </div>
-  <div class="card">
-    <h2>Appearance</h2>
-    <label for="themeSel">Theme</label><select id="themeSel"></select>
-  </div>
-  <div class="card">
-    <h2>Sync</h2>
-    <div class="toggle"><input type="checkbox" id="saveSync"><label for="saveSync">Sync saves and states with RomM</label></div>
-    <label for="devname">Device name</label><input id="devname" placeholder="Empty: the console's own name">
-    <div class="toggle"><input type="checkbox" id="notify"><label for="notify">Notifications</label></div>
-    <div class="toggle"><input type="checkbox" id="tls"><label for="tls">Verify TLS certificate</label></div>
-    <label for="concurrency">Downloads at once</label><select id="concurrency"></select>
+    <h2>Saves</h2>
+    <div class="toggle"><input type="checkbox" id="saveSync"><label for="saveSync">Save sync</label></div>
     <div id="syncOpts">
+    <label for="times">When to sync</label>
+    <select id="times">
+      <option value="auto">Automatically</option>
+      <option value="games">When a game starts or closes</option>
+      <option value="manual">Only when I ask</option>
+      <option value="custom">Custom</option>
+    </select>
+    <p class="muted" id="timesHint"></p>
+    <div id="timesCustom" style="display:none">
     <label for="interval">Sync every (minutes, 0 to turn off)</label><input id="interval" type="number" min="0">
     <div class="toggle"><input type="checkbox" id="onchange"><label for="onchange">Upload saves as soon as they change</label></div>
     <div class="toggle"><input type="checkbox" id="onexit"><label for="onexit">Sync when a game closes</label></div>
     <div class="toggle"><input type="checkbox" id="onstart"><label for="onstart">Download new saves when a game starts</label></div>
+    </div>
     <label for="policy">If a save is different here and on RomM</label>
     <select id="policy">
       <option value="ask">Ask me each time</option>
@@ -317,11 +317,32 @@ document.title = APP;
       <option value="sync">Back up and restore</option>
     </select>
     <p class="muted">States only load where they were made.</p>
-    <label for="serverVersions">Versions kept on RomM per save (0 keeps all)</label><input id="serverVersions" type="number" min="0" max="100">
-    <label for="slot">RomM save slot</label><input id="slot">
-    <label for="backups">Local backups per save</label><input id="backups" type="number" min="0">
+    <details>
+      <summary class="muted">More</summary>
+      <label for="devname">Device name</label><input id="devname" placeholder="Empty: the console's own name">
+      <label for="serverVersions">Versions kept on RomM per save (0 keeps all)</label><input id="serverVersions" type="number" min="0" max="100">
+      <label for="slot">RomM save slot</label><input id="slot">
+      <label for="backups">Local backups per save</label><input id="backups" type="number" min="0">
+    </details>
     </div>
-    <div class="row" style="margin-top:16px"><button class="primary" id="saveCfg">Save</button></div>
+    <div class="row" style="margin-top:16px"><button class="primary" data-savecfg>Save</button></div>
+  </div>
+  <div class="card">
+    <h2>Games</h2>
+    <div class="row"><button id="editEmus">Configure emulators</button></div>
+    <label for="concurrency">Downloads at once</label><select id="concurrency"></select>
+    <div class="row" style="margin-top:16px"><button class="primary" data-savecfg>Save</button></div>
+  </div>
+  <div class="card">
+    <h2>App</h2>
+    <label for="themeSel">Theme</label><select id="themeSel"></select>
+    <div class="toggle"><input type="checkbox" id="notify"><label for="notify">Notifications</label></div>
+    <div class="row" style="margin-top:16px"><button class="primary" data-savecfg>Save</button></div>
+  </div>
+  <div class="card">
+    <div class="row"><h2 style="margin:0">Updates</h2><button id="updCheck">Check now</button></div>
+    <div id="updBody"><p class="muted">Checking</p></div>
+    <div class="toggle"><input type="checkbox" id="updAuto"><label for="updAuto">Check for updates once a day</label></div>
   </div>
   <div class="card" id="ps2Card" style="display:none">
     <h2>PlayStation 2 memory cards</h2>
@@ -447,6 +468,8 @@ function pairAgain(s) {
   var p = s.pairing || {};
   if (state.pairAgain && p.status === "ok") { state.pairAgain = false; toast("Paired"); }
   if (state.pairAgain && p.status === "error") { state.pairAgain = false; toast(p.message || "RomM didn't accept the pairing"); }
+  $("againCode").style.display = state.pairAgain && p.status === "pending" ? "" : "none";
+  if (state.pairAgain && p.status === "pending") $("againCode").innerHTML = "Open <code>" + esc(p.verification_url) + "</code> and enter <b>" + esc(p.user_code) + "</b>";
   if (state.pairAgain && p.status === "pending")
     return '<div style="font-size:14px">Open ' + esc(p.verification_url) + ' and enter <b>' + esc(p.user_code) + '</b></div>';
   return s.server_state === "signed_out" && !state.pairAgain ? '<div><button id="pairAgain">Pair again</button></div>' : "";
@@ -569,14 +592,34 @@ function wzGo(n) {
   if (n === 4) { loadPreview(); wzLoadSettings(); }
   if (n === 5) { wzLoadSettings(); loadAutostart(); }
 }
+// When saves sync: one choice for the service's four settings. "custom" is
+// anything else, and only offered while it's what's set (or in Settings, to set it).
+var TIMES = {
+  auto: { sync_interval_min: 15, sync_on_game_exit: true, sync_on_game_start: true, sync_on_change: true, hint: "While you play, when a game starts or closes, and every 15 minutes." },
+  games: { sync_interval_min: 0, sync_on_game_exit: true, sync_on_game_start: true, sync_on_change: false, hint: "Nothing in between." },
+  manual: { sync_interval_min: 0, sync_on_game_exit: false, sync_on_game_start: false, sync_on_change: false, hint: "With Sync now on Home." }
+};
+var TIME_KEYS = ["sync_interval_min", "sync_on_game_exit", "sync_on_game_start", "sync_on_change"];
+function timesOf(c) {
+  for (var id in TIMES) if (TIME_KEYS.every(function (k) { return TIMES[id][k] === c[k]; })) return id;
+  return "custom";
+}
+function timesShow(sel, id) {
+  $(sel).value = id;
+  $(sel + "Hint").textContent = TIMES[id] ? TIMES[id].hint : "";
+  if (sel === "times") $("timesCustom").style.display = id === "custom" ? "" : "none";
+  else if (id !== "custom") { var o = $(sel).querySelector("[value=custom]"); if (o) o.parentNode.removeChild(o); }
+}
+function timesInto(form, id) { if (TIMES[id]) TIME_KEYS.forEach(function (k) { form[k] = TIMES[id][k]; }); return form; }
+$("times").onchange = function () { timesShow("times", this.value); };
+$("wzTimes").onchange = function () { $("wzTimesHint").textContent = TIMES[this.value] ? TIMES[this.value].hint : ""; };
 // The wizard's choices start from the current settings, not fixed defaults:
 // running it again (or after RommPS's setup) keeps what was chosen.
 function wzLoadSettings() {
   if (wz.loaded.settings) return;
   wz.loaded.settings = true;
   api("GET", "/api/config").then(function (c) {
-    $("wzPolicy").value = c.conflict_policy; $("wzChange").checked = c.sync_on_change; $("wzExit").checked = c.sync_on_game_exit;
-    $("wzStart").checked = c.sync_on_game_start; $("wzNotify").checked = c.notify; $("wzInterval").value = c.sync_interval_min;
+    $("wzPolicy").value = c.conflict_policy; $("wzNotify").checked = c.notify; timesShow("wzTimes", timesOf(c));
     $("wzSaveSync").checked = c.save_sync !== false; wzSaveSyncShown();
   }).catch(function () {});
 }
@@ -590,7 +633,7 @@ function renderQr(url) {
 // the page for one, never the address: it's one server for everyone here.
 function renderAccounts(s) {
   var u = s.users || {}, who = u.account || "This account", extra = u.on && s.setup_complete && !s.paired;
-  $("accountsBox").style.display = u.supported ? "" : "none";
+  $("accounts").style.display = $("accountsInfo").style.display = u.supported ? "" : "none";
   $("accountsInfo").textContent = u.waiting ? "Close any open emulator to change user." : who + " is playing.";
   pplFollow(s.pairing || {});
   $("wzTitle").textContent = extra ? who + "'s RomM user" : "Connect to RomM";
@@ -777,7 +820,7 @@ $("pairCode2").onclick = function () {
   $("pairErr").textContent = "";
   saveTls().then(function () { return api("POST", "/api/pair/code", { server_url: $("srv").value, code: $("pcode").value.trim() }); }).then(function () { wzChanging(false); poll(); }).catch(function (e) { $("pairErr").textContent = e.message; });
 };
-$("wzBack2").onclick = function () { api("POST", "/api/pair/forget").then(function () { wzGo(1); }); };
+$("wzBack2").onclick = function () { api("POST", state.status && state.status.paired ? "/api/pair/cancel" : "/api/pair/forget").then(function () { wzGo(1); }); };
 
 // Client certificate (mTLS): for a RomM server behind a proxy that asks for one.
 // The same box in setup and in Settings.
@@ -1191,10 +1234,9 @@ function loadAutostart() {
 $("wzBack5").onclick = function () { wzGo(4); };
 $("wzFinish").onclick = function () {
   $("wzFinish").disabled = true;
-  api("POST", "/api/setup/finish", {
-    save_sync: $("wzSaveSync").checked, conflict_policy: $("wzPolicy").value, sync_on_change: $("wzChange").checked, sync_on_game_exit: $("wzExit").checked,
-    sync_on_game_start: $("wzStart").checked, notify: $("wzNotify").checked, sync_interval_min: +$("wzInterval").value
-  }).then(function () { $("wzFinish").disabled = false; toast($("wzSaveSync").checked ? "All set. Let the first sync finish before you play" : "All set"); state.status.setup_complete = true; showTab("home"); poll();
+  api("POST", "/api/setup/finish", timesInto({
+    save_sync: $("wzSaveSync").checked, conflict_policy: $("wzPolicy").value, notify: $("wzNotify").checked
+  }, $("wzTimes").value)).then(function () { $("wzFinish").disabled = false; toast($("wzSaveSync").checked ? "All set. Let the first sync finish before you play" : "All set"); state.status.setup_complete = true; showTab("home"); poll();
       var u = state.status.users || {};
       if (u.supported && u.people > 1) pplOpen(); })
     .catch(function (e) { $("wzFinish").disabled = false; $("pairErr").textContent = e.message; });
@@ -1210,13 +1252,6 @@ function endEmuEdit() {
   $("wzSteps").style.display = ""; $("wzEmusCancel").style.display = "none"; $("wzServer").style.display = ""; $("wzEmus").textContent = "Continue";
 }
 $("wzEmusCancel").onclick = function () { endEmuEdit(); showTab("settings"); };
-$("rerunSetup").onclick = function () {
-  if (!confirm("Run setup again? Background sync pauses until you finish.")) return;
-  api("POST", "/api/setup/restart").then(function () {
-    state.status.setup_complete = false; wz.loaded = {}; $("wzBackedUp").checked = false; $("wzPreviewOk").disabled = true;
-    wzGo(3); showTab("pair");
-  });
-};
 
 // Library
 function loadPlatforms() {
@@ -1631,6 +1666,7 @@ function loadSettings() {
 }
 // ui/themes/<id>.css; the server puts the saved one on <html> (data-theme).
 var THEMES = [{ id: "classic", name: "Classic" }, { id: "acrylic", name: "Acrylic (frosted glass)" }];
+    timesShow("times", timesOf(c));
 $("themeSel").onchange = function () {
   var id = this.value;
   document.documentElement.setAttribute("data-theme", id);
@@ -1690,7 +1726,7 @@ $("ps2Status").onclick = function (ev) {
   api("POST", "/api/memcards/restore", { slot: +b.dataset.restore }).then(function () { toast("Memory card restored"); loadSettings(); }).catch(function (e) { b.disabled = false; toast(e.message, 1); });
 };
 $("saveSync").onchange = function () { $("syncOpts").style.display = this.checked ? "" : "none"; $("pathsTable").classList.toggle("noSaves", !this.checked); };
-$("saveCfg").onclick = function () {
+function saveCfg() {
   var form = {
     device_name: $("devname").value, sync_interval_min: +$("interval").value, sync_on_change: $("onchange").checked,
     sync_on_game_exit: $("onexit").checked, sync_on_game_start: $("onstart").checked, states: $("states").value, server_versions: +$("serverVersions").value,
@@ -1710,7 +1746,8 @@ $("saveProfiles").onclick = function () {
 };
 $("resetProfiles").onclick = function () {
   if (confirm("Replace your profiles with the defaults?")) api("POST", "/api/config", { reset_profiles: true }).then(function () { toast("Reset"); $("platforms").innerHTML = ""; loadSettings(); });
-};
+}
+each("[data-savecfg]", function (b) { b.onclick = saveCfg; });
 
 // Updates
 function updBusy(u) { return ["checking", "downloading", "waiting", "installing", "restarting"].indexOf(u.state) >= 0; }
@@ -1725,6 +1762,7 @@ function renderUpdate(u) {
     h += "<p>" + esc(u.message || u.state) + (u.state === "downloading" && u.total ? " (" + pct + "%)" : "") + "</p>";
     if (u.state === "downloading") h += '<div class="bar"><i style="width:' + pct + '%"></i></div>';
   } else if (u.available && u.self_update === false) {
+  timesInto(form, $("times").value);
     h += '<p class="ok">' + esc(APP) + " " + esc(u.latest) + " is available. Update it from " + esc(STORE) + ".</p>";
   } else if (u.available) {
     h += '<p class="ok">Version ' + esc(u.latest) + " is available.</p>";
@@ -1760,17 +1798,23 @@ function installUpdate() {
 $("updCheck").onclick = function () { api("POST", "/api/update/check").then(function (u) { renderUpdate(u); watchUpdate(); }).catch(function (e) { toast(e.message, 1); }); };
 $("updAuto").onchange = function () { api("POST", "/api/config", { update_check: this.checked }).then(function () { toast("Saved"); }).catch(function (e) { toast(e.message, 1); }); };
 
-// The paired server at a new address: the pairing, games and saves stay.
+// The server's address, and its pairing. The one in place stays until RomM
+// approves another, so what's synced is kept.
 $("moveOpen").onclick = function () {
-  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
-  $("moveBox").style.display = ""; $("moveErr").textContent = ""; $("moveSrv").value = state.status.server_url || ""; $("moveSrv").focus(); };
+  var open = $("moveBox").style.display === "none";
+  $("moveBox").style.display = open ? "" : "none"; $("moveErr").textContent = "";
+  if (open) $("moveSrv").value = state.status.server_url || "";
+};
 $("moveCancel").onclick = function () { $("moveBox").style.display = "none"; };
 $("moveGo").onclick = function () {
   $("moveErr").textContent = ""; $("moveGo").disabled = true;
-  api("POST", "/api/server/move", { server_url: $("moveSrv").value }).then(function () {
+  api("POST", "/api/server/move", { server_url: url, tls_verify: $("tls").checked }).then(function () {
     $("moveBox").style.display = "none"; toast("Server address updated"); poll(); loadSettings();
-  }).catch(function (e) { $("moveErr").textContent = e.status === 409 ? e.message + ". Run setup again to pair with it." : e.message; })
-    .then(function () { $("moveGo").disabled = false; });
+  }).catch(function (e) {
+    if (e.status !== 409) $("moveErr").textContent = e.message;
+    else if (confirm("That's another RomM server. Pair with it instead?"))
+      return api("POST", "/api/config", { tls_verify: $("tls").checked }).then(function () { pairWith(url); });
+  }).then(function () { $("moveGo").disabled = false; });
 };
 $("forget").onclick = function () { if (confirm("Unpair from this RomM server? Files on the " + HERE + " are kept.")) api("POST", "/api/pair/forget").then(function () { poll(); showTab("pair"); }); };
 
@@ -1793,13 +1837,20 @@ $("diagBtn").onclick = function () { location.href = "/api/diagnostics"; };
 
 // Controller and arrow-key navigation
 function focusables() {
+function pairWith(url) {
+  $("moveErr").textContent = "";
+  api("POST", "/api/pair/start", { server_url: url }).then(function () { state.pairAgain = true; poll(); }).catch(function (e) { $("moveErr").textContent = e.message; });
+}
   return Array.prototype.filter.call(document.querySelectorAll("button, input, select, textarea, summary"), function (el) { return el.offsetParent !== null && !el.disabled; });
+  var url = $("moveSrv").value;
+  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
 }
 function moveFocus(dx, dy) {
   var list = focusables(), cur = document.activeElement;
   if (list.indexOf(cur) < 0) { if (list[0]) list[0].focus(); return; }
   var r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, best = null, bestD = 1e9;
   list.forEach(function (el) {
+$("again").onclick = function () { pairWith(state.status.server_url); };
     if (el === cur) return;
     var b = el.getBoundingClientRect(), ddx = b.left + b.width / 2 - cx, ddy = b.top + b.height / 2 - cy;
     if ((dx && Math.sign(ddx) !== dx) || (dy && Math.sign(ddy) !== dy)) return;

@@ -307,28 +307,33 @@ const char *step_option(std::span<const Named> options, const std::string &id, i
     return options[static_cast<std::size_t>(((at + step) % n + n) % n)].id;
 }
 
-std::string interval_label(int minutes)
+std::string sync_times(int interval, bool on_exit, bool on_start, bool on_change)
 {
-    char text[32];
-    if (minutes <= 0)
-        return "Off";
-    if (minutes < 60)
-        std::snprintf(text, sizeof text, "%d min", minutes);
-    else if (minutes % 60 == 0)
-        std::snprintf(text, sizeof text, "%d h", minutes / 60);
-    else
-        std::snprintf(text, sizeof text, "%d h %d min", minutes / 60, minutes % 60);
-    return text;
+    if (interval == 15 && on_exit && on_start && on_change)
+        return "auto";
+    if (interval == 0 && on_exit && on_start && !on_change)
+        return "games";
+    if (interval == 0 && !on_exit && !on_start && !on_change)
+        return "manual";
+    return "custom";
 }
 
-int step_interval(int minutes, int step)
+const char *sync_times_label(const std::string &id)
 {
-    constexpr int n = static_cast<int>(std::size(kIntervals));
-    int at = 0; // the nearest option at or below the current value
-    for (int i = 0; i < n; ++i)
-        if (kIntervals[i] <= minutes)
-            at = i;
-    return kIntervals[((at + step) % n + n) % n];
+    return id == "custom" ? "Custom" : label_of(kSyncTimes, id);
+}
+
+const char *sync_times_detail(const std::string &id)
+{
+    return id == "auto"     ? "While you play, when a game starts or closes, and every 15 minutes"
+           : id == "games"  ? "Nothing in between"
+           : id == "manual" ? "With Sync now on Home"
+                            : "As set on the web page";
+}
+
+std::string step_times(const std::string &id, int step)
+{
+    return id == "custom" ? kSyncTimes[0].id : step_option(kSyncTimes, id, step);
 }
 
 } // namespace rommps

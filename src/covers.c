@@ -316,7 +316,7 @@ void covers_refresh(void) {
 
 static int enabled(void) {
     config_lock();
-    int on = g_cfg.cover_cache && config_is_paired() && g_cfg.setup_complete;
+    int on = config_is_paired() && g_cfg.setup_complete;
     config_unlock();
     return on;
 }
@@ -733,9 +733,6 @@ void covers_init(void) {
 
 cJSON *covers_status(void) {
     cJSON *j = cJSON_CreateObject();
-    config_lock();
-    cJSON_AddBoolToObject(j, "enabled", g_cfg.cover_cache);
-    config_unlock();
     pthread_mutex_lock(&g_lock);
     cJSON_AddStringToObject(j, "state", g_state);
     cJSON_AddNumberToObject(j, "done", g_done);

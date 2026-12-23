@@ -3449,14 +3449,13 @@ dl_wait "$EG/roms/Two Files/Two Files Update.nup"
 post /api/delete '{"rom_id":948}' >/dev/null || fail "deleting the flat game refused"
 [[ ! -e "$EG/roms/Flat Game + Update 2.0.1.nup" && -f "$EG/roms/Two Files/Two Files.nup" ]] || fail "deleting the flat game must remove its file and nothing else: $(ls -R "$EG/roms")"
 
-echo "36. RomM at another address (#69): setup run again pairs with it, without unpairing first"
+echo "36. RomM at another address (#69): paired with without unpairing first, and its setup is gone through again"
 st() { curl -sf "$API/api/status" | python3 -c "import json,sys; s=json.load(sys.stdin); print($1)"; }
 was=$(st "s['server_url']"); to="http://127.0.0.1:$MOCK_PORT"
 [[ "$was" != "$to" ]] || to="https://127.0.0.1:$TLS_PORT"
 pairings=$(grep -c "new pairing: the games are matched again" "$T/daemon.log")
 n=$(st "s['sync']['sync_count']")
 post /api/config '{"tls_verify":false}' >/dev/null
-post /api/setup/restart >/dev/null
 r=$(post /api/pair/start "{\"server_url\":\"$to\"}"); [[ "$r" == *pending* ]] || fail "pairing while paired refused: $r"
 [[ "$(st "s['paired'], s['server_url']")" == "True $was" ]] || fail "the old pairing must stay until the new one is approved: $(st "s['paired'], s['server_url']")"
 for _ in $(seq 1 20); do [[ "$(st "s['server_url']")" == "$to" ]] && break; sleep 0.5; done

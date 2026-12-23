@@ -150,6 +150,8 @@ static int finish_pairing(const char *base, const char *token, const char *devic
     /* The server and device it already was (RomM signed it out, or the user
      * paired again for new permissions): what's synced with it still stands. */
     int again = g_cfg.token[0] && !strcmp(g_cfg.server_url, base) && !strcmp(g_cfg.device_id, device_id);
+    /* Another server: its emulators and first sync are gone through again before anything moves. */
+    if (g_cfg.token[0] && strcmp(g_cfg.server_url, base) != 0) g_cfg.setup_complete = 0;
     str_copy(was_user, sizeof was_user, g_cfg.user_id);
     str_copy(g_cfg.server_url, sizeof g_cfg.server_url, base);
     str_copy(g_cfg.token, sizeof g_cfg.token, token);

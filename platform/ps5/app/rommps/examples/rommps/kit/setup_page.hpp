@@ -40,9 +40,9 @@ class SetupPage
     // Settings' Emulators: just this step, from the emulators set up now;
     // Save or Circle goes back to Settings.
     void edit_emulators();
-    // Settings' Update Server Connection: just the address, for the server
-    // paired with at a new one; Update or Circle goes back to Settings.
-    void edit_server();
+    // Settings' Server connection: its address, pairing again and unpairing.
+    // Circle goes back to Settings.
+    void edit_connection();
     // RomM signed the console out: a new code to approve, at the address it
     // already has, then back to where the app was.
     void pair_again(App &app);
@@ -69,7 +69,8 @@ class SetupPage
         // The Users page (people_steps.cpp).
         kPeople, // the console's users, and each one's RomM user
         kPick,   // the RomM user for one of them
-        kPlayers // whose each emulator's players are
+        kPlayers, // whose each emulator's players are
+        kConnection // the server's address, its pairing: from Settings
     };
     struct System
     {
@@ -151,6 +152,8 @@ class SetupPage
     void update_emulators(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_preview(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_finish(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
+    std::vector<Row> connection_rows(const App &app) const;
+    void update_connection(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_who(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     // What kWho asks: whose the saves here are, or the RomM user of an account
     // that has none.
@@ -179,7 +182,7 @@ class SetupPage
         std::vector<Player> players;
         std::map<std::string, std::string> picks; // account -> player
     };
-    bool people_step() const { return step_ > kWho; }
+    bool people_step() const { return step_ > kWho && step_ < kConnection; }
     void load_people(App &app);
     void suggest_players();
     void step_player(PlayerSet &set, const std::string &account, int step);
@@ -281,6 +284,9 @@ class SetupPage
     std::map<std::string, std::map<std::string, std::array<std::string, 3>>> custom_dirs_;
     bool editing_ = false;
     bool repairing_ = false; // editing_, and it's the pairing that's asked for again
+    bool connection_ = false; // editing_ came from the connection page: Circle goes back there
+    bool other_server_ = false; // another RomM answered at the address typed: the next press pairs with it
+    bool unpair_armed_ = false; // Unpair pressed once
     std::string saved_;      // save_body() + ps2_cards_ as last saved (Settings' Emulators)
     bool leaving_ = false;   // asking whether to save before going back
     RowList leave_list_;

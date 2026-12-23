@@ -1,6 +1,5 @@
-// RommPS: the Settings tab, in sections: when and what it syncs, downloads,
-// the look and notifications, emulators, updates and the RomM connection; an
-// About panel beside them.
+// RommPS: the Settings tab, in sections: the RomM connection and who plays,
+// saves, games, the app itself, updates and help; an About panel beside them.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
@@ -30,7 +29,7 @@ class SettingsPage
         emulators_asked_ = false;
         return asked;
     }
-    // True once after Update Server Connection was chosen: the screen opens the address.
+    // True once after Server connection was chosen: the screen opens its page.
     bool take_server_request()
     {
         const bool asked = server_asked_;
@@ -54,22 +53,16 @@ class SettingsPage
         kSaveSync,
         kLook,
         kSounds,
-        kInterval,
-        kOnExit,
-        kOnStart,
-        kOnChange,
+        kTimes, // when saves sync
         kStates,
         kPolicy,
         kConcurrency,
         kNotify,
         kUpdateCheck,
-        kCovers,
         kEsde, // the Deck only
         kUpdate,
         kEmulators,
-        kMove,
-        kSetup,
-        kForget,
+        kConnection,
         kDiagnostics,
         kAccounts, // PS5 only: the payload says if it can
         kCount,
@@ -87,8 +80,6 @@ class SettingsPage
     // The diagnostic bundle: 0 not asked, 1 being made, 2 saved (where_), 3 failed.
     int diag_ = 0;
     std::string diag_where_;
-    int armed_ = -1; // a row that does something lasting, waiting for its second press
-    float armed_age_ = 0.0f;
 };
 
 } // namespace rommps

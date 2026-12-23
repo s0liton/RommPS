@@ -2,7 +2,7 @@
  *
  * covers_fetch serves one (from the cache, or from RomM and then cached).
  * In the background, the games the library shows have their covers fetched
- * ahead of time (covers_warm), and with "cover_cache" on, every game's cover
+ * ahead of time (covers_warm), and every game's cover
  * is kept: a full pass after setup, then at most once a day only the covers
  * that are missing or changed (RomM's cover paths carry a change stamp). */
 #ifndef ROMM_COVERS_H

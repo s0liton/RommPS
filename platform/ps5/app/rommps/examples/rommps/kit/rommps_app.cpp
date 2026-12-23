@@ -1530,7 +1530,6 @@ void App::refresh_config()
         c.states = str(j.get(), "states", "off");
         c.conflict_policy = str(j.get(), "conflict_policy", "ask");
         c.ps2_cards = str(j.get(), "ps2_cards", "per_game");
-        c.cover_cache = flag(j.get(), "cover_cache");
         c.esde_media = flag(j.get(), "esde_media");
         c.download_concurrency = static_cast<int>(num(j.get(), "download_concurrency", 1));
         config_ = c;
@@ -1606,6 +1605,21 @@ void App::check_update()
 void App::install_update()
 {
     api_.post("/api/update/install", "{}", [this](const Response &r) {
+void App::set_sync_times(const std::string &id)
+{
+    const bool around = id != "manual", always = id == "auto";
+    set_config(std::string("\"sync_interval_min\":") + (always ? "15" : "0") + ",\"sync_on_game_exit\":" + (around ? "true" : "false") +
+                   ",\"sync_on_game_start\":" + (around ? "true" : "false") + ",\"sync_on_change\":" + (always ? "true" : "false"),
+               [id](Config &c) { c.set_times(id); });
+}
+
+void Config::set_times(const std::string &id)
+{
+    sync_interval_min = id == "auto" ? 15 : 0;
+    sync_on_game_exit = sync_on_game_start = id != "manual";
+    sync_on_change = id == "auto";
+}
+
         if (!r.ok())
             say("Couldn't install the update: " + r.message());
         refresh_update();
@@ -1695,15 +1709,6 @@ void App::pair_forget()
     api_.post("/api/pair/forget", "{}", [this](const Response &) {
         platforms_.clear();
         config_.known = false;
-        refresh_status();
-    });
-}
-
-void App::setup_restart()
-{
-    api_.post("/api/setup/restart", "{}", [this](const Response &r) {
-        if (!r.ok())
-            say("Couldn't restart the setup: " + r.message());
         refresh_status();
     });
 }

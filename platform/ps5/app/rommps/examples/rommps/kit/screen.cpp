@@ -222,13 +222,7 @@ class RommPS final : public app::Concept
         if (settings_.take_emulators_request())
             setup_.edit_emulators();
         if (settings_.take_server_request())
-        {
-            // Signed out: there's nothing to move, the pairing is what's asked for again.
-            if (app_.status().signed_out())
-                setup_.pair_again(app_);
-            else
-                setup_.edit_server();
-        }
+            setup_.edit_connection();
         if (settings_.take_people_request())
             setup_.set_up_people(app_);
         const bool setting_up = (!ready && app_.status().known && app_.status().reachable) || setup_.editing();
@@ -1098,7 +1092,7 @@ class RommPS final : public app::Concept
 
     std::vector<rommps::Row> pair_rows() const
     {
-        return {{rommps::RowKind::action, pair_signed_out_ ? "Pair again" : "Open Settings"}, {rommps::RowKind::action, "Not now"}};
+        return {{rommps::RowKind::action, "Pair again"}, {rommps::RowKind::action, "Not now"}};
     }
 
     void update_pair(const InputFrame &pad, float dt, app::Feedback &feedback)
@@ -1118,14 +1112,7 @@ class RommPS final : public app::Concept
         {
             feedback.play(audio::Cue::select);
             pair_open_ = false;
-            if (pair_signed_out_)
-            {
-                setup_.pair_again(app_);
-                return;
-            }
-            tab_ = kSettings;
-            tab_age_ = 0.0f;
-            settings_.enter(app_);
+            setup_.pair_again(app_);
         }
     }
 
@@ -1145,8 +1132,8 @@ class RommPS final : public app::Concept
                       pair_signed_out_
                           ? "RomM no longer accepts this " ROMM_HERE "'s pairing, so nothing syncs or downloads. Pair again to "
                             "carry on. Your games and saves stay."
-                          : "RomM's collections now show in the Library. To see them, pair with RomM again: in Settings, "
-                            "Unpair from RomM, then pair. Your games and saves stay.",
+                          : "RomM's collections now show in the Library. To see them, pair with RomM again. "
+                            "Your games and saves stay.",
                       box.x + 48, box.y + 146, 26, box.w - 96, 36, L.muted, 4);
         pair_list_.draw(list, context_.fonts, L, pair_rows(), {box.x + 16, box.y + 300, box.w - 32, 2 * rommps::RowList::kRowHeight},
                         clock_);

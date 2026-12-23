@@ -205,12 +205,16 @@ SetupPage::SetupPage()
     keys_.on_text = [this](std::string_view text) {
         url_ += text;
         url_known_ = true;
+        other_server_ = false;
         error_.clear();
     };
     keys_.on_backspace = [this] {
         if (!url_.empty())
             url_.pop_back();
         url_known_ = true;
+        if (other_server_)
+            error_.clear();
+        other_server_ = false;
     };
     keys_.set_bounds(kKeys);
     keys_.enter();
@@ -219,24 +223,24 @@ SetupPage::SetupPage()
 void SetupPage::edit_emulators()
 {
     editing_ = true;
-    repairing_ = false;
+    repairing_ = connection_ = false;
     leaving_ = false;
     saved_.clear();
     go(kEmulators);
 }
 
-void SetupPage::edit_server()
+void SetupPage::edit_connection()
 {
-    editing_ = true;
+    editing_ = connection_ = true;
     repairing_ = false;
     changing_ = false;
-    go(kServer);
     error_.clear();
-    url_known_ = false;
+    go(kConnection);
 }
 
 void SetupPage::pair_again(App &app)
 {
+    connection_ = editing_ && step_ == kConnection;
     editing_ = repairing_ = true;
     changing_ = false;
     url_ = app.status().server;
@@ -251,7 +255,7 @@ void SetupPage::pair_again(App &app)
 void SetupPage::ask_who()
 {
     editing_ = asking_ = true;
-    repairing_ = changing_ = later_ = false;
+    repairing_ = connection_ = changing_ = later_ = false;
     error_.clear();
     go(kWho);
 }
@@ -260,7 +264,7 @@ void SetupPage::enter()
 {
     asking_ = later_ = false;
     editing_ = false;
-    repairing_ = false;
+    repairing_ = connection_ = false;
     changing_ = false;
     go(kServer);
     error_.clear();
@@ -283,6 +287,10 @@ void SetupPage::go(Step step)
         keys_.style.done_label = repairing_ ? "Pair" : editing_ ? "Update" : "Connect";
         keys_.set_layouts({url_layout(keys_.style.done_label.c_str()), hui::ui::KeyboardLayout::symbols()});
         keys_.enter();
+        other_server_ = false;
+        break;
+    case kConnection:
+        unpair_armed_ = false;
         break;
     case kEmulators:
         emulators_loaded_ = false;
@@ -413,13 +421,16 @@ void SetupPage::update(App &app, const hui::InputFrame &input, float dt, hui::ui
             // Not now: the code is let go, and the app is where it was.
             feedback.play(Cue::back);
             app.pair_cancel();
-            editing_ = repairing_ = false;
+            if (connection_)
+                edit_connection();
+            else
+                editing_ = repairing_ = false;
         }
         else if (input.is_pressed(Action::back))
         {
             feedback.play(Cue::back);
-            if (linking_)
-                app.pair_cancel(); // the next look at the status goes back to kWho
+            if (linking_ || changing_)
+                app.pair_cancel(); // the next look at the status goes back; the pairing in place stays
             else
             {
                 app.pair_forget();
@@ -442,6 +453,9 @@ void SetupPage::update(App &app, const hui::InputFrame &input, float dt, hui::ui
     case kWho:
         update_who(app, input, dt, feedback);
         break;
+    case kConnection:
+        update_connection(app, input, dt, feedback);
+        break;
     default:
         update_people(app, input, dt, feedback);
         break;
@@ -456,7 +470,7 @@ void SetupPage::move_server(App &app)
         {
             a->say("Server address updated");
             if (editing_)
-                editing_ = false; // back to Settings
+                edit_connection();
             else
             {
                 changing_ = false;
@@ -472,8 +486,8 @@ void SetupPage::move_server(App &app)
             return;
         }
         busy_ = false;
-        error_ = r.status == 409 ? "Not the RomM server this " ROMM_HERE " is paired with. Re-run setup wizard to pair with it"
-                                 : r.message();
+        other_server_ = r.status == 409;
+        error_ = other_server_ ? "That's another RomM server. Press Update again to pair with it instead" : r.message();
     });
 }
 
@@ -503,7 +517,11 @@ void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hu
         const hui::ui::Event event = keys_.handle(input, feedback);
         if (event == hui::ui::Event::cancelled && editing_)
         {
-            editing_ = repairing_ = false; // back to Settings, nothing changed
+            // Nothing changed
+            if (connection_)
+                edit_connection();
+            else
+                editing_ = repairing_ = false;
             return;
         }
         if (event == hui::ui::Event::cancelled && changing_)
@@ -525,6 +543,8 @@ void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hu
             {
                 error_.clear();
                 busy_ = true;
+                if (other_server_)
+                    repairing_ = true; // the old pairing stays until RomM approves this one
                 if (!repairing_ && (editing_ || changing_))
                     move_server(app);
                 else
@@ -1638,8 +1658,7 @@ void SetupPage::update_preview(App &app, const hui::InputFrame &pad, float dt, h
 
 // ------------------------------------------------------------------ finish
 
-// Finish rows: 0 policy, 1 on change, 2 on exit, 3 on start, 4 notify,
-// 5 interval, 6 finish, 7 add to Steam (RommDeck). The sync ones only with
+// Finish rows: 0 policy, 1 when to sync, 4 notify, 6 finish, 7 add to Steam (RommDeck). The sync ones only with
 // save sync on.
 std::vector<Row> SetupPage::finish_rows(std::vector<int> *ids) const
 {
@@ -1653,14 +1672,11 @@ std::vector<Row> SetupPage::finish_rows(std::vector<int> *ids) const
     if (save_sync_)
     {
         add({RowKind::choice, "Resolving save conflicts", label_of(kPolicies, c.conflict_policy),
-             "What " ROMM_APP " will do by default whenever a save conflict exists between this " ROMM_MODEL " and your RomM Server"}, 0);
-        add({RowKind::toggle, "Upload saves as they change", "", "While you play", c.sync_on_change}, 1);
-        add({RowKind::toggle, "Sync when a game closes", "", "", c.sync_on_game_exit}, 2);
-        add({RowKind::toggle, "Sync when a game starts", "", "", c.sync_on_game_start}, 3);
+             "When a save changed both on this " ROMM_HERE " and on RomM"}, 0);
+        const std::string times = sync_times(c.sync_interval_min, c.sync_on_game_exit, c.sync_on_game_start, c.sync_on_change);
+        add({RowKind::choice, "When to sync", sync_times_label(times), sync_times_detail(times)}, 1);
     }
     add({RowKind::toggle, "Notifications", "", "", c.notify}, 4);
-    if (save_sync_)
-        add({RowKind::choice, "Sync every", interval_label(c.sync_interval_min), ""}, 5);
 #if defined(ROMMPS_DECK)
     // Not in Steam yet (an AppImage run from Downloads, say): from here, with
     // its artwork, rather than Steam's Add a Non-Steam Game.
@@ -1728,19 +1744,12 @@ void SetupPage::update_finish(App &app, const hui::InputFrame &pad, float dt, hu
         finish_.conflict_policy = step_option(kPolicies, finish_.conflict_policy, e.step);
         break;
     case 1:
-        finish_.sync_on_change = !finish_.sync_on_change;
-        break;
-    case 2:
-        finish_.sync_on_game_exit = !finish_.sync_on_game_exit;
-        break;
-    case 3:
-        finish_.sync_on_game_start = !finish_.sync_on_game_start;
+        finish_.set_times(step_times(sync_times(finish_.sync_interval_min, finish_.sync_on_game_exit, finish_.sync_on_game_start,
+                                                finish_.sync_on_change),
+                                     e.step));
         break;
     case 4:
         finish_.notify = !finish_.notify;
-        break;
-    case 5:
-        finish_.sync_interval_min = step_interval(finish_.sync_interval_min, e.step);
         break;
     case 6:
     {
@@ -1785,6 +1794,54 @@ void SetupPage::update_finish(App &app, const hui::InputFrame &pad, float dt, hu
 #endif
     default:
         break;
+    }
+}
+
+// ------------------------------------------------------------------ the connection, from Settings
+
+std::vector<Row> SetupPage::connection_rows(const App &app) const
+{
+    const Status &s = app.status();
+    Row again{RowKind::action, "Pair again", s.signed_out() ? "Signed out" : "",
+              s.signed_out() ? "RomM signed this " ROMM_HERE " out" : "Approve this " ROMM_HERE " in RomM once more. Nothing is lost"};
+    Row unpair{RowKind::action, "Unpair", unpair_armed_ ? "Press again to confirm" : "",
+               "Stops syncing and downloading. Files on this " ROMM_HERE " are kept"};
+    unpair.danger = true;
+    return {{RowKind::action, "Address", "", s.server}, again, unpair};
+}
+
+void SetupPage::update_connection(App &app, const hui::InputFrame &pad, float dt, hui::ui::Feedback &feedback)
+{
+    const std::vector<Row> rows = connection_rows(app);
+    const hui::InputFrame input = rows_.touch(pad, rows);
+    const RowEvent e = rows_.handle(rows, input, feedback);
+    rows_.update(dt, static_cast<int>(rows.size()), kRows.h);
+    if (rows_.focus() != 2)
+        unpair_armed_ = false;
+    if (input.is_pressed(Action::back))
+    {
+        feedback.play(Cue::back);
+        editing_ = connection_ = false;
+        return;
+    }
+    if (!e.activated)
+        return;
+    if (e.row < 2 && app.status().busy)
+        app.say(App::kMoveBusy);
+    else if (e.row == 0)
+    {
+        go(kServer);
+        error_.clear();
+        url_known_ = false;
+    }
+    else if (e.row == 1)
+        pair_again(app);
+    else if (!unpair_armed_)
+        unpair_armed_ = true;
+    else
+    {
+        app.pair_forget();
+        editing_ = connection_ = false; // unpaired: the setup's first step shows
     }
 }
 
@@ -1882,6 +1939,8 @@ std::vector<hui::ui::Hint> SetupPage::hints() const
         if (asking_)
             return {{Button::cross, "Choose"}, {Button::circle, "Not now"}};
         return {{Button::cross, "Choose"}};
+    case kConnection:
+        return {{Button::cross, "Choose"}, {Button::circle, "Back"}};
     case kPeople:
     case kPick:
     case kPlayers:
@@ -1949,11 +2008,11 @@ void SetupPage::draw_server(hui::gfx::DrawList &list, const hui::ui::Fonts &font
                             float clock) const
 {
     if (repairing_)
-        draw_heading(list, fonts, look, "Pair with RomM again",
-                     "RomM signed this " ROMM_HERE " out. Games and saves stay as they are.");
+        draw_heading(list, fonts, look, other_server_ ? "Pair with another server" : "Pair with RomM again",
+                     "Games and saves on this " ROMM_HERE " stay as they are.");
     else if (editing_)
-        draw_heading(list, fonts, look, "Update Server Connection",
-                     "The new address of the RomM server this " ROMM_HERE " is paired with. Games and saves stay as they are.");
+        draw_heading(list, fonts, look, "Server address",
+                     "Where your RomM server is now. The pairing, games and saves stay as they are.");
     else
         draw_heading(list, fonts, look, "Connect to your RomM server",
                      "Its address as you'd open it in a browser, like http://192.168.1.20:8080 or https://romm.example.com");
@@ -2067,7 +2126,12 @@ void SetupPage::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, cons
         draw_picker(list, fonts, look, clock);
         return;
     }
-    if (step_ == kEmulators)
+    if (step_ == kConnection)
+    {
+        draw_heading(list, fonts, look, "Server connection", app.status().user.empty() ? "" : "Signed in as " + app.status().user);
+        rows = connection_rows(app);
+    }
+    else if (step_ == kEmulators)
     {
         draw_heading(list, fonts, look, editing_ ? "Emulators" : "Your emulators",
                      dirty() ? "Unsaved changes. Press " ROMM_BTN_NORTH " to save them." : "");

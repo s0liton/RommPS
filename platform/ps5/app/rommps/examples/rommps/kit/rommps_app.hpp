@@ -299,9 +299,9 @@ struct Config
     std::string states = "off";          // off, upload, sync
     std::string conflict_policy = "ask"; // ask, newest, local, server
     std::string ps2_cards = "per_game";  // per_game, backup
-    bool cover_cache = true;
     bool esde_media = true; // the Deck: artwork for ES-DE
     int download_concurrency = 1;
+    void set_times(const std::string &id); // when saves sync, one of kSyncTimes (rows.hpp)
 };
 
 // The payload's own updates (/api/update).
@@ -454,6 +454,7 @@ class App
 
     // Pairing: asks RomM for a code to approve (status().pairing follows it).
     void pair_start(const std::string &server_url, bool tls_verify);
+    void set_sync_times(const std::string &id);
     // Gives up a pairing RomM hasn't approved yet; the one in place stays.
     // Links another account's RomM user; the code to approve is in the status after.
     void pair_start_for(const std::string &account, const std::string &name, Api::Callback done);
@@ -465,7 +466,6 @@ class App
     static constexpr const char *kMoveBusy = "Syncing or downloading right now. Try again when it's done.";
     void server_move(const std::string &server_url, bool tls_verify, Api::Callback done);
     // Background syncs wait until the setup is finished again.
-    void setup_restart();
     // Asks for the status now rather than at the next tick.
     void refresh_now() { refresh_status(); }
 
