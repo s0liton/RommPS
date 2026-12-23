@@ -71,7 +71,9 @@ echo "1. what's here: the accounts, and the players of each emulator by name"
 echo "1cca6f81 Ana" > "$T/data/accounts"; echo "1cca6f81 Ana" > "$T/data/account"
 start; seen 1cca6f81; pair
 [[ "$(said /api/users/setup '{"owner":"1cca6f81"}')" == *"Add another account"* ]] || fail "one account is not enough"
+is "['people']" 1 || fail "one account: $(status "d['users']")"
 printf '1cca6f81 Ana\n1cca6f82 Ben\n1cca6f83 \n' > "$T/data/accounts"
+is "['people']" 3 || fail "three accounts: $(status "d['users']")"
 [[ "$(people "[(a['name'],a['romm'],a['playing'],a['first']) for a in d['accounts']]")" == "[('Ana', 'tester', True, True), ('Ben', '', False, False), ('', '', False, False)]" ]] || fail "$(people "d['accounts']")"
 [[ "$(people "[(e['name'],sorted((p['id'],p['name'],p['account']) for p in e['players'])) for e in d['emulators']]")" == \
   "[('ProsperoEden', [('$ANA', 'Ana P', ''), ('$BEN', 'Benny', '')]), ('PX360', [('$XB', '', ''), ('$XA', '', '')])]" ]] || fail "$(people "d['emulators']")"

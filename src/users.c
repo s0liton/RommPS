@@ -619,6 +619,8 @@ cJSON *users_status(void) {
     cJSON_AddStringToObject(j, "account", g_cfg.multi_user ? g_cfg.account_name : g_name);
     cJSON_AddBoolToObject(j, "first", !g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account));
     cJSON_AddBoolToObject(j, "waiting", g_waiting);
+    plat_person all[PEOPLE];
+    cJSON_AddNumberToObject(j, "people", plat_accounts(all, PEOPLE));
     config_unlock();
     if (whose) {
         plat_person who[PEOPLE];

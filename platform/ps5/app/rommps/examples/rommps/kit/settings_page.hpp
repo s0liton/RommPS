@@ -37,6 +37,13 @@ class SettingsPage
         server_asked_ = false;
         return asked;
     }
+    // True once after Multiple user support was chosen: the screen opens its setup.
+    bool take_people_request()
+    {
+        const bool asked = people_asked_;
+        people_asked_ = false;
+        return asked;
+    }
     // The Codec call behind the author's portrait; the screen draws it over everything.
     CodecCall &call() { return call_; }
     const CodecCall &call() const { return call_; }
@@ -75,6 +82,7 @@ class SettingsPage
     bool on_credits_ = false;
     bool emulators_asked_ = false; // the focus is on the author's portrait, below the rows
     bool server_asked_ = false;
+    bool people_asked_ = false;
     CodecCall call_;
     // The diagnostic bundle: 0 not asked, 1 being made, 2 saved (where_), 3 failed.
     int diag_ = 0;

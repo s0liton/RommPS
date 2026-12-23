@@ -264,6 +264,7 @@ struct Status
     // (accounts_ask); the accounts it can be otherwise (id, name), when nobody knows.
     std::string account_id;
     bool accounts_ask = false;
+    int people = 0; // accounts on the console
     std::vector<std::pair<std::string, std::string>> owners;
     int port = 8780;
     int tracked_saves = 0, conflicts = 0, sync_count = 0;
@@ -281,6 +282,7 @@ struct Status
     // Pairing in progress (/api/pair/start): "pending" while RomM waits for
     // the code to be approved, "error" when it failed, "" otherwise.
     std::string pairing, pairing_message, user_code, verification_url;
+    std::string pairing_for; // the account it's for, "" for whoever plays
     // Games left in the folders RetroArch used before 2.0, and those
     // folders' names (/api/retroarch/move moves them to the new ones).
     int retroarch_move = 0;
@@ -458,6 +460,8 @@ class App
     // Pairing: asks RomM for a code to approve (status().pairing follows it).
     void pair_start(const std::string &server_url, bool tls_verify);
     // Gives up a pairing RomM hasn't approved yet; the one in place stays.
+    // Links another account's RomM user; the code to approve is in the status after.
+    void pair_start_for(const std::string &account, const std::string &name, Api::Callback done);
     void pair_cancel();
     void pair_forget();
     // The same RomM server at another address: the pairing moves there

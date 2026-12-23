@@ -145,12 +145,11 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     {
         const Status &s = app.status();
         const std::string who = s.account.empty() ? "this account" : s.account;
-        r[kAccounts] = {RowKind::toggle, "Multiple user support", "",
-                        !s.accounts_on      ? "Everyone who signs in to this " ROMM_HERE " gets their own saves and RomM user. The saves here now stay with " + who
+        r[kAccounts] = {RowKind::action, "Multiple user support", s.accounts_on ? "On" : "Off",
+                        !s.accounts_on      ? "Everyone who signs in to this " ROMM_HERE " gets their own saves and RomM user"
                         : s.accounts_waiting ? "Close any open emulator to change from " + who + "'s saves"
                         : s.accounts_first   ? "These are " + who + "'s saves"
-                                             : "These are " + who + "'s saves. Only the account that turned this on can turn it off",
-                        s.accounts_on};
+                                             : "These are " + who + "'s saves. Only the account that turned this on can change it"};
         r[kAccounts].enabled = !s.accounts_on || s.accounts_first;
     }
     if (armed_ == kSetup || armed_ == kForget)
@@ -352,7 +351,7 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
             server_asked_ = true;
         break;
     case kAccounts:
-        app.set_accounts(!app.status().accounts_on);
+        people_asked_ = true;
         break;
     case kDiagnostics:
         diag_ = 1;

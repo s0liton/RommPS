@@ -308,6 +308,8 @@ void SetupPage::go(Step step)
 void SetupPage::follow_status(App &app)
 {
     const Status &s = app.status();
+    if (people_step())
+        return; // it follows the service itself
     if (asking_)
     {
         // Answered (here or on the web page), or whoever was asked has left.
@@ -433,6 +435,9 @@ void SetupPage::update(App &app, const hui::InputFrame &input, float dt, hui::ui
         break;
     case kWho:
         update_who(app, input, dt, feedback);
+        break;
+    default:
+        update_people(app, input, dt, feedback);
         break;
     }
 }
@@ -1754,6 +1759,9 @@ void SetupPage::update_finish(App &app, const hui::InputFrame &pad, float dt, hu
             }
             a->say(save_sync_ ? "All set. Let the first sync finish before you play" : "All set");
             a->refresh_config();
+            // More than one account here: do they want their own saves now?
+            if (a->status().accounts_supported && !a->status().accounts_on && a->status().people > 1)
+                set_up_people(*a, true);
             a->refresh_now();
         });
         break;
@@ -1903,6 +1911,12 @@ std::vector<hui::ui::Hint> SetupPage::hints() const
         if (whose_ || asking_)
             return {{Button::cross, "Choose"}, {Button::circle, whose_ ? "Back" : "Not now"}};
         return {{Button::cross, "Choose"}};
+    case kOffer:
+        return {{Button::cross, "Choose"}, {Button::circle, "Not now"}};
+    case kLinks:
+        if (showing_code_)
+            return {{Button::circle, "Not now"}};
+        return {{Button::cross, "Choose"}, {Button::circle, "Done"}};
     case kEmulators:
         if (picking_)
             return {{Button::cross, "Choose"}, {Button::circle, "Back"}};
@@ -1929,7 +1943,9 @@ void SetupPage::draw_heading(hui::gfx::DrawList &list, const hui::ui::Fonts &fon
     list.push_opacity(in);
     const float x = kMargin + 30.0f * (1.0f - in);
     char label[32];
-    if (step_ == kWho || (linking_ && step_ == kApprove))
+    if (people_step())
+        std::snprintf(label, sizeof label, "MULTIPLE USERS");
+    else if (step_ == kWho || (linking_ && step_ == kApprove))
         std::snprintf(label, sizeof label, "WHO IS PLAYING");
     else if (editing_)
         std::snprintf(label, sizeof label, "SETTINGS");
@@ -2008,8 +2024,11 @@ void SetupPage::draw_approve(hui::gfx::DrawList &list, const hui::ui::Fonts &fon
                              float clock) const
 {
     const Status &s = app.status();
-    draw_heading(list, fonts, look, "Approve this " ROMM_HERE " in RomM",
-                 "On your phone or computer, open the address below, sign in to RomM and enter the code.");
+    const Person *whose = showing_code_ ? person(link_for_) : nullptr;
+    const std::string name = !whose ? "" : whose->name.empty() ? "Account " + whose->id : whose->name;
+    draw_heading(list, fonts, look, whose ? ("Link " + name).c_str() : "Approve this " ROMM_HERE " in RomM",
+                 whose ? "Open the address below signed in to RomM as " + name + ", not as anyone else, and enter the code."
+                       : "On your phone or computer, open the address below, sign in to RomM and enter the code.");
     const float in = tween::stagger(step_age_, 2, 0.08f, 0.6f);
     list.push_opacity(in);
     const Rect panel{260, 380 + 24 * (1.0f - in), 1400, 470};
@@ -2063,6 +2082,11 @@ void SetupPage::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, cons
         return;
     default:
         break;
+    }
+    if (people_step())
+    {
+        draw_people(list, fonts, look, app, clock);
+        return;
     }
 
     const float in = tween::stagger(step_age_, 2, 0.08f, 0.6f);

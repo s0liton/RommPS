@@ -229,6 +229,8 @@ class RommPS final : public app::Concept
             else
                 setup_.edit_server();
         }
+        if (settings_.take_people_request())
+            setup_.set_up_people(app_, false);
         const bool setting_up = (!ready && app_.status().known && app_.status().reachable) || setup_.editing();
         if (setting_up && !setting_up_ && !setup_.editing())
             setup_.enter();

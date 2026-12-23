@@ -37,7 +37,7 @@ int users_waiting(char *err, int en);
  * are all the same person's. 0, or -1 with why not in err: then nothing may
  * sync. Always 0 while multiple user support is off. */
 int users_verify(char *err, int en);
-/* {"supported", "on", "account", "id", "first", "waiting", "ask"} for the
+/* {"supported", "on", "account", "id", "first", "waiting", "ask", "people"} (how many accounts) for the
  * status, and with ask, when nobody knows whose the RomM user is, "owners":
  * [{"id", "name"}], the accounts it can be. */
 cJSON *users_status(void);

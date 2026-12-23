@@ -795,6 +795,7 @@ void App::refresh_status()
         status_.account = plain(str(users, "account"));
         status_.account_id = str(users, "id");
         status_.accounts_ask = flag(users, "ask");
+        status_.people = static_cast<int>(num(users, "people"));
         status_.owners.clear();
         const cJSON *owner;
         cJSON_ArrayForEach(owner, cJSON_GetObjectItemCaseSensitive(users, "owners"))
@@ -844,6 +845,7 @@ void App::refresh_status()
         if (pairing)
         {
             status_.pairing_message = plain(str(pairing, "message"));
+            status_.pairing_for = str(pairing, "account");
             status_.user_code = str(pairing, "user_code");
             status_.verification_url = str(pairing, "verification_url");
         }
@@ -1650,6 +1652,30 @@ void App::pair_start(const std::string &server_url, bool tls_verify)
         status_.user_code = str(j.get(), "user_code");
         status_.verification_url = str(j.get(), "verification_url");
         config_.known = false; // the server's address changed
+    });
+}
+
+void App::pair_start_for(const std::string &account, const std::string &name, Api::Callback done)
+{
+    std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
+    cJSON_AddStringToObject(body.get(), "account", account.c_str());
+    cJSON_AddStringToObject(body.get(), "name", name.c_str());
+    char *text = cJSON_PrintUnformatted(body.get());
+    const std::string json = text ? text : "{}";
+    cJSON_free(text);
+    status_.pairing = "starting"; // what the last one came to isn't about this one
+    status_.pairing_message.clear();
+    api_.post("/api/users/pair", json, [this, done = std::move(done)](const Response &r) {
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.ok() ? r.json() : nullptr, cJSON_Delete);
+        status_.pairing = j ? str(j.get(), "status") : "error";
+        status_.pairing_message = plain(j ? str(j.get(), "message") : r.message().c_str());
+        if (j)
+        {
+            status_.pairing_for = str(j.get(), "account");
+            status_.user_code = str(j.get(), "user_code");
+            status_.verification_url = str(j.get(), "verification_url");
+        }
+        done(r);
     });
 }
 

@@ -589,5 +589,11 @@ int main(int argc, char **argv)
             deck::leave(kit, "the frame is saved");
         }
         SDL_GL_SwapWindow(window);
+        if (scripted)
+        {
+            // Without a display nothing else paces it, and the frames pile up.
+            glFinish();
+            SDL_Delay(12);
+        }
     }
 }
