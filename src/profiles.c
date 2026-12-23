@@ -798,6 +798,82 @@ static int player_picked(const profile_map *m, const char *player) {
     return 0;
 }
 
+/* Mariachii numbers its players: 0 in the emulator's own folder, 1 to 7 in
+ * profiles/<number>. A number says nothing about who it is: once somebody's
+ * player 1 went away with them, the next one made here is player 1 again.
+ * So another account's pick only stands for what's here until its first turn. */
+const char *const profile_slot0[] = {"config.ini", "play-diary.txt", "save", "backups", NULL};
+
+static void slot_dir(const profile_map *m, const char *slot, char *out, size_t n) {
+    if (!strcmp(slot, "0")) str_copy(out, n, m->root);
+    else snprintf(out, n, "%s/profiles/%s", m->root, slot);
+}
+static int slot_there(const profile_map *m, const char *slot) {
+    char dir[PATH_MAX_LEN], ini[PATH_MAX_LEN];
+    slot_dir(m, slot, dir, sizeof dir);
+    path_join(ini, sizeof ini, dir, "config.ini");
+    return file_exists(ini);
+}
+
+static void slot_user_for(profile_map *m) {
+    const cJSON *u;
+    const char *own = g_cfg.multi_user ? config_player(m->profile_id, g_cfg.account) : "";
+    path_join(m->players_file, sizeof m->players_file, m->root, "active-player");
+    if (g_cfg.multi_user)
+        cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
+            const size_t at = strlen(m->others_players);
+            if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, g_cfg.account) != 0 && !config_player_had(m->profile_id, u->string))
+                snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+        }
+    if (own[0]) {
+        if (!strstr(m->others_players, own) && (!strcmp(own, "0") || slot_there(m, own))) str_copy(m->switch_user, sizeof m->switch_user, own);
+    } else {
+        /* Nobody said: the first player, or the first that isn't waiting for
+         * somebody else. Never whoever played last. */
+        for (int i = 0; i < PLAYER_SLOTS && !m->switch_user[0]; i++) {
+            const char slot[2] = {(char)('0' + i), 0};
+            if (!strstr(m->others_players, slot) && (!i || slot_there(m, slot))) str_copy(m->switch_user, sizeof m->switch_user, slot);
+            if (!g_cfg.multi_user) break;
+        }
+    }
+    if (!m->switch_user[0]) {
+        m->sync_saves = m->base_sync_saves = 0;
+        snprintf(m->off_note, sizeof m->off_note, "No player of yours in %s: make one there, then pick it in Multiple user support.", m->profile_name);
+        str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
+        return;
+    }
+    slot_dir(m, m->switch_user, m->own_dir, sizeof m->own_dir);
+}
+
+void profile_slot_name(const char *config, char *out, size_t n) {
+    char *txt = read_file(config, NULL);
+    out[0] = 0;
+    if (txt) cfgvars_lookup(txt, "ini", "", "player", out, n);
+    free(txt);
+    if (!out[0]) str_copy(out, n, "Player"); /* what it calls one nobody named */
+}
+
+int profile_player_paths(const profile_map *m, const char *id, char (*out)[PATH_MAX_LEN], int max) {
+    int n = 0;
+    if (!strcmp(m->save_layout, "nxslot")) {
+        char dir[PATH_MAX_LEN];
+        slot_dir(m, id, dir, sizeof dir);
+        if (strcmp(id, "0") != 0) {
+            if (max > 0) str_copy(out[n++], PATH_MAX_LEN, dir);
+        } else {
+            for (int i = 0; profile_slot0[i] && n < max; i++) path_join(out[n++], PATH_MAX_LEN, dir, profile_slot0[i]);
+        }
+    } else if (!strcmp(m->save_layout, "x360")) {
+        char dirs[sizeof m->bundle_dirs], *save = NULL;
+        str_copy(dirs, sizeof dirs, m->bundle_dirs);
+        for (char *t = strtok_r(dirs, ",", &save); t && n < max; t = strtok_r(NULL, ",", &save)) {
+            const char *vars[] = {"save_root", m->save_dir, "bios", m->bios_dir, "root", m->root, "xuid", id, NULL};
+            if (strstr(t, "/{xuid}")) str_template(out[n++], PATH_MAX_LEN, t, vars);
+        }
+    }
+    return n;
+}
+
 static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
     char path[PATH_MAX_LEN], picked[sizeof m->switch_user] = "";
     str_copy(m->switch_user, sizeof m->switch_user, jstr(p, e, "switch_user", ""));
@@ -1012,9 +1088,19 @@ static void add_player(cJSON *list, const char *base, const char *id, const char
 
 cJSON *profile_players(const profile_map *m) {
     char base[PATH_MAX_LEN], dirs[sizeof m->bundle_dirs], *save = NULL;
-    const int nx = !strcmp(m->save_layout, "switch"), x360 = !strcmp(m->save_layout, "x360");
-    if (!nx && !x360) return NULL;
+    const int nx = !strcmp(m->save_layout, "switch"), x360 = !strcmp(m->save_layout, "x360"), slots = !strcmp(m->save_layout, "nxslot");
+    if (!nx && !x360 && !slots) return NULL;
     cJSON *list = cJSON_CreateArray();
+    for (int i = 0; slots && i < PLAYER_SLOTS; i++) {
+        const char slot[2] = {(char)('0' + i), 0};
+        char name[64], ini[PATH_MAX_LEN];
+        if (!slot_there(m, slot)) continue;
+        slot_dir(m, slot, base, sizeof base);
+        path_join(ini, sizeof ini, base, "config.ini");
+        profile_slot_name(ini, name, sizeof name);
+        add_player(list, base, slot, name);
+    }
+    if (slots) return list;
     str_copy(dirs, sizeof dirs, m->bundle_dirs);
     for (char *t = strtok_r(dirs, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
         const char *vars[] = {"save_root", m->save_dir, "bios", m->bios_dir, "root", m->root, NULL};
@@ -1062,6 +1148,19 @@ cJSON *profile_players(const profile_map *m) {
  * rest of the file stays as the emulator wrote it. */
 int profile_pick_player(const profile_map *m) {
     size_t len = 0;
+    if (!strcmp(m->save_layout, "nxslot")) {
+        /* The number alone, and no file for player 0. One it can't open would
+         * leave Mariachii without any player: only one that's there. */
+        const char *own = config_player(m->profile_id, g_cfg.account);
+        char line[8];
+        if (!own[0] || strcmp(own, m->switch_user) != 0) return 0;
+        char *was = read_file(m->players_file, NULL);
+        const int same = was ? atoi(was) == atoi(own) : !strcmp(own, "0");
+        free(was);
+        if (same) return 0;
+        snprintf(line, sizeof line, "%s\n", own);
+        return write_file_atomic(m->players_file, line, strlen(line)) ? -1 : 1;
+    }
     if (strcmp(m->save_layout, "switch") != 0 || !m->players_file[0] || strlen(m->switch_user) != 32) return 0;
     char *txt = read_file(m->players_file, &len);
     cJSON *j = txt ? cJSON_Parse(txt) : NULL;
@@ -1088,7 +1187,7 @@ int profile_pick_player(const profile_map *m) {
  * emulator nobody can be told apart in keeps syncing the first account's
  * alone: another's RomM user must never get them. */
 static void for_account(profile_map *m) {
-    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder", "switch", "x360"};
+    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder", "switch", "x360", "nxslot"};
     char dirs[sizeof m->bundle_dirs], *save = NULL;
     m->users = USERS_FIRST;
     for (size_t i = 0; i < sizeof moved / sizeof *moved; i++)
@@ -1703,6 +1802,7 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             /* Platform-wide answer, for the UI; games can override it. */
             check_requirement(m, NULL, NULL, &m->sync_saves, m->sync_note, sizeof m->sync_note);
             if (!strcmp(m->save_layout, "switch") || !strcmp(m->save_layout, "ryujinx")) switch_user_for(m, p, e, vars);
+            if (!strcmp(m->save_layout, "nxslot")) slot_user_for(m);
             if (!strcmp(m->save_layout, "x360")) x360_user_for(m, p, e, vars);
             m->console_games = jbool(p, e, "console_games", 0);
             str_template(m->image_mounts, sizeof m->image_mounts, jstr(p, e, "image_mounts", ""), vars);

@@ -60,6 +60,10 @@ typedef struct {
     /* Which of an emulator's own players is whose, as the setup was told:
      * {"<profile id>": {"<account>": "<player>"}}. NULL or an object. */
     cJSON *players;
+    /* The same, for who has played as theirs since it was given to them. Until
+     * then it waits among the first account's. Where players are only numbers,
+     * the first account's next "player 1" is somebody else (profiles.c). */
+    cJSON *players_had;
 } config_t;
 
 extern config_t g_cfg;
@@ -97,6 +101,10 @@ int config_user_taken(const char *user_id, char *name, size_t n);
 cJSON *config_parked(const char *account, const char *name);
 /* The player account picked in that emulator, "" for none. */
 const char *config_player(const char *profile_id, const char *account);
+/* account has had its turn as the player it was given. */
+int config_player_had(const char *profile_id, const char *account);
+/* Its turn is now: every player it was given is with it from here on. */
+void config_players_take(const char *account);
 /* The name an account had when it last played; as it was when not known. */
 void config_account_name(const char *account, char *out, size_t n);
 /* Whether anyone but the active user has a pairing here. */

@@ -69,6 +69,22 @@ static const struct { const char *file, *moves; } files[] = {
     {"trinity/content/E0300000611806B6/FFFE07D1/00010000/E0300000611806B6/Account", "trinity/content/E0300000611806B6"},
     {"trinity/content/0000000000000000/415607E1/00000002/dlc", NULL},
     {"trinity/content/local-players.txt", "trinity/content/local-players.txt"},
+    /* Mariachii's numbered players, player 0 in its own folder; 2 waits for its account's first turn. */
+    {"mari/active-player", "mari/active-player"},
+    {"mari/config.ini", "mari/config.ini"},
+    {"mari/play-diary.txt", "mari/play-diary.txt"},
+    {"mari/save/0400486024DEC000/a.bin", "mari/save"},
+    {"mari/profiles/1/save/0400486024DEC000/a.bin", "mari/profiles/1"},
+    {"mari/profiles/2/save/0400486024DEC000/a.bin", NULL},
+    {"mari/profiles/9/config.ini", NULL},
+    {"mari/roms/Zelda.nup", NULL},
+    {"mari/covers/a.png", NULL},
+    {"mari/offline.mode", NULL},
+    /* And when it's player 0 that waits. */
+    {"mari0/active-player", "mari0/active-player"},
+    {"mari0/config.ini", NULL},
+    {"mari0/save/0400486024DEC000/a.bin", NULL},
+    {"mari0/profiles/1/config.ini", "mari0/profiles/1"},
     {"wine/prefix/a.bin", NULL}, /* nobody knows whose: the first account's alone sync */
     {"elsewhere/Zelda.srm", "elsewhere/Zelda.srm"}, /* a game's own settings put it there */
 };
@@ -90,6 +106,8 @@ static const emu emus[] = {
     {"saturn", "", "", "", "", "", "", "backup.bin", USERS_MOVE},
     {"eden", "switch", "save", "", ".srm", "", "{root}/save/0000/{switch_user}", "", USERS_MOVE},
     {"trinity", "x360", "content", "", ".bin", "", "{root}/content/{xuid}", "", USERS_MOVE},
+    {"mari", "nxslot", "roms", "", ".srm,.sav", "", "{player_dir}/save", "", USERS_MOVE},
+    {"mari0", "nxslot", "roms", "", ".srm,.sav", "", "{player_dir}/save", "", USERS_MOVE},
     {"wine", "folder", "", "", "", "", "{root}/prefix", "", USERS_FIRST},
 };
 #define EMUS (sizeof emus / sizeof emus[0])
@@ -115,11 +133,16 @@ int profiles_expand(const cJSON *p, profile_map **out) {
         if (!strcmp(e->root, "n64")) snprintf(m[i].n64_split_dir, sizeof m[i].n64_split_dir, "%s/saves", m[i].root);
         m[i].users = e->users;
         if (!strcmp(e->root, "eden")) str_copy(m[i].others_players, sizeof m[i].others_players, "523A6CD39F970CEC2FF527E38E369863");
+        if (!strcmp(e->layout, "nxslot")) {
+            str_copy(m[i].others_players, sizeof m[i].others_players, strcmp(e->root, "mari") ? "0" : "2");
+            in_root(m[i].players_file, sizeof m[i].players_file, m[i].root, "active-player");
+        }
         if (!strcmp(e->root, "trinity")) in_root(m[i].players_file, sizeof m[i].players_file, m[i].root, "content/local-players.txt");
     }
     *out = m;
     return (int)EMUS;
 }
+const char *const profile_slot0[] = {"config.ini", "play-diary.txt", "save", "backups", NULL};
 void profiles_free(profile_map *m) { free(m); }
 void profile_card_dir(const profile_map *m, char *out, size_t n) { str_copy(out, n, m->pc_dirs); }
 const char *profile_bundle_defaults(const char *layout) {

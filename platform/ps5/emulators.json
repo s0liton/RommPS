@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.07.1",
+  "version": "2026.12.23.1",
   "console": "ps5",
   "emulators": [
   {
@@ -373,6 +373,18 @@
         "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "eglantineps5", "flat_games": true,
           "save_layout": "switch", "bundle_dirs": "{root}/user/nand/user/save/0000000000000000/{switch_user}",
           "switch_users": "{root}/config/eglantineps5.json", "switch_sync": "{root}/config/remote/save-sync.json"}]
+      }
+    },
+    {
+      "id": "mariachii", "name": "Mariachii",
+      "title_ids": ["PPSA99021"],
+      "detect": ["/data/mariachii", "/data/homebrew/PPSA99021"],
+      "note": "Switch 2 games (.nup), no keys or firmware needed. One player's saves, its first unless you pick another, in a slot of their own: it keeps a game's saves for the player and for the console in one folder, which the other Switch emulators don't.",
+      "profile": {
+        "root": "/data/mariachii", "rom_dir": "{root}/roms", "state_exts": "",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "mariachii", "flat_games": true, "apart": true,
+          "save_layout": "nxslot", "bundle_dirs": "{player_dir}/save"}]
       }
     },
     {

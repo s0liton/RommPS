@@ -180,6 +180,24 @@ const char *config_player(const char *profile_id, const char *account) {
     return cJSON_IsString(p) ? p->valuestring : "";
 }
 
+int config_player_had(const char *profile_id, const char *account) {
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(g_cfg.players_had, profile_id), account);
+    return cJSON_IsString(p) && !strcmp(p->valuestring, config_player(profile_id, account));
+}
+
+void config_players_take(const char *account) {
+    const cJSON *e;
+    cJSON_ArrayForEach(e, g_cfg.players) {
+        const char *p = config_player(e->string, account);
+        if (!p[0]) continue;
+        if (!g_cfg.players_had) g_cfg.players_had = cJSON_CreateObject();
+        cJSON *had = cJSON_GetObjectItemCaseSensitive(g_cfg.players_had, e->string);
+        if (!had) had = cJSON_AddObjectToObject(g_cfg.players_had, e->string);
+        cJSON_DeleteItemFromObjectCaseSensitive(had, account);
+        cJSON_AddStringToObject(had, account, p);
+    }
+}
+
 void config_account_name(const char *account, char *out, size_t n) {
     const cJSON *u;
     if (!strcmp(account, g_cfg.account)) str_copy(out, n, g_cfg.account_name);
@@ -288,6 +306,8 @@ int config_load(void) {
             if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
             const cJSON *players = cJSON_GetObjectItemCaseSensitive(j, "players");
             if (cJSON_IsObject(players)) g_cfg.players = cJSON_Duplicate(players, 1);
+            const cJSON *had = cJSON_GetObjectItemCaseSensitive(j, "players_had");
+            if (cJSON_IsObject(had)) g_cfg.players_had = cJSON_Duplicate(had, 1);
             /* Installs paired before the wizard existed are already set up. */
             const cJSON *sc = cJSON_GetObjectItemCaseSensitive(j, "setup_complete");
             g_cfg.setup_complete = sc ? cJSON_IsTrue(sc) : (g_cfg.token[0] && g_cfg.device_id[0]);
@@ -328,6 +348,7 @@ cJSON *config_to_json(int include_secrets) {
         cJSON_AddStringToObject(j, "first_account", g_cfg.first_account);
         cJSON_AddBoolToObject(j, "multi_user", g_cfg.multi_user);
         if (g_cfg.players) cJSON_AddItemToObject(j, "players", cJSON_Duplicate(g_cfg.players, 1));
+        if (g_cfg.players_had) cJSON_AddItemToObject(j, "players_had", cJSON_Duplicate(g_cfg.players_had, 1));
         if (g_cfg.same_accounts[0]) cJSON_AddStringToObject(j, "same_accounts", g_cfg.same_accounts);
     }
     if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));

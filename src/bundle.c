@@ -21,7 +21,7 @@ int bundle_supported(const char *layout) {
                       !strcmp(layout, "3ds") || !strcmp(layout, "wiiu") || !strcmp(layout, "ps2") ||
             !strcmp(layout, "switch") || !strcmp(layout, "xbox") || !strcmp(layout, "x360") || !strcmp(layout, "psvita") ||
             !strcmp(layout, "ps4") || !strcmp(layout, "folder") || !strcmp(layout, "scummvm") ||
-            !strcmp(layout, "ryujinx"));
+            !strcmp(layout, "ryujinx") || !strcmp(layout, "nxslot"));
 }
 
 /* psvita, ps4, folder: a game's saves are the one folder its id names. */
@@ -489,6 +489,15 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
             snprintf(name, sizeof name, "device/%s", id);
             add_tree(b, b->dir2, name, 0);
         }
+    } else if (!strcmp(layout, "nxslot")) {
+        /* <player>/save/<title id>. Mariachii swaps a save by moving the old one
+         * to <title id>.previous first: cut short there, it puts it back the
+         * next time it starts, and it's no time to have an opinion. */
+        char left[PATH_MAX_LEN];
+        snprintf(b->dir, sizeof b->dir, "%s/%s", base, id);
+        snprintf(left, sizeof left, "%s.previous", b->dir);
+        if (!dir_exists(b->dir) && dir_exists(left)) b->dir[0] = 0;
+        else add_tree(b, b->dir, id, 0);
     } else if (!strcmp(layout, "ryujinx")) {
         uint64_t account = 0, device = 0;
         char root[PATH_MAX_LEN], name[64];
@@ -549,7 +558,7 @@ void bundle_free(bundle *b) {
 }
 
 int bundle_waits(const bundle *b) {
-    return !b->dir[0] && (!strcmp(b->layout, "ryujinx") || (one_folder(b->layout) && game_in_base(b->base)));
+    return !b->dir[0] && (!strcmp(b->layout, "ryujinx") || !strcmp(b->layout, "nxslot") || (one_folder(b->layout) && game_in_base(b->base)));
 }
 
 static int cmp_lines(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -883,7 +892,7 @@ static int place_unpacked(bundle *b, const char *tmp) {
         if (d) closedir(d);
         return got ? rc : -2;
     }
-    if (!strcmp(b->layout, "switch") || !strcmp(b->layout, "ryujinx")) {
+    if (!strcmp(b->layout, "switch") || !strcmp(b->layout, "ryujinx") || !strcmp(b->layout, "nxslot")) {
         /* "<title id>/..." and "device/<title id>/...", or the folder's contents.
          * A device save with no folder here (Ryujinx made none) stays out. */
         char dev[PATH_MAX_LEN], devs[PATH_MAX_LEN];

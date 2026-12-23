@@ -197,8 +197,28 @@ static void x360_player(list *l, const char *path, const char *name, const void 
     if (strlen(name) == 16 && !strstr(others, name) && strspn(name, "0123456789abcdefABCDEF") == 16 && strspn(name, "0") < 16 && is_dir(path)) add(l, path);
 }
 
+/* Mariachii's numbered players: whole folders, and player 0's own files. The
+ * others wait for the first turn of the account they were given to. */
+static void slot_player(list *l, const char *path, const char *name, const void *arg) {
+    if (strlen(name) == 1 && *name >= '1' && *name < '0' + PLAYER_SLOTS && !strstr(arg, name) && is_dir(path)) add(l, path);
+}
+static void slot_players(list *l, const profile_map *m) {
+    char p[PATH_MAX_LEN];
+    add(l, m->players_file);
+    path_join(p, sizeof p, m->root, "profiles");
+    each(l, p, slot_player, m->others_players);
+    for (int i = 0; !strchr(m->others_players, '0') && profile_slot0[i]; i++) {
+        path_join(p, sizeof p, m->root, profile_slot0[i]);
+        add(l, p);
+    }
+}
+
 static void bundles(list *l, const profile_map *m) {
     char dirs[2048], *save = NULL;
+    if (!strcmp(m->save_layout, "nxslot")) {
+        slot_players(l, m);
+        return;
+    }
     str_copy(dirs, sizeof dirs, m->bundle_dirs[0] ? m->bundle_dirs : profile_bundle_defaults(m->save_layout));
     for (char *t = strtok_r(dirs, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
         char base[PATH_MAX_LEN];

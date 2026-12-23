@@ -33,6 +33,8 @@ void saveswap_here(char *out, size_t n);
 /* Says so, where nothing has moved yet. 0, or -1 when it couldn't be written. */
 int saveswap_set_here(const char *account);
 
+/* Where path goes while account isn't playing. 0, or -1 when it's too long. */
+int saveswap_away(char *out, size_t n, const char *account, const char *path);
 /* account has that file or folder put away. */
 int saveswap_has(const char *account, const char *path);
 

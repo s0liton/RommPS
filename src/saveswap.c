@@ -30,7 +30,7 @@ static void items_path(char *out, size_t n, const char *account) {
     users_path(out, n, rest);
 }
 /* 0, or -1 for a path too long to keep. */
-static int away_path(char *out, size_t n, const char *account, const char *path) {
+int saveswap_away(char *out, size_t n, const char *account, const char *path) {
     char dir[PATH_MAX_LEN], rest[64];
     snprintf(rest, sizeof rest, "%s/saves", account);
     users_path(dir, sizeof dir, rest);
@@ -130,7 +130,7 @@ static void sweep(const char *account, const cJSON *list) {
     char a[PATH_MAX_LEN], x[PATH_MAX_LEN];
     cJSON_ArrayForEach(e, list) {
         const char *ends[] = {e->valuestring, a};
-        if (away_path(a, sizeof a, account, e->valuestring)) continue;
+        if (saveswap_away(a, sizeof a, account, e->valuestring)) continue;
         for (int i = 0; i < 2; i++) {
             gone_path(x, sizeof x, ends[i]);
             if (there(x)) remove_tree(x);
@@ -176,7 +176,7 @@ static int write_json(const char *path, const cJSON *j) {
  * copy between drives cut short after the copy was whole: then both are. */
 static int put(const char *account, const char *path, int away) {
     char a[PATH_MAX_LEN];
-    if (away_path(a, sizeof a, account, path)) return -1;
+    if (saveswap_away(a, sizeof a, account, path)) return -1;
     const char *from = away ? path : a, *to = away ? a : path;
     if (!there(from)) return 0; /* already there, or gone before we came */
     return move_to(from, to);
@@ -191,7 +191,7 @@ static int undo(cJSON *j) {
     /* to's saves, put away again. They only came out once all of from's were in. */
     if (!strcmp(str_of(j, "phase"), "in")) {
         cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j, "in")) {
-            if (away_path(a, sizeof a, to, e->valuestring)) continue;
+            if (saveswap_away(a, sizeof a, to, e->valuestring)) continue;
             if (there(a)) {
                 if (!there(e->valuestring)) continue; /* it never left */
                 /* Both: a copy between drives cut short, each whole. The one
@@ -217,7 +217,7 @@ static int undo(cJSON *j) {
         }
     }
     cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j, "out")) {
-        if (away_path(a, sizeof a, from, e->valuestring) || !there(a)) continue;
+        if (saveswap_away(a, sizeof a, from, e->valuestring) || !there(a)) continue;
         /* Both: a copy between drives cut short, each whole. The one in the
          * emulator's folder stays. */
         if (there(e->valuestring) ? set_aside(a) : put(from, e->valuestring, 0)) rc = -1;
@@ -240,7 +240,7 @@ void saveswap_here(char *out, size_t n) {
 
 int saveswap_has(const char *account, const char *path) {
     char a[PATH_MAX_LEN];
-    return !away_path(a, sizeof a, account, path) && there(a);
+    return !saveswap_away(a, sizeof a, account, path) && there(a);
 }
 
 int saveswap_set_here(const char *account) {
@@ -307,7 +307,7 @@ int saveswap_run(const char *from, const char *to, char *const *paths, int n, in
     int rc = 0;
     for (int i = 0; i < n && !rc; i++) {
         if (!there(paths[i])) continue;
-        if (away_path(a, sizeof a, from, paths[i])) rc = -1;
+        if (saveswap_away(a, sizeof a, from, paths[i])) rc = -1;
         /* Left from no swap we know of. */
         else if (there(a) && set_aside(a)) rc = -1;
         else cJSON_AddItemToArray(out, cJSON_CreateString(paths[i]));
@@ -329,7 +329,7 @@ int saveswap_run(const char *from, const char *to, char *const *paths, int n, in
     /* Where to's go and something still is, no list knew it. */
     cJSON_ArrayForEach(e, in) {
         if (rc) break;
-        if (away_path(a, sizeof a, to, e->valuestring) || !there(a)) continue;
+        if (saveswap_away(a, sizeof a, to, e->valuestring) || !there(a)) continue;
         if (there(e->valuestring)) rc = set_aside(e->valuestring);
     }
     if (!rc) {

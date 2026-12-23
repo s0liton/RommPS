@@ -214,6 +214,14 @@ Switch 2 games (.nup), keys and saves: one user's, its first unless you pick ano
 |---|---|---|---|---|---|---|---|
 | switch-2 | `{root}/roms` | `{rom_dir}` | a zip per game (switch), from `{root}/user/nand/user/save/0000000000000000/{switch_user}` |  | `{rom_dir}` | `.state*` |  |
 
+### Mariachii
+
+Switch 2 games (.nup), no keys or firmware needed. One player's saves, its first unless you pick another, in a slot of their own: it keeps a game's saves for the player and for the console in one folder, which the other Switch emulators don't.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| switch-2 | `{root}/roms` | `{rom_dir}` | a zip per game (nxslot), from `{player_dir}/save` |  | not synced |  |  |
+
 ### Fceuxs5
 
 NES and Famicom Disk System. NES battery saves sync; a disk game's save is its whole disk (saves/FDS/<game>.fds), so only a disk image comes down for it.

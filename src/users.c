@@ -92,11 +92,17 @@ typedef struct { char from[24], from_name[64], to[24], to_name[64]; } change;
 static int commit(void *arg) {
     const change *c = arg;
     config_lock();
+    cJSON *had = g_cfg.players_had ? cJSON_Duplicate(g_cfg.players_had, 1) : NULL;
     int rc = config_switch_account(c->to, c->to_name) ? 0 : -1;
+    if (!rc) config_players_take(c->to);
     if (!rc && config_save()) {
         config_switch_account(c->from, c->from_name);
+        cJSON_Delete(g_cfg.players_had);
+        g_cfg.players_had = had;
+        had = NULL;
         rc = -1;
     }
+    cJSON_Delete(had);
     config_unlock();
     if (rc) return -1;
     /* Cut short here, the start brings the records along (main.c). */
@@ -162,12 +168,14 @@ static void watch_player(const char *title, const char *name) {
         profiles_free(maps);
     }
     if (!file[0] || time(NULL) - since < PICKED_SEC) return;
-    char *txt = read_file(file, NULL);
-    cJSON *j = txt ? cJSON_Parse(txt) : NULL;
+    char *txt = read_file(file, NULL), slot[4] = "";
+    const int slots = !strcmp(path_basename(file), "active-player"); /* Mariachii: the number, or no file for player 0 */
+    if (slots) snprintf(slot, sizeof slot, "%d", txt ? atoi(txt) % 10 : 0);
+    cJSON *j = txt && !slots ? cJSON_Parse(txt) : NULL;
     free(txt);
-    const char *now = jget_str(cJSON_GetObjectItemCaseSensitive(j, "profiles"), "current", "");
-    if (strlen(now) != 32 || !strstr(others, now)) {
-        if (j) told[0] = 0;
+    const char *now = slots ? slot : jget_str(cJSON_GetObjectItemCaseSensitive(j, "profiles"), "current", "");
+    if ((!slots && strlen(now) != 32) || !strstr(others, now)) {
+        if (j || slots) told[0] = 0;
     } else if (strcmp(told, now) != 0) {
         str_copy(told, sizeof told, now);
         LOGI("%s plays as another account's user (%s)", name, now);
@@ -425,6 +433,52 @@ static void emulators_own(const profile_map *m, const char *player, char *out, s
     free(txt);
 }
 
+/* A player that's put away with its account, as the setup knows it. A number
+ * can be somebody else's here meanwhile, so that one says whose it is. */
+static void away_id(const profile_map *m, const char *player, const char *account, char *out, size_t n) {
+    if (!strcmp(m->save_layout, "nxslot")) snprintf(out, n, "%s@%s", player, account);
+    else str_copy(out, n, player);
+}
+
+/* account has any of that player's files put away: in at, the first of them. */
+static int put_away(const profile_map *m, const char *player, const char *account, char *at, size_t n) {
+    char (*p)[PATH_MAX_LEN] = malloc(8 * sizeof *p);
+    int is = 0;
+    const int k = p ? profile_player_paths(m, player, p, 8) : 0;
+    for (int i = 0; i < k && !is; i++)
+        if (saveswap_has(account, p[i])) is = !saveswap_away(at, n, account, p[i]);
+    free(p);
+    return is;
+}
+
+/* The players that aren't here because their account isn't: left out, a second
+ * look at the setup would take them from it. Under config_lock. */
+static void add_away(const profile_map *m, cJSON *players) {
+    const cJSON *u, *o;
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
+        char id[64], at[PATH_MAX_LEN], name[64] = "";
+        int listed = 0;
+        if (!cJSON_IsString(u) || !strcmp(u->string, g_cfg.account)) continue;
+        if (!strcmp(m->save_layout, "nxslot") && !config_player_had(m->profile_id, u->string)) continue;
+        if (!put_away(m, u->valuestring, u->string, at, sizeof at)) continue;
+        away_id(m, u->valuestring, u->string, id, sizeof id);
+        cJSON_ArrayForEach(o, players) listed |= !strcmp(jget_str(o, "id", ""), id);
+        if (listed) continue;
+        if (!strcmp(m->save_layout, "nxslot")) {
+            char ini[PATH_MAX_LEN];
+            if (!strcmp(u->valuestring, "0")) str_copy(ini, sizeof ini, at); /* config.ini is its first */
+            else path_join(ini, sizeof ini, at, "config.ini");
+            profile_slot_name(ini, name, sizeof name);
+        }
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddStringToObject(p, "id", id);
+        cJSON_AddStringToObject(p, "name", name);
+        cJSON_AddStringToObject(p, "account", u->string);
+        cJSON_AddBoolToObject(p, "away", 1);
+        cJSON_AddItemToArray(players, p);
+    }
+}
+
 cJSON *users_people(void) {
     plat_person who[PEOPLE];
     const int n = people(who);
@@ -457,10 +511,13 @@ cJSON *users_people(void) {
             char whose[24] = "";
             const char *id = jget_str(p, "id", "");
             cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, maps[i].profile_id))
-                if (cJSON_IsString(u) && !strcmp(u->valuestring, id)) str_copy(whose, sizeof whose, u->string);
+                if (cJSON_IsString(u) && !strcmp(u->valuestring, id) &&
+                    (strcmp(maps[i].save_layout, "nxslot") != 0 || !strcmp(u->string, g_cfg.account) || !config_player_had(maps[i].profile_id, u->string)))
+                    str_copy(whose, sizeof whose, u->string);
             if (!whose[0]) emulators_own(&maps[i], id, whose, sizeof whose);
             cJSON_AddStringToObject(p, "account", whose);
         }
+        add_away(&maps[i], players);
         cJSON *e = cJSON_CreateObject();
         cJSON_AddStringToObject(e, "id", maps[i].profile_id);
         cJSON_AddStringToObject(e, "name", maps[i].profile_name);
@@ -473,7 +530,7 @@ cJSON *users_people(void) {
 }
 
 /* Every player given is one of that emulator's, and one account's only. */
-static int players_ok(const cJSON *given, const plat_person *who, int n, char *err, int en) {
+static int players_ok(const cJSON *given, const char *owner, const plat_person *who, int n, char *err, int en) {
     const cJSON *e, *a, *b, *p;
     profile_map *maps = NULL;
     config_lock();
@@ -482,13 +539,27 @@ static int players_ok(const cJSON *given, const plat_person *who, int n, char *e
     int rc = 0;
     cJSON_ArrayForEach(e, given) {
         cJSON *players = NULL;
+        const profile_map *m = NULL;
         const char *name = e->string;
         for (int i = 0; i < maps_n && !players; i++)
-            if (!strcmp(maps[i].profile_id, e->string) && (players = profile_players(&maps[i]))) name = maps[i].profile_name;
+            if (!strcmp(maps[i].profile_id, e->string) && (players = profile_players(&maps[i]))) {
+                m = &maps[i];
+                name = m->profile_name;
+            }
+        if (m) {
+            config_lock();
+            add_away(m, players);
+            config_unlock();
+        }
         cJSON_ArrayForEach(a, e) {
-            const char *dir = NULL;
+            const char *dir = NULL, *away = NULL;
+            char at[PATH_MAX_LEN];
             const int w = person(who, n, a->string);
-            cJSON_ArrayForEach(p, players) if (cJSON_IsString(a) && !strcmp(jget_str(p, "id", ""), a->valuestring)) dir = jget_str(p, "dir", "");
+            cJSON_ArrayForEach(p, players)
+                if (cJSON_IsString(a) && !strcmp(jget_str(p, "id", ""), a->valuestring)) {
+                    dir = jget_str(p, "dir", "");
+                    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "away"))) away = jget_str(p, "account", "");
+                }
             for (b = a->next; b && dir; b = b->next)
                 if (cJSON_IsString(b) && !strcmp(b->valuestring, a->valuestring)) {
                     snprintf(err, (size_t)en, "Two accounts have the same player in %s", name);
@@ -498,6 +569,21 @@ static int players_ok(const cJSON *given, const plat_person *who, int n, char *e
             if (w < 0 || !dir) {
                 snprintf(err, (size_t)en, "%s's players changed. Look again", name);
                 rc = -1;
+            } else if (away) {
+                if (strcmp(away, a->string) != 0) {
+                    const int o = person(who, n, away);
+                    snprintf(err, (size_t)en, "That player in %s is %s's, with saves of their own", name, o >= 0 && who[o].name[0] ? who[o].name : "another account");
+                    rc = -1;
+                }
+            } else if (!strcmp(m->save_layout, "nxslot")) {
+                /* Two sets under one number would meet the day they're both here:
+                 * nobody who isn't playing may have one put away. */
+                for (int i = 0; i < n && !rc && strcmp(a->string, owner) != 0; i++)
+                    if (put_away(m, a->valuestring, who[i].id, at, sizeof at)) {
+                        snprintf(err, (size_t)en, "%s already has a player with that number in %s. Make a new one there for this account",
+                                 who[i].name[0] ? who[i].name : "Another account", name);
+                        rc = -1;
+                    }
             } else if (saveswap_has(a->string, dir)) {
                 /* Played as that player before: two sets, and only they can say which counts. */
                 const char *had = config_player(e->string, a->string);
@@ -513,6 +599,21 @@ static int players_ok(const cJSON *given, const plat_person *who, int n, char *e
     }
     profiles_free(maps);
     return rc;
+}
+
+/* The setup's players as they're kept: one that's put away by its own number,
+ * with its account still, and every other one waiting for its account's turn. */
+static cJSON *players_kept(const cJSON *given, cJSON *had) {
+    cJSON *kept = cJSON_Duplicate(given, 1), *e, *a;
+    cJSON_ArrayForEach(e, kept) cJSON_ArrayForEach(a, e) {
+        char *at = strchr(a->valuestring, '@');
+        if (at) {
+            *at = 0;
+            continue;
+        }
+        cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetObjectItemCaseSensitive(had, e->string), a->string);
+    }
+    return kept;
 }
 
 int users_setup(const cJSON *j, char *err, int en) {
@@ -563,18 +664,20 @@ int users_setup(const cJSON *j, char *err, int en) {
             }
     }
     config_unlock();
-    if (rc || (players && players_ok(players, who, n, err, en))) return -1;
+    if (rc || (players && players_ok(players, owner, who, n, err, en))) return -1;
     if (!seen[0]) {
         snprintf(err, (size_t)en, "Nobody is signed in");
         return -1;
     }
     config_lock();
-    cJSON *had = g_cfg.players;
+    cJSON *had = g_cfg.players, *had_turn = g_cfg.players_had;
     char had_same[sizeof list];
     str_copy(had_same, sizeof had_same, g_cfg.same_accounts);
-    g_cfg.players = cJSON_IsObject(players) ? cJSON_Duplicate(players, 1) : had ? cJSON_Duplicate(had, 1) : NULL;
+    g_cfg.players_had = had_turn ? cJSON_Duplicate(had_turn, 1) : NULL;
+    g_cfg.players = cJSON_IsObject(players) ? players_kept(players, g_cfg.players_had) : had ? cJSON_Duplicate(had, 1) : NULL;
     str_copy(g_cfg.same_accounts, sizeof g_cfg.same_accounts, list);
     if (!g_cfg.account[0]) config_bind_account(who[o].id, who[o].name);
+    config_players_take(owner); /* the owner's are here already */
     const int on = g_cfg.multi_user;
     rc = on ? config_save() : 0;
     if (rc) snprintf(err, (size_t)en, "could not save config");
@@ -584,9 +687,12 @@ int users_setup(const cJSON *j, char *err, int en) {
     if (rc) {
         cJSON_Delete(g_cfg.players);
         g_cfg.players = had;
+        cJSON_Delete(g_cfg.players_had);
+        g_cfg.players_had = had_turn;
         str_copy(g_cfg.same_accounts, sizeof g_cfg.same_accounts, had_same);
     } else {
         cJSON_Delete(had);
+        cJSON_Delete(had_turn);
     }
     config_unlock();
     return rc;

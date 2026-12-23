@@ -1817,7 +1817,7 @@ static int bundle_bases(const local_rom *r, char bases[][PATH_MAX_LEN], int max)
     char save_path[PATH_MAX_LEN], list[2048], *save = NULL;
     if (!expected_dir(r, 0, save_path, sizeof save_path)) str_copy(save_path, sizeof save_path, r->rules.save_dir);
     const char *vars[] = {"save_path", save_path, "save_root", r->rules.save_dir, "bios", r->map->bios_dir, "root", r->map->root,
-                          "switch_user", r->map->switch_user, "xuid", r->map->xuid, NULL};
+                          "switch_user", r->map->switch_user, "player_dir", r->map->own_dir, "xuid", r->map->xuid, NULL};
     /* {game_id} stays as it is: bundle_open fills it in, and the folder it
      * names may not be there yet (bundle.h). */
     str_template(list, sizeof list, tpl, vars);
@@ -2393,7 +2393,7 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
         if (d) closedir(d);
     }
     const char *layout = r->map->save_layout;
-    const int title = !strcmp(layout, "3ds") || !strcmp(layout, "wiiu"), nx = !strcmp(layout, "switch") || !strcmp(layout, "ryujinx"),
+    const int title = !strcmp(layout, "3ds") || !strcmp(layout, "wiiu"), nx = !strcmp(layout, "switch") || !strcmp(layout, "ryujinx") || !strcmp(layout, "nxslot"),
               x360 = !strcmp(layout, "x360"), xbox = x360 || !strcmp(layout, "xbox");
     int ok = 0, settled = 1;
     if (x360) { /* a GOD or STFS package has no XEX to read: RomM's save_target */
@@ -2768,7 +2768,8 @@ static void fill_bundle_file(local_file *f, const scan_ctx *c, const local_rom *
         ps2_hash_for_romm(r, identity, f->hash);
     } else if (!strcmp(r->map->save_layout, "psp") || !strcmp(r->map->save_layout, "ps3")) {
         snprintf(f->upload_name, sizeof f->upload_name, "%s.zip", b->game_id);
-    } else if (!strcmp(r->map->save_layout, "switch") || !strcmp(r->map->save_layout, "ryujinx") || !strcmp(r->map->save_layout, "xbox") ||
+    } else if (!strcmp(r->map->save_layout, "switch") || !strcmp(r->map->save_layout, "ryujinx") || !strcmp(r->map->save_layout, "nxslot") ||
+               !strcmp(r->map->save_layout, "xbox") ||
                !strcmp(r->map->save_layout, "x360") || !strcmp(r->map->save_layout, "psvita") ||
                !strcmp(r->map->save_layout, "ps4") || !strcmp(r->map->save_layout, "folder") ||
                !strcmp(r->map->save_layout, "scummvm")) {

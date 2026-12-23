@@ -302,6 +302,7 @@ typedef struct {
      * other accounts' (comma-separated), and the file that says who's picked (for
      * an Xbox 360 emulator: who's signed in). */
     char others_players[600], players_file[PATH_MAX_LEN];
+    char own_dir[PATH_MAX_LEN]; /* nxslot: that player's folder */
     char req_key[64], req_value[64], req_default[64], req_hint[200];
 } profile_map;
 
@@ -310,6 +311,15 @@ enum { USERS_MOVE, USERS_OWN, USERS_FIRST };
 /* The players an emulator with its own has: [{"id", "name", "dir"}], a name only
  * where one can be read. NULL when it has none of its own. */
 cJSON *profile_players(const profile_map *m);
+/* Where a player's own files are, whether they're there or not, up to max: a
+ * set that's put away is found by them. 0 when that can't be said. */
+int profile_player_paths(const profile_map *m, const char *id, char (*out)[PATH_MAX_LEN], int max);
+/* nxslot: a numbered player's folder, and its name in what's at config (its
+ * config.ini, here or put away). */
+#define PLAYER_SLOTS 8
+void profile_slot_name(const char *config, char *out, size_t n);
+/* What Mariachii keeps in its own folder for player 0, NULL at the end. */
+extern const char *const profile_slot0[];
 /* Has a Switch emulator open as this account's player, not as whoever played
  * last. Only while it's closed. 1: changed, the file as it was kept beside it
  * the first time; 0: nothing to change; -1: it couldn't be. */
