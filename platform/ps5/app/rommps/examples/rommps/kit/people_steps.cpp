@@ -1,7 +1,8 @@
 // RommPS: the Users page. The console's users on the left, each one's RomM
-// user on the right, and whose each emulator's players are. Part of the setup's
-// page. RomM won't tell a paired device who its users are, so the ones to pick
-// from are those somebody here has linked. A new one approves a code.
+// user on the right, and which of each emulator's own accounts is theirs. Part
+// of the setup's page. One console account, one RomM user, one account in each
+// emulator, nobody shares. RomM won't tell a paired device who its users are,
+// so linking one means approving a code on RomM.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "setup_page.hpp"
@@ -94,13 +95,14 @@ void SetupPage::load_people(App &app)
         const cJSON *e, *p;
         people_.clear();
         cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j.get(), "accounts"))
-            people_.push_back({str(e, "id"), plain_text(str(e, "name")), plain_text(str(e, "romm")), str(e, "shares")});
+            people_.push_back({str(e, "id"), plain_text(str(e, "name")), plain_text(str(e, "romm"))});
         player_sets_.clear();
         cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j.get(), "emulators"))
         {
             PlayerSet set;
             set.id = str(e, "id");
             set.name = plain_text(str(e, "name"));
+            set.system = plain_text(str(e, "system"));
             cJSON_ArrayForEach(p, cJSON_GetObjectItemCaseSensitive(e, "players"))
                 set.players.push_back({str(p, "id"), plain_text(str(p, "name")), str(p, "account")});
             if (!set.players.empty())
@@ -132,7 +134,7 @@ void SetupPage::suggest_players()
             continue;
         for (const Person &one : people_)
             for (const Player &player : set.players)
-                if (one.shares.empty() && (same_name(player.name, one.name) || same_name(player.name, one.romm)))
+                if (same_name(player.name, one.name) || same_name(player.name, one.romm))
                     pick(one.id, player);
         if (set.players.size() == 1 && person(me_))
             pick(me_, set.players[0]);
@@ -148,7 +150,7 @@ void SetupPage::step_player(PlayerSet &set, const std::string &account, int step
         // One that's put away with its account is nobody else's to have.
         bool taken = player.id.find('@') != std::string::npos && player.account != account;
         for (const auto &[who, id] : set.picks)
-            if (const Person *other = person(who); other && other->shares.empty() && who != account && id == player.id)
+            if (person(who) && who != account && id == player.id)
                 taken = true;
         if (!taken)
             free.push_back(player.id);
@@ -178,7 +180,7 @@ std::string SetupPage::players_body() const
     {
         cJSON *picks = cJSON_AddObjectToObject(players, set.id.c_str());
         for (const auto &[account, id] : set.picks)
-            if (const Person *one = person(account); one && !id.empty() && one->shares.empty() && (all_ || account == me_))
+            if (person(account) && !id.empty() && (all_ || account == me_))
                 cJSON_AddStringToObject(picks, account.c_str(), id.c_str());
     }
     char *text = cJSON_PrintUnformatted(body.get());
@@ -199,7 +201,7 @@ std::vector<Row> SetupPage::romm_rows(const std::string &account, std::vector<st
     const Person *one = person(account);
     if (!one)
         return rows;
-    if (one->shares.empty() && !one->romm.empty())
+    if (!one->romm.empty())
     {
         Row unlink{RowKind::action, "Unlink " + one->romm, unlink_armed_ ? "Press again to confirm" : "",
                    account == me_ ? "The saves in the emulators stay"
@@ -208,11 +210,9 @@ std::vector<Row> SetupPage::romm_rows(const std::string &account, std::vector<st
         add(unlink, "x");
         return rows;
     }
-    for (const Person &other : people_)
-        if (other.id != account && other.shares.empty() && !other.romm.empty())
-            add({RowKind::action, other.romm, other.id == one->shares ? "Selected" : "", "Same saves as " + shown(other.id, other.name)}, "u" + other.id);
-    add({RowKind::action, "Another RomM user"}, "n");
-    add({RowKind::action, "None", one->shares.empty() ? "Selected" : "", "Saves stay on this " ROMM_HERE}, "0");
+    // Not linked: its saves stay on this console until it is. A RomM user
+    // somebody else here has already is refused by the service.
+    add({RowKind::action, "Link a RomM user", "", "Until then, saves stay on this " ROMM_HERE}, "n");
     return rows;
 }
 
@@ -244,21 +244,24 @@ void SetupPage::choose_romm(App &app, const std::string &account, const std::str
         });
         return;
     }
+    if (id != "x")
+    {
+        busy_ = false;
+        return;
+    }
     Json body(cJSON_CreateObject(), cJSON_Delete);
     cJSON_AddStringToObject(body.get(), "account", account.c_str());
-    if (id != "x")
-        cJSON_AddStringToObject(body.get(), "with", id[0] == 'u' ? id.c_str() + 1 : "");
     char *text = cJSON_PrintUnformatted(body.get());
     const std::string send = text ? text : "{}";
     cJSON_free(text);
-    app.post(id == "x" ? "/api/users/unlink" : "/api/users/link", send, [this, a, id, account](const Response &r) {
+    app.post("/api/users/unlink", send, [this, a, account](const Response &r) {
         busy_ = unlink_armed_ = false;
         if (!r.ok())
             error_ = r.message();
         else if (step_ == kPick)
         {
             // Whoever's here has no RomM user now: that's asked on its own.
-            if (id == "x" && account == me_)
+            if (account == me_)
                 leave_people();
             else
             {
@@ -270,8 +273,8 @@ void SetupPage::choose_romm(App &app, const std::string &account, const std::str
     });
 }
 
-// ids: what each row is: "a<account>" its RomM user, "e" the emulators'
-// players, "r" look again, "s" save, "p<emulator index> <account>",
+// ids: what each row is: "a<account>" its RomM user, "e" the accounts in
+// emulators, "r" look again, "s" save, "p<emulator index> <account>",
 // "" for nothing.
 std::vector<Row> SetupPage::people_rows(const App &app, std::vector<std::string> *ids) const
 {
@@ -294,17 +297,22 @@ std::vector<Row> SetupPage::people_rows(const App &app, std::vector<std::string>
         if (!player_sets_.empty())
         {
             add({RowKind::header, ""}, "");
-            add({RowKind::action, "Emulator players"}, "e");
+            add({RowKind::action, "Accounts in emulators", "", "Which of each emulator's own accounts is whose"}, "e");
         }
     }
     else
     {
+        // One section per emulator, titled big enough to tell where one ends.
         for (std::size_t i = 0; i < player_sets_.size(); ++i)
         {
             const PlayerSet &set = player_sets_[i];
-            add({RowKind::header, ROMM_HERE " users", set.name + " players"}, "");
+            if (i > 0)
+                add({RowKind::header, ""}, "");
+            Row title{RowKind::header, set.name, set.system};
+            title.big = true;
+            add(title, "");
             for (const Person &one : people_)
-                if (one.shares.empty() && (all_ || one.id == me_))
+                if (all_ || one.id == me_)
                     add({RowKind::choice, shown(one.id, one.name), player_name(set, one.id)}, "p" + std::to_string(i) + " " + one.id);
         }
         add({RowKind::header, ""}, "");
@@ -414,10 +422,11 @@ void SetupPage::draw_people(hui::gfx::DrawList &list, const hui::ui::Fonts &font
         return;
     }
     const Person *one = person(pick_for_);
-    const std::string title = step_ == kPeople ? "Users" : step_ == kPlayers ? "Emulator players" : (one ? shown(one->id, one->name) : "This account") + "'s RomM user";
+    const std::string title = step_ == kPeople ? "Users" : step_ == kPlayers ? "Accounts in emulators" : (one ? shown(one->id, one->name) : "This account") + "'s RomM user";
     draw_heading(list, fonts, look, title.c_str(),
                  !error_.empty() ? error_
                  : step_ == kPeople && people_loaded_ && people_.size() < 2 ? "Add more in the " ROMM_HERE "'s Settings."
+                 : step_ == kPlayers ? "Each person gets their own account in every emulator. Nobody shares one."
                                                                             : "");
     const float in = tween::stagger(step_age_, 2, 0.08f, 0.6f);
     list.push_opacity(in);

@@ -772,18 +772,10 @@ static int yuzu_user(const char *path, char *out, size_t n) {
     return found;
 }
 
-/* Another account (its id in decimal) that plays with the saves of whose turn it is. */
-static int same_owner(const char *decimal) {
-    char id[24];
-    snprintf(id, sizeof id, "%08lx", strtoul(decimal, NULL, 10));
-    return !strcmp(config_plays_as(id), g_cfg.account);
-}
-
-/* That player is here only until account's first turn. An account that plays
- * with someone else's saves has no player of its own to wait for. */
+/* That player is here only until account's first turn. */
 static void add_waiting(profile_map *m, const char *player, const char *account) {
     const size_t at = strlen(m->waiting_players);
-    if (!strcmp(account, g_cfg.account) || strcmp(config_plays_as(account), account) != 0) return;
+    if (!strcmp(account, g_cfg.account)) return;
     snprintf(m->waiting_players + at, sizeof m->waiting_players - at, "%s%s=%s", at ? "," : "", player, account);
 }
 
@@ -920,7 +912,7 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
                 cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(list, "users")) {
                     const size_t at = strlen(m->others_players);
                     if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, key) || !strcmp(u->valuestring, m->switch_user) ||
-                        same_owner(u->string) || player_picked(m, u->valuestring))
+                        player_picked(m, u->valuestring))
                         continue;
                     snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
                     char owner[24];

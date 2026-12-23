@@ -93,7 +93,6 @@ static int finish_other(const char *token, const char *device_id, const char *ac
         jset_str(u, "username", username);
         jset_str(u, "user_id", user_id);
         jset_str(u, "romm_device_name", "");
-        config_share(account, ""); /* one of their own now */
         rc = config_save();
     }
     config_unlock();

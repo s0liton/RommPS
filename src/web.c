@@ -1189,12 +1189,11 @@ static void route(request *r) {
         send_json(fd, 200, users_people());
         return;
     }
-    if (is_post && (!strcmp(r->path, "/api/users/owner") || !strcmp(r->path, "/api/users/link") || !strcmp(r->path, "/api/users/unlink") ||
-                    !strcmp(r->path, "/api/users/players"))) { /* {"account", "with", "players"} (users.h) */
+    if (is_post && (!strcmp(r->path, "/api/users/owner") || !strcmp(r->path, "/api/users/unlink") ||
+                    !strcmp(r->path, "/api/users/players"))) { /* {"account", "players"} (users.h) */
         cJSON *j = body_json(r);
         const char *what = r->path + strlen("/api/users/"), *account = jget_str(j, "account", "");
         const int rc = !strcmp(what, "owner")    ? users_owner(account, err, sizeof err)
-                       : !strcmp(what, "link")   ? users_link(account, jget_str(j, "with", ""), err, sizeof err)
                        : !strcmp(what, "unlink") ? users_unlink(account, err, sizeof err)
                                                  : users_players(cJSON_GetObjectItemCaseSensitive(j, "players"), err, sizeof err);
         cJSON_Delete(j);

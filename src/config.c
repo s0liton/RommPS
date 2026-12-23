@@ -179,27 +179,6 @@ const char *config_player(const char *profile_id, const char *account) {
     return cJSON_IsString(p) ? p->valuestring : "";
 }
 
-const char *config_plays_as(const char *account) {
-    const cJSON *as = cJSON_GetObjectItemCaseSensitive(g_cfg.shares, account);
-    return cJSON_IsString(as) && as->valuestring[0] ? as->valuestring : account;
-}
-
-void config_share(const char *account, const char *with) {
-    cJSON_DeleteItemFromObjectCaseSensitive(g_cfg.shares, account);
-    if (!with[0]) return;
-    if (!g_cfg.shares) g_cfg.shares = cJSON_CreateObject();
-    cJSON_AddStringToObject(g_cfg.shares, account, with);
-}
-
-/* Nobody plays with that account's saves any more. */
-void config_unshare_all(const char *with) {
-    cJSON *s, *next;
-    for (s = g_cfg.shares ? g_cfg.shares->child : NULL; s; s = next) {
-        next = s->next;
-        if (cJSON_IsString(s) && !strcmp(s->valuestring, with)) cJSON_Delete(cJSON_DetachItemViaPointer(g_cfg.shares, s));
-    }
-}
-
 void config_forget_account(const char *account) {
     cJSON *u, *e;
     cJSON_ArrayForEach(u, g_cfg.users) {
@@ -209,8 +188,6 @@ void config_forget_account(const char *account) {
     if (u) cJSON_Delete(cJSON_DetachItemViaPointer(g_cfg.users, u));
     cJSON_ArrayForEach(e, g_cfg.players) cJSON_DeleteItemFromObjectCaseSensitive(e, account);
     cJSON_ArrayForEach(e, g_cfg.players_had) cJSON_DeleteItemFromObjectCaseSensitive(e, account);
-    config_share(account, "");
-    config_unshare_all(account);
 }
 
 int config_player_had(const char *profile_id, const char *account) {
@@ -334,8 +311,6 @@ int config_load(void) {
             get_str(j, "account_name", g_cfg.account_name, sizeof g_cfg.account_name);
             get_str(j, "first_account", g_cfg.first_account, sizeof g_cfg.first_account);
             get_int(j, "multi_user", &g_cfg.multi_user);
-            const cJSON *shares = cJSON_GetObjectItemCaseSensitive(j, "shares");
-            if (cJSON_IsObject(shares)) g_cfg.shares = cJSON_Duplicate(shares, 1);
             const cJSON *users = cJSON_GetObjectItemCaseSensitive(j, "users");
             if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
             const cJSON *players = cJSON_GetObjectItemCaseSensitive(j, "players");
@@ -383,7 +358,6 @@ cJSON *config_to_json(int include_secrets) {
         cJSON_AddBoolToObject(j, "multi_user", g_cfg.multi_user);
         if (g_cfg.players) cJSON_AddItemToObject(j, "players", cJSON_Duplicate(g_cfg.players, 1));
         if (g_cfg.players_had) cJSON_AddItemToObject(j, "players_had", cJSON_Duplicate(g_cfg.players_had, 1));
-        if (g_cfg.shares && g_cfg.shares->child) cJSON_AddItemToObject(j, "shares", cJSON_Duplicate(g_cfg.shares, 1));
     }
     if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));
     cJSON_AddBoolToObject(j, "tls_verify", g_cfg.tls_verify);

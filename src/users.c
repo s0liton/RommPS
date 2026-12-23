@@ -276,10 +276,6 @@ void users_tick(const char *title) {
     str_copy(g_seen, sizeof g_seen, rc > 0 ? id : "");
     str_copy(g_name, sizeof g_name, rc > 0 ? name : "");
     const int on = g_cfg.multi_user;
-    if (rc > 0 && strcmp(config_plays_as(id), id) != 0) {
-        str_copy(id, sizeof id, config_plays_as(id));
-        config_account_name(id, name, sizeof name);
-    }
     /* Paired before accounts were known: with only one here, it's theirs.
      * With more, only a person can say (users_owner). */
     const int linked = g_cfg.setup_complete && g_cfg.save_sync && (config_is_paired() || config_others_paired());
@@ -472,12 +468,10 @@ cJSON *users_people(void) {
     cJSON_AddStringToObject(j, "me", g_cfg.account);
     cJSON_AddBoolToObject(j, "all", !g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account));
     for (int i = 0; i < n; i++) {
-        const char *as = config_plays_as(who[i].id);
         cJSON *a = cJSON_CreateObject();
         cJSON_AddStringToObject(a, "id", who[i].id);
         cJSON_AddStringToObject(a, "name", who[i].name);
-        cJSON_AddStringToObject(a, "romm", romm_of(as));
-        cJSON_AddStringToObject(a, "shares", strcmp(as, who[i].id) != 0 ? as : "");
+        cJSON_AddStringToObject(a, "romm", romm_of(who[i].id));
         cJSON_AddBoolToObject(a, "playing", !strcmp(who[i].id, g_seen));
         cJSON_AddItemToArray(accounts, a);
     }
@@ -500,6 +494,9 @@ cJSON *users_people(void) {
         cJSON *e = cJSON_CreateObject();
         cJSON_AddStringToObject(e, "id", maps[i].profile_id);
         cJSON_AddStringToObject(e, "name", maps[i].profile_name);
+        cJSON_AddStringToObject(e, "system", !strcmp(maps[i].save_layout, "x360")     ? "Xbox 360"
+                                             : !strcmp(maps[i].save_layout, "nxslot") ? "Switch 2"
+                                                                                      : "Switch");
         cJSON_AddItemToObject(e, "players", players);
         cJSON_AddItemToArray(emus, e);
     }
@@ -681,53 +678,14 @@ int users_players(const cJSON *players, char *err, int en) {
     return rc;
 }
 
-int users_link(const char *account, const char *with, char *err, int en) {
-    plat_person who[PEOPLE];
-    const int n = people(who), at = person(who, n, account), to = with[0] ? person(who, n, with) : -1;
-    const cJSON *s;
-    int rc = -1, shared = 0;
-    if (busy(err, en)) return -1;
-    config_lock();
-    cJSON_ArrayForEach(s, g_cfg.shares) shared |= cJSON_IsString(s) && !strcmp(s->valuestring, account);
-    if (at < 0 || (with[0] && (to == at || to < 0 || !romm_of(with)[0])))
-        snprintf(err, (size_t)en, "The accounts changed. Look again");
-    else if (!g_cfg.account[0])
-        snprintf(err, (size_t)en, "Choose whose saves are here first");
-    else if (romm_of(account)[0])
-        snprintf(err, (size_t)en, "Unlink %s first", who[at].name[0] ? who[at].name : "that account");
-    else if (with[0] && shared)
-        snprintf(err, (size_t)en, "Someone else plays with those saves");
-    else {
-        char was[24];
-        str_copy(was, sizeof was, config_plays_as(account));
-        config_share(account, with);
-        /* A player it never played as is nobody's again. */
-        cJSON *players = cJSON_Duplicate(g_cfg.players, 1), *e;
-        cJSON_ArrayForEach(e, g_cfg.players)
-            if (with[0] && !config_player_had(e->string, account)) cJSON_DeleteItemFromObjectCaseSensitive(e, account);
-        rc = config_save();
-        if (rc) {
-            cJSON *t = g_cfg.players;
-            g_cfg.players = players;
-            players = t;
-            config_share(account, strcmp(was, account) != 0 ? was : "");
-            snprintf(err, (size_t)en, "could not save config");
-        }
-        cJSON_Delete(players);
-    }
-    config_unlock();
-    return rc;
-}
-
 /* An account that isn't playing: its link, its records and its saves here. In
  * that order: cut short, what's left is only files, and still theirs. */
 static int forget(const char *account, char *err, int en) {
-    cJSON *users, *players, *had, *shares;
+    cJSON *users, *players, *had;
     config_lock();
     users = cJSON_Duplicate(g_cfg.users, 1);
     players = cJSON_Duplicate(g_cfg.players, 1);
     had = cJSON_Duplicate(g_cfg.players_had, 1);
-    shares = cJSON_Duplicate(g_cfg.shares, 1);
     config_forget_account(account);
     const int rc = config_save();
     if (rc) {
@@ -736,7 +694,6 @@ static int forget(const char *account, char *err, int en) {
         BACK(g_cfg.users, users);
         BACK(g_cfg.players, players);
         BACK(g_cfg.players_had, had);
-        BACK(g_cfg.shares, shares);
 #undef BACK
         snprintf(err, (size_t)en, "could not save config");
     }
@@ -744,7 +701,6 @@ static int forget(const char *account, char *err, int en) {
     cJSON_Delete(users);
     cJSON_Delete(players);
     cJSON_Delete(had);
-    cJSON_Delete(shares);
     if (rc) return -1;
     state_lock();
     cJSON_DeleteItemFromObjectCaseSensitive(state_section("users"), account);
@@ -773,9 +729,6 @@ int users_unlink(const char *account, char *err, int en) {
         return rc;
     }
     /* The one playing: the saves are the emulators' and stay there. */
-    config_lock();
-    config_unshare_all(account);
-    config_unlock();
     pair_forget();
     return 0;
 }

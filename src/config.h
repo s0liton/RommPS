@@ -55,9 +55,6 @@ typedef struct {
     char account_name[64];
     char first_account[24]; /* who had this console before there were others (users.h) */
     int multi_user;         /* a second account has played here: each one's saves apart (users.h) */
-    /* Accounts that chose a RomM user another account has: {"<account>": "<that
-     * account>"}. They play with its saves. NULL or an object. */
-    cJSON *shares;
     cJSON *users; /* NULL or an array */
     /* Which of an emulator's own players is whose, as the setup was told:
      * {"<profile id>": {"<account>": "<player>"}}. NULL or an object. */
@@ -103,11 +100,6 @@ int config_user_taken(const char *user_id, char *name, size_t n);
 cJSON *config_parked(const char *account, const char *name);
 /* The player account picked in that emulator, "" for none. */
 const char *config_player(const char *profile_id, const char *account);
-/* The account whose saves and RomM user it plays with: its own, unless it
- * chose another's. */
-const char *config_plays_as(const char *account);
-void config_share(const char *account, const char *with); /* with "": its own again */
-void config_unshare_all(const char *with);
 /* Everything kept for an account that isn't playing. */
 void config_forget_account(const char *account);
 /* account has had its turn as the player it was given. */

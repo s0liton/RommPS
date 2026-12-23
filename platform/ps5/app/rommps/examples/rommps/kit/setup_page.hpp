@@ -170,7 +170,6 @@ class SetupPage
     struct Person
     {
         std::string id, name, romm; // romm: their RomM user, "" when not linked
-        std::string shares; // the account whose RomM user (and saves) it uses, "" for its own
     };
     struct Player
     {
@@ -178,7 +177,7 @@ class SetupPage
     };
     struct PlayerSet // an emulator with players of its own
     {
-        std::string id, name;
+        std::string id, name, system; // system: the console it plays, "Switch" or "Xbox 360"
         std::vector<Player> players;
         std::map<std::string, std::string> picks; // account -> player
     };
@@ -189,8 +188,7 @@ class SetupPage
     const Person *person(const std::string &id) const;
     std::string player_name(const PlayerSet &set, const std::string &account) const;
     std::string players_body() const; // what /api/users/players takes
-    // One account's choices, and what each is: "u<account>" the RomM user that one has,
-    // "n" another, "0" none, "x" unlink.
+    // One account's choices, and what each is: "n" link a RomM user, "x" unlink.
     std::vector<Row> romm_rows(const std::string &account, std::vector<std::string> *ids) const;
     void choose_romm(App &app, const std::string &account, const std::string &id);
     std::vector<Row> people_rows(const App &app, std::vector<std::string> *ids = nullptr) const;

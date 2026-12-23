@@ -53,7 +53,6 @@ account "1cca6f82 Ben"; start; seen 1cca6f82
 is "['ask']" True || fail "somebody must be asked"
 sleep 5; has ana && [[ ! -e "$T/data/users" ]] || fail "moved without knowing whose they are"
 [[ "$(code /api/users/owner '{"account":"1cca6f99"}')" == 409 ]] || fail "nobody here"
-[[ "$(code /api/users/link '{"account":"1cca6f82","with":""}')" == 409 ]] || fail "linked before it's known whose the saves are"
 post /api/users/owner '{"account":"1cca6f81"}' >/dev/null
 until_ok "Ben's turn didn't come" is "['account']" Ben
 [[ ! -e "$SAVE" && "$(status "d['paired']")" == False ]] || fail "Ben has what's Ana's"
@@ -65,23 +64,8 @@ until_ok "Ana's turn didn't come" is "['account']" Ana
 has ana || fail "Ana's save"
 [[ "$(status "d['username']")" == tester ]] || fail "Ana's pairing"
 
-echo "2. Ben picks Ana's RomM user: her saves are his too, and his own wait for him"
-post /api/users/link '{"account":"1cca6f82","with":"1cca6f81"}' >/dev/null
-[[ "$(code /api/users/link '{"account":"1cca6f83","with":"1cca6f82"}')" == 409 ]] || fail "Ben has no RomM user of his own to share"
-[[ "$(code /api/users/link '{"account":"1cca6f81","with":"1cca6f82"}')" == 409 ]] || fail "Ana is linked"
-account "1cca6f82 Ben"; seen 1cca6f82; sleep 5
-is "['account']" Ana && has ana || fail "Ben must play with Ana's: $(status "d['users']")"
-stop; start; seen 1cca6f82; sleep 5
-is "['account']" Ana && has ana || fail "forgotten at a restart"
-account "1cca6f83 Cid"
-until_ok "Cid's turn didn't come" is "['account']" Cid
-[[ ! -e "$SAVE" ]] || fail "Cid has somebody's save"
-account "1cca6f82 Ben"
-until_ok "Ben must have Ana's" is "['account']" Ana
-has ana || fail "Ben's save is Ana's"
-post /api/users/link '{"account":"1cca6f82","with":""}' >/dev/null
-until_ok "Ben has his own again" is "['account']" Ben
-has ben || fail "his own save: $(cat "$SAVE")"
+echo "2. there's no sharing: the old link route is gone"
+c=$(code /api/users/link '{"account":"1cca6f82","with":"1cca6f81"}'); [[ $c == 404 ]] || fail "accounts can't share a RomM user any more: $c"
 stop
 
 echo "3. one account, paired before accounts were known: it's theirs, and nobody is asked"

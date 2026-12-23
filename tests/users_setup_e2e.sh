@@ -91,9 +91,10 @@ start; seen 1cca6f81; pair
 is "['people']" 1 || fail "one account: $(status "d['users']")"
 printf '1cca6f81 Ana\n1cca6f82 Ben\n1cca6f83 \n' > "$T/data/accounts"
 is "['people']" 3 || fail "three accounts: $(status "d['users']")"
-[[ "$(people "[(a['name'],a['romm'],a['shares'],a['playing']) for a in d['accounts']]")" == "[('Ana', 'tester', '', True), ('Ben', '', '', False), ('', '', '', False)]" ]] || fail "$(people "d['accounts']")"
+[[ "$(people "[(a['name'],a['romm'],a['playing']) for a in d['accounts']]")" == "[('Ana', 'tester', True), ('Ben', '', False), ('', '', False)]" ]] || fail "$(people "d['accounts']")"
 [[ "$(people "sorted((e['name'],sorted((p['id'],p['name'],p['account']) for p in e['players'])) for e in d['emulators'])")" == \
   "[('Mariachii', [('0', 'Ana M', ''), ('1', 'Ben M', '')]), ('PX360', [('$XB', '', ''), ('$XA', '', '')]), ('ProsperoEden', [('$ANA', 'Ana P', ''), ('$BEN', 'Benny', '')])]" ]] || fail "$(people "d['emulators']")"
+[[ "$(people "sorted((e['name'],e['system']) for e in d['emulators'])")" == "[('Mariachii', 'Switch 2'), ('PX360', 'Xbox 360'), ('ProsperoEden', 'Switch')]" ]] || fail "each emulator's console: $(people "[(e['name'],e.get('system')) for e in d['emulators']]")"
 until_ok "Ana's Mariachii save didn't go up in its own slot" eval '[[ "$(romm 1)" == "autosave-mariachii $NX" ]]'
 
 echo "2. what can't be right is refused, whole"
@@ -102,7 +103,7 @@ echo "2. what can't be right is refused, whole"
 [[ "$(said /api/users/players '{"players":{"mariachii":{"1cca6f82":"3"}}}')" == *"players changed"* ]] || fail "a number nobody has"
 [[ "$(said /api/users/unlink '{"account":"1cca6f82"}')" == *"isn't linked"* ]] || fail "unlinking nobody"
 is "['on']" False || fail "a refusal changed something"
-grep -q '"players"\|"shares"\|"users"' "$T/data/config.json" && fail "a refusal left something"
+grep -q '"players"\|"users"' "$T/data/config.json" && fail "a refusal left something"
 
 echo "3. everyone's players, picked before anybody else ever played: nothing of Ana's moves"
 post /api/users/players '{"players":{"prosperoeden":{"1cca6f81":"'$ANA'","1cca6f82":"'$BEN'"},"px360":{"1cca6f81":"'$XA'","1cca6f82":"'$XB'"},"mariachii":{"1cca6f81":"0","1cca6f82":"1"}}}' >/dev/null

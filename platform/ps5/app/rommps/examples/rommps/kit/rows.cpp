@@ -186,6 +186,14 @@ void RowList::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const 
         const float y = bounds.y + static_cast<float>(i) * kRowHeight - scroll_.value;
         if (y + kRowHeight < bounds.y || y > bounds.y + bounds.h)
             continue;
+        if (row.kind == RowKind::header && row.big)
+        {
+            ui::text(list, fonts.semibold, plain_text(row.label.c_str()), bounds.x + 32, y + kRowHeight - 22, 34, look.text);
+            if (!row.value.empty())
+                ui::text(list, fonts.semibold, plain_text(row.value.c_str()), bounds.x + bounds.w - 32, y + kRowHeight - 22, 22, look.muted,
+                         hui::gfx::Align::right);
+            continue;
+        }
         if (row.kind == RowKind::header)
         {
             std::string caps = plain_text(row.label.c_str());

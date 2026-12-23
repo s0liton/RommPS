@@ -20,15 +20,12 @@ int users_owner(const char *account, char *err, int en);
 void users_paired(void);
 /* Every account here with its RomM user, and every emulator here with players
  * of its own:
- * {"me", "all", "accounts": [{"id", "name", "romm", "shares", "playing"}],
- *  "emulators": [{"id", "name", "players": [{"id", "name", "account", "away"}]}]}.
- * shares: the account whose RomM user and saves it plays with, "" for its
- * own. all: whoever plays (me) is the first account, and can give everyone
- * their player. */
+ * {"me", "all", "accounts": [{"id", "name", "romm", "playing"}],
+ *  "emulators": [{"id", "name", "system", "players": [{"id", "name", "account", "away"}]}]}.
+ * One account, one RomM user, one player in each emulator: nobody shares.
+ * all: whoever plays (me) is the first account, and can give everyone their
+ * player. An account's RomM user comes from pair_start_for(). */
 cJSON *users_people(void);
-/* account plays with the RomM user and saves of with, or with "" its own
- * again. Its own link comes from pair_start_for(). */
-int users_link(const char *account, const char *with, char *err, int en);
 /* Takes an account off the console: its link, its records, and the saves of
  * its that are put away. The one playing keeps the saves in the emulators. */
 int users_unlink(const char *account, char *err, int en);

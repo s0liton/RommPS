@@ -25,6 +25,8 @@ document.title = APP;
 <!--INCLUDE:ui/style.css-->
 .ppl { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; }
 .ppl > * { width: 48%; margin: 0; } .ppl > span:last-child { text-align: right; } .pplHead { opacity: .7; }
+.pplSec { margin-top: 26px; } .pplSec > h3 { display: flex; justify-content: space-between; align-items: baseline; font-size: 1.35em; margin: 0 0 6px; }
+.pplSec > h3 small { font-size: .65em; font-weight: 500; opacity: .6; }
 </style>
 </head>
 <body>
@@ -669,8 +671,10 @@ $("whoGo").onclick = function () {
   api("POST", "/api/users/owner", { account: $("whoSel").value }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
 };
 // The Users page: the console's users on the left, each one's RomM user on the
-// right. RomM won't tell a paired device who its users are, so the list has
-// those somebody here has linked, and a new one approves a code.
+// right, then one section per emulator with each person's own account in it.
+// One console account, one RomM user, one emulator account, nobody shares.
+// RomM won't tell a paired device who its users are, so linking one means
+// approving a code on RomM.
 var ppl = {};
 function pplName(p) { return p.name || "Account " + p.id; }
 function pplPlayerName(p) { return p.name || "Player " + p.id; }
@@ -702,59 +706,60 @@ function pplSuggest() {
     function same(a, b) { return a && b && a.toLowerCase() === b.toLowerCase(); }
     e.players.forEach(function (p) { if (pplPerson(p.account)) pick(p.account, p); });
     if (Object.keys(picks).length) return;
-    ppl.d.accounts.forEach(function (a) { if (!a.shares) e.players.forEach(function (p) { if (same(p.name, a.name) || same(p.name, a.romm)) pick(a.id, p); }); });
+    ppl.d.accounts.forEach(function (a) { e.players.forEach(function (p) { if (same(p.name, a.name) || same(p.name, a.romm)) pick(a.id, p); }); });
     if (e.players.length === 1 && ppl.d.me) pick(ppl.d.me, e.players[0]);
   });
 }
 function pplHead(left, right) { return '<div class="ppl pplHead"><span>' + esc(left) + "</span><span>" + esc(right) + "</span></div>"; }
 function pplDraw(err) {
-  var d = ppl.d, h = pplHead(HERE + " users", "RomM users"), known = d.accounts.filter(function (p) { return p.romm && !p.shares; });
+  var d = ppl.d, h = '<div class="pplSec">' + pplHead(HERE + " users", "RomM users");
   $("pplErr").textContent = err || "";
   $("pplText").textContent = d.accounts.length < 2 ? "Add more in the " + HERE + "'s Settings." : "";
   d.accounts.forEach(function (p) {
-    h += '<div class="ppl"><b>' + esc(pplName(p)) + "</b>" + (p.romm && !p.shares
-      ? "<span>" + esc(p.romm) + ' <button class="danger" data-unlink="' + esc(p.id) + '">Unlink</button></span>'
-      : '<select data-person="' + esc(p.id) + '" aria-label="' + esc(pplName(p)) + '">' + pplOptions([["", "None"]].concat(
-        known.map(function (k) { return [k.id, k.romm]; }), [["new", "Another RomM user"]]), ppl.link && ppl.link.id === p.id ? "new" : p.shares) + "</select>") + "</div>";
-    if (ppl.link && ppl.link.id === p.id)
+    var linking = ppl.link && ppl.link.id === p.id;
+    h += '<div class="ppl"><b>' + esc(pplName(p)) + "</b><span>" + (p.romm
+      ? esc(p.romm) + ' <button class="danger" data-unlink="' + esc(p.id) + '">Unlink</button>'
+      : linking ? "" : '<span class="muted">None</span> <button data-link="' + esc(p.id) + '">Link a RomM user</button>') + "</span></div>";
+    if (linking)
       h += "<p>Sign in to RomM as that user, open " + esc(ppl.link.url) + " and enter <b>" + esc(ppl.link.code) + '</b> <button data-cancel="1">Cancel</button></p>';
   });
+  h += "</div>";
   d.emulators.forEach(function (e) {
-    h += '<div style="height:18px"></div>' + pplHead(HERE + " users", e.name + " players");
+    h += '<div class="pplSec"><h3>' + esc(e.name) + " <small>" + esc(e.system || "") + "</small></h3>";
     d.accounts.forEach(function (p) {
-      if (p.shares || !(d.all || p.id === d.me)) return;
+      if (!(d.all || p.id === d.me)) return;
       var mine = ppl.picks[e.id][p.id], free = e.players.filter(function (x) {
         // One that's put away with its account is nobody else's to have.
         if (x.id.indexOf("@") >= 0 && x.account !== p.id) return false;
-        return !d.accounts.some(function (o) { return o.id !== p.id && !o.shares && ppl.picks[e.id][o.id] === x.id; });
+        return !d.accounts.some(function (o) { return o.id !== p.id && ppl.picks[e.id][o.id] === x.id; });
       });
       h += '<div class="ppl"><b>' + esc(pplName(p)) + '</b><select data-emu="' + esc(e.id) + '" data-account="' + esc(p.id) + '" aria-label="' + esc(pplName(p) + ", " + e.name) + '">' +
         pplOptions([["", "None"]].concat(free.map(function (x) { return [x.id, pplPlayerName(x)]; })), mine) + "</select></div>";
     });
+    h += "</div>";
   });
-  if (d.emulators.length) h += '<div class="row" style="margin-top:14px"><button class="primary" data-save="1">Save players</button></div>';
+  if (d.emulators.length) h += '<p class="muted" style="margin-top:14px">Each person gets their own account in every emulator. Nobody shares one.</p>' +
+    '<div class="row"><button class="primary" data-save="1">Save emulator accounts</button></div>';
   $("pplBody").innerHTML = h;
 }
 $("pplBody").onchange = function (ev) {
-  var t = ev.target, now = ppl, p;
-  if (t.dataset.emu) { ppl.picks[t.dataset.emu][t.dataset.account] = t.value; pplDraw(); return; }
-  if (!t.dataset.person) return;
-  p = pplPerson(t.dataset.person);
-  if (ppl.link) { ppl.link = null; api("POST", "/api/pair/cancel").then(poll, poll); }
-  t.disabled = true;
-  if (t.value !== "new") {
-    api("POST", "/api/users/link", { account: p.id, with: t.value }).then(function () { pplLoad(); poll(); }, function (e) { pplLoad(e.message); });
-    return;
-  }
-  api("POST", "/api/users/pair", { account: p.id, name: p.name }).then(function (r) {
-    if (ppl !== now) return;
-    ppl.link = { id: p.id, key: r.account, code: r.user_code, url: r.verification_url };
-    pplDraw(); poll();
-  }).catch(function (e) { pplDraw(e.message); });
+  var t = ev.target;
+  if (t.dataset.emu) { ppl.picks[t.dataset.emu][t.dataset.account] = t.value; pplDraw(); }
 };
 $("pplBody").onclick = function (ev) {
-  var b = ev.target.closest("button"), p, players = {}; if (!b) return;
+  var b = ev.target.closest("button"), p, players = {}, now = ppl; if (!b) return;
   if (b.dataset.cancel) { ppl.link = null; api("POST", "/api/pair/cancel").then(poll, poll); pplDraw(); return; }
+  if (b.dataset.link) {
+    p = pplPerson(b.dataset.link);
+    if (ppl.link) api("POST", "/api/pair/cancel").then(poll, poll);
+    b.disabled = true;
+    api("POST", "/api/users/pair", { account: p.id, name: p.name }).then(function (r) {
+      if (ppl !== now) return;
+      ppl.link = { id: p.id, key: r.account, code: r.user_code, url: r.verification_url };
+      pplDraw(); poll();
+    }).catch(function (e) { pplDraw(e.message); });
+    return;
+  }
   if (b.dataset.unlink) {
     p = pplPerson(b.dataset.unlink);
     if (!confirm("Unlink " + p.romm + " from " + pplName(p) + "? " + (p.id === ppl.d.me ? "The saves in the emulators stay."
@@ -766,7 +771,7 @@ $("pplBody").onclick = function (ev) {
   if (!b.dataset.save) return;
   ppl.d.emulators.forEach(function (e) {
     players[e.id] = {};
-    ppl.d.accounts.forEach(function (a) { if (ppl.picks[e.id][a.id] && !a.shares && (ppl.d.all || a.id === ppl.d.me)) players[e.id][a.id] = ppl.picks[e.id][a.id]; });
+    ppl.d.accounts.forEach(function (a) { if (ppl.picks[e.id][a.id] && (ppl.d.all || a.id === ppl.d.me)) players[e.id][a.id] = ppl.picks[e.id][a.id]; });
   });
   b.disabled = true;
   api("POST", "/api/users/players", { players: players }).then(function () { toast("Saved"); pplLoad(); }, function (e) { b.disabled = false; $("pplErr").textContent = e.message; });
