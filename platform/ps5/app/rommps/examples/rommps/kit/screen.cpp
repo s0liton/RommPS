@@ -38,6 +38,7 @@
 #include "ui/motion.hpp"
 
 #include <algorithm>
+#include <strings.h>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -302,12 +303,20 @@ class RommPS final : public app::Concept
             queue_scroll_.target = static_cast<float>(std::clamp(queue_row_ - 5, 0, std::max(0, qcount - 6)));
         queue_scroll_.update(dt, 14.0f);
 
-        installed_position_.target = static_cast<float>(installed_row_);
+        shelve();
+        const float at = shelf_.empty() ? 0.0f : shelf_[static_cast<std::size_t>(std::clamp(installed_row_, 0, static_cast<int>(shelf_.size()) - 1))].y;
+        installed_position_.target = at;
         installed_position_.update(dt, 20.0f);
-        const int icount = static_cast<int>(app_.installed().size());
         if (!installed_free_)
-            installed_scroll_.target = static_cast<float>(std::clamp(installed_row_ - 5, 0, std::max(0, icount - 6)));
+        {
+            // Only as far as the focus needs, its console's name in view when it's the first.
+            const float up = at - (installed_row_ == 0 || first_of_console(installed_row_) ? kHeadH : 0.0f);
+            installed_scroll_.target = std::clamp(std::clamp(installed_scroll_.target, at + 1.0f - kListRows, up), 0.0f,
+                                                  std::max(0.0f, shelf_h_ - kListRows));
+        }
         installed_scroll_.update(dt, 14.0f);
+        const rommps::Game *on = downloaded_game();
+        shelf_id_ = on ? on->id : 0;
     }
 
     void draw(app::Frame &frame) const override
@@ -396,12 +405,73 @@ class RommPS final : public app::Concept
         return tab_ == kLibrary && !sheet_open_ ? library_.focused(app_) : nullptr;
     }
 
+    // ---------------------------------------------------------------- the Downloads tab's order
+
+    struct Shelved
+    {
+        int index = 0; // in the app's installed()
+        std::string console;
+        int of = 0;     // the console's games
+        float y = 0.0f; // from the list's top, in rows
+    };
+
+    const rommps::Game *shelf_game(const Shelved &s) const
+    {
+        const auto &games = app_.installed();
+        return s.index < static_cast<int>(games.size()) ? &games[static_cast<std::size_t>(s.index)] : nullptr;
+    }
+
+    bool first_of_console(int row) const
+    {
+        const auto i = static_cast<std::size_t>(row);
+        return row == 0 || shelf_[i].console != shelf_[i - 1].console;
+    }
+
+    // The games by console, each by name. Made again only when they change.
+    void shelve()
+    {
+        const auto &games = app_.installed();
+        double sum = static_cast<double>(app_.platforms().size());
+        for (const rommps::Game &g : games)
+            sum = std::fmod(sum * 31.0 + g.id, 1e12);
+        if (sum == shelf_of_)
+            return;
+        shelf_of_ = sum;
+        const int focus = shelf_id_; // the game it's on keeps the focus, wherever it goes
+        shelf_.clear();
+        for (std::size_t i = 0; i < games.size(); ++i)
+        {
+            const rommps::Platform *p = app_.platform_by_id(games[i].platform_id);
+            shelf_.push_back({static_cast<int>(i), p ? p->name : "Other"});
+        }
+        std::sort(shelf_.begin(), shelf_.end(), [&games](const Shelved &a, const Shelved &b) {
+            if (a.console != b.console)
+                return a.console < b.console;
+            const int c = strcasecmp(games[static_cast<std::size_t>(a.index)].name.c_str(), games[static_cast<std::size_t>(b.index)].name.c_str());
+            return c ? c < 0 : a.index < b.index;
+        });
+        shelf_h_ = 0.0f;
+        for (std::size_t i = 0, from = 0; i < shelf_.size(); ++i)
+        {
+            if (first_of_console(static_cast<int>(i)))
+            {
+                shelf_h_ += kHeadH;
+                from = i;
+            }
+            shelf_[i].y = shelf_h_;
+            shelf_h_ += 1.0f;
+            for (std::size_t k = from; k <= i; ++k)
+                shelf_[k].of = static_cast<int>(i - from) + 1;
+            if (focus && games[static_cast<std::size_t>(shelf_[i].index)].id == focus)
+                installed_row_ = static_cast<int>(i);
+        }
+    }
+
     // The game the Downloads list's focus is on (nullptr when there is none).
     const rommps::Game *downloaded_game() const
     {
-        const auto &games = app_.installed();
-        return installed_row_ >= 0 && installed_row_ < static_cast<int>(games.size())
-                   ? &games[static_cast<std::size_t>(installed_row_)]
+        return installed_row_ >= 0 && installed_row_ < static_cast<int>(shelf_.size())
+                   ? shelf_game(shelf_[static_cast<std::size_t>(installed_row_)])
                    : nullptr;
     }
 
@@ -1189,10 +1259,57 @@ class RommPS final : public app::Concept
     void update_downloads(const InputFrame &pad, float dt, app::Feedback &feedback)
     {
         InputFrame input = pad;
-        const int count = static_cast<int>(app_.installed().size());
+        shelve();
+        const int count = static_cast<int>(shelf_.size());
         // The list can get shorter at any tick (a game removed on its sheet).
         installed_row_ = std::clamp(installed_row_, 0, std::max(0, count - 1));
-        input = touch_list(input, &installed_row_, installed_scroll_, installed_free_, count, feedback);
+        const touch::Touch t = touch::take(&installed_row_);
+        if (touch::scroll(installed_scroll_, t, kListRowH, shelf_h_ - kListRows))
+            installed_free_ = true;
+        if (t.index >= 0 && t.index < count)
+        {
+            installed_row_ = t.index;
+            installed_free_ = false;
+            input = touch::with(input, t);
+        }
+        else if (installed_free_ && input.nav != Direction::none && count > 0)
+        {
+            // Back on the pad: from the last row in view.
+            installed_free_ = false;
+            installed_row_ = 0;
+            while (installed_row_ + 1 < count &&
+                   shelf_[static_cast<std::size_t>(installed_row_ + 1)].y + 1.0f <= installed_scroll_.value + kListRows)
+                ++installed_row_;
+            feedback.play(audio::Cue::focus);
+            input.nav = Direction::none;
+        }
+        // Left and right go from console to console.
+        if ((input.nav == Direction::left || input.nav == Direction::right) && count > 0)
+        {
+            int next = installed_row_;
+            if (input.nav == Direction::right)
+            {
+                do
+                    ++next;
+                while (next < count && !first_of_console(next));
+            }
+            else
+            {
+                while (next > 0 && !first_of_console(next))
+                    --next;
+                if (next == installed_row_ && next > 0)
+                    do
+                        --next;
+                    while (next > 0 && !first_of_console(next));
+            }
+            if (next != installed_row_ && next < count)
+            {
+                installed_row_ = next;
+                feedback.play(audio::Cue::focus);
+            }
+            else if (!input.nav_repeat)
+                refuse(feedback, 0.0f);
+        }
         if ((input.nav == Direction::up || input.nav == Direction::down) && count > 0)
         {
             const int next = std::clamp(installed_row_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
@@ -1213,7 +1330,7 @@ class RommPS final : public app::Concept
 
     // ---------------------------------------------------------------- touch
 
-    // Downloads' and Queue's lists (six rows in view, kListRowH apart): a row
+    // The Queue's list (six rows in view, kListRowH apart): a row
     // tapped takes the focus and Cross; a drag scrolls the list, and Up or
     // Down then picks up from the bottom row in view, where the focus sits
     // when the pad scrolls them.
@@ -1246,6 +1363,8 @@ class RommPS final : public app::Concept
     {
         touch::zone(list, {0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, owner, 0);
         touch::zone(list, box, nullptr, -1, touch::kButton);
+    static constexpr float kListRows = 6.0f; // in view
+    static constexpr float kHeadH = 0.62f;   // a console's name in Downloads, in rows
     }
 
     // ---------------------------------------------------------------- drawing
@@ -1586,45 +1705,54 @@ class RommPS final : public app::Concept
     {
         const ui::Fonts &fonts = context_.fonts;
         const rommps::Look &L = look();
-        const auto &games = app_.installed();
         const float in = tween::stagger(tab_age_, 1, 0.08f, 0.6f);
         list.push_opacity(in);
         ui::text(list, fonts.display, "Downloads", kMargin, 240, 64, L.text);
         // Top right: how many games this console keeps.
-        if (!games.empty())
+        if (!shelf_.empty())
         {
             char count[48];
-            std::snprintf(count, sizeof count, games.size() == 1 ? "1 game" : "%d games",
-                          static_cast<int>(games.size()));
+            std::snprintf(count, sizeof count, shelf_.size() == 1 ? "1 game" : "%d games",
+                          static_cast<int>(shelf_.size()));
             ui::text(list, fonts.regular, count, 1824, 240, 24, L.muted, gfx::Align::right);
         }
-        if (games.empty())
+        if (shelf_.empty())
         {
             ui::text(list, fonts.regular, "Nothing on this " ROMM_HERE " yet.", kMargin, 310, 28, L.muted);
             list.pop_opacity();
             return;
         }
-        constexpr float kRowH = 110.0f;
+        constexpr float kRowH = kListRowH;
         const float top = 300.0f;
         const float scroll = installed_scroll_.value;
-        // One row past the band on each side, hidden by the clip below.
-        const int first = std::max(0, static_cast<int>(std::floor(scroll)) - 1);
+        list.push_clip({0, top, kScreenW, kListRows * kRowH});
         list.rounded_rect(
             {kMargin - 24, top + (installed_position_.value - scroll) * kRowH, 1776, kRowH - 14}, 26,
             L.text.with_alpha(0.1f));
-        list.push_clip({0, top, kScreenW, 6 * kRowH});
-        touch::zone(list, {0, top, kScreenW, 6 * kRowH}, &installed_row_, -1);
-        for (int i = first; i < static_cast<int>(games.size()) && i < first + 9; ++i)
+        touch::zone(list, {0, top, kScreenW, kListRows * kRowH}, &installed_row_, -1);
+        for (int i = 0; i < static_cast<int>(shelf_.size()); ++i)
         {
-            const rommps::Game &g = games[static_cast<std::size_t>(i)];
-            const float y = top + (static_cast<float>(i) - scroll) * kRowH;
+            const Shelved &row = shelf_[static_cast<std::size_t>(i)];
+            const rommps::Game *game = shelf_game(row);
+            // (one past the band on each side, hidden by the clip)
+            if (!game || row.y < scroll - 1.0f)
+                continue;
+            if (row.y - kHeadH > scroll + kListRows)
+                break;
+            const rommps::Game &g = *game;
+            const float y = top + (row.y - scroll) * kRowH;
+            if (first_of_console(i))
+            {
+                const float hy = y - kHeadH * kRowH + 44;
+                const float w = ui::text(list, fonts.semibold, ui::upper(row.console), kMargin, hy, 20, L.accent, gfx::Align::left, 3.0f);
+                ui::text(list, fonts.regular, std::to_string(row.of), kMargin + w + 18, hy, 20, L.muted);
+            }
             touch::zone(list, {kMargin - 24, y, 1776, kRowH - 14}, &installed_row_, i);
             const Rect thumb{kMargin, y + 8, 66, 88};
             rommps::draw_cover(list, fonts, L, app_, &g, thumb, 1.0f, 10, false);
             ui::text(list, fonts.semibold, context_.fonts.semibold.font->fit(g.name, 28, 1160), kMargin + 96, y + 42,
                      28, L.text);
-            const rommps::Platform *p = app_.platform_by_id(g.platform_id);
-            std::string meta = (p ? p->name + "  \xC2\xB7  " : std::string()) + rommps::human_size(g.size);
+            std::string meta = rommps::human_size(g.size);
             if (!g.addon.empty()) // an update or DLC whose game isn't here, not a game of its own
                 meta = std::string(g.addon == "dlc" ? "DLC" : "Update") + "  \xC2\xB7  " + meta;
             Color meta_colour = L.muted;
@@ -1632,7 +1760,7 @@ class RommPS final : public app::Concept
             {
                 char pct[16];
                 std::snprintf(pct, sizeof pct, "%d%%", static_cast<int>(d->progress() * 100.0f));
-                meta = (p ? p->name + "  \xC2\xB7  " : std::string()) + "Downloading " + pct;
+                meta = std::string("Downloading ") + pct;
                 meta_colour = L.text;
             }
             ui::text(list, fonts.regular, context_.fonts.regular.font->fit(meta, 22, 1200), kMargin + 96, y + 80, 22,
@@ -2040,7 +2168,11 @@ class RommPS final : public app::Concept
     tween::Spring queue_position_;
     tween::Spring queue_scroll_; // the window's first row, eased
     bool queue_free_ = false;    // scrolled by touch, away from the focus
-    int installed_row_ = 0;    // the Downloads list's focus
+    std::vector<Shelved> shelf_; // the Downloads tab: this console's games, by console and name
+    double shelf_of_ = -1;       // what it was made from
+    float shelf_h_ = 0.0f;       // its height, in rows
+    int shelf_id_ = 0;           // the game under the focus
+    int installed_row_ = 0;    // the Downloads list's focus, in shelf_
     tween::Spring installed_position_;
     tween::Spring installed_scroll_;
     bool installed_free_ = false; // scrolled by touch, away from the focus

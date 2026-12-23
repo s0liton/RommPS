@@ -1594,11 +1594,9 @@ function loadDownloads() {
 
 // The games on this console (/api/installed).
 function installedRow(g) {
-  var p = (state.platforms || []).filter(function (x) { return x.id == g.platform_id; })[0];
   var cover = g.cover ? '<img class="instCover" alt="" loading="lazy" src="' + coverUrl(g) + '" onerror="this.style.visibility=\'hidden\'">' : "";
   return '<div class="dl-item installed-item"><div class="row">' + cover +
-    '<div style="flex:1"><div>' + (p && p.name ? pill(p.name, "off") : "") + "</div>" +
-    '<div class="t"><b>' + esc(g.name) + "</b></div>" +
+    '<div style="flex:1"><div class="t"><b>' + esc(g.name) + "</b></div>" +
     '<div class="meta">' + fmtSize(g.size) + " · played " + ago(g.played) + "</div></div>" +
     '<button class="small" data-del="' + g.id + '">Delete</button></div></div>';
 }
@@ -1613,7 +1611,17 @@ function loadInstalled() {
   }).then(function (list) {
     state.installed = list;
     $("instCount").textContent = list.length ? (list.length + (list.length === 1 ? " game" : " games")) : "";
-    $("instList").innerHTML = list.map(installedRow).join("") ||
+// This console's games by console, each by name.
+function byConsole(list) {
+  var names = {}, groups = {};
+  (state.platforms || []).forEach(function (p) { names[p.id] = p.name; });
+  list.forEach(function (g) { var n = names[g.platform_id] || "Other"; (groups[n] = groups[n] || []).push(g); });
+  return Object.keys(groups).sort().map(function (n) {
+    var games = groups[n].sort(function (a, b) { return a.name.localeCompare(b.name); });
+    return "<h3>" + esc(n) + ' <span class="muted">' + games.length + "</span></h3>" + games.map(installedRow).join("");
+  }).join("");
+}
+    $("instList").innerHTML = byConsole(list) ||
       '<p class="muted">Nothing on this ' + esc(HERE) + " yet. Games you download from your library land here.</p>";
   }).catch(function (e) { $("instList").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
 }
@@ -1658,6 +1666,7 @@ function loadSettings() {
         : m.save_layout ? pill(layouts[m.save_layout] || m.save_layout, "ok") + "<br><small class=muted>synced as one " + (m.save_layout === "ps2" ? "card" : "zip") + " per game</small>"
         : "<code>" + esc(m.save_dir) + "</code>";
       return "<tr><td>" + esc(m.platforms.split(",")[0]) + "<br><small class=muted>" + esc(m.emulator) + "</small></td><td><code>" + esc(m.rom_dir) + "</code></td><td class=syncCol>" + saves +
+    timesShow("times", timesOf(c));
         "</td><td class=syncCol>" + (m.state_dir ? "<code>" + esc(m.state_dir) + "</code>" : "") + "</td><td><code>" + esc(m.bios_dir) + "</code></td></tr>";
     }).join("");
     var ps2 = list.filter(function (m) { return m.save_layout === "ps2"; })[0] || list.filter(function (m) { return m.emulator === "pcsx2"; })[0];
@@ -1666,7 +1675,6 @@ function loadSettings() {
 }
 // ui/themes/<id>.css; the server puts the saved one on <html> (data-theme).
 var THEMES = [{ id: "classic", name: "Classic" }, { id: "acrylic", name: "Acrylic (frosted glass)" }];
-    timesShow("times", timesOf(c));
 $("themeSel").onchange = function () {
   var id = this.value;
   document.documentElement.setAttribute("data-theme", id);
@@ -1754,6 +1762,7 @@ function updBusy(u) { return ["checking", "downloading", "waiting", "installing"
 function renderUpdate(u) {
   state.update = u;
   var busy = updBusy(u), h = "<p>This is version <b>" + esc(u.current) + "</b>." + (u.checked_at ? ' <small class="muted">Checked ' + ago(u.checked_at) + "</small>" : "") + "</p>";
+  timesInto(form, $("times").value);
   $("updCheck").disabled = busy;
   if (u.pending) h += '<p class="ok">Version ' + esc(u.pending) + " is installed and starts with the next jailbreak.</p>";
   if (u.state === "checking") h += '<p class="muted">Checking GitHub</p>';
@@ -1762,7 +1771,6 @@ function renderUpdate(u) {
     h += "<p>" + esc(u.message || u.state) + (u.state === "downloading" && u.total ? " (" + pct + "%)" : "") + "</p>";
     if (u.state === "downloading") h += '<div class="bar"><i style="width:' + pct + '%"></i></div>';
   } else if (u.available && u.self_update === false) {
-  timesInto(form, $("times").value);
     h += '<p class="ok">' + esc(APP) + " " + esc(u.latest) + " is available. Update it from " + esc(STORE) + ".</p>";
   } else if (u.available) {
     h += '<p class="ok">Version ' + esc(u.latest) + " is available.</p>";
@@ -1829,28 +1837,28 @@ each("[data-collapse]", function (card) {
   var open = false; try { open = !!localStorage.getItem(key); } catch (e) {}
   set(open);
   btn.onclick = function () { set(card.classList.contains("collapsed")); };
+function pairWith(url) {
+  $("moveErr").textContent = "";
+  api("POST", "/api/pair/start", { server_url: url }).then(function () { state.pairAgain = true; poll(); }).catch(function (e) { $("moveErr").textContent = e.message; });
+}
 });
+  var url = $("moveSrv").value;
+  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
 
 function loadLog() { api("GET", "/api/log").then(function (t) { var pre = $("logText"); pre.textContent = t; pre.scrollTop = pre.scrollHeight; }); }
 $("refreshLog").onclick = loadLog;
 $("diagBtn").onclick = function () { location.href = "/api/diagnostics"; };
 
 // Controller and arrow-key navigation
+$("again").onclick = function () { pairWith(state.status.server_url); };
 function focusables() {
-function pairWith(url) {
-  $("moveErr").textContent = "";
-  api("POST", "/api/pair/start", { server_url: url }).then(function () { state.pairAgain = true; poll(); }).catch(function (e) { $("moveErr").textContent = e.message; });
-}
   return Array.prototype.filter.call(document.querySelectorAll("button, input, select, textarea, summary"), function (el) { return el.offsetParent !== null && !el.disabled; });
-  var url = $("moveSrv").value;
-  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
 }
 function moveFocus(dx, dy) {
   var list = focusables(), cur = document.activeElement;
   if (list.indexOf(cur) < 0) { if (list[0]) list[0].focus(); return; }
   var r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, best = null, bestD = 1e9;
   list.forEach(function (el) {
-$("again").onclick = function () { pairWith(state.status.server_url); };
     if (el === cur) return;
     var b = el.getBoundingClientRect(), ddx = b.left + b.width / 2 - cx, ddy = b.top + b.height / 2 - cy;
     if ((dx && Math.sign(ddx) !== dx) || (dy && Math.sign(ddy) !== dy)) return;
