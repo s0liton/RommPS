@@ -1,0 +1,154 @@
+/* Which files change hands with the console's account (savelist.c): every
+ * layout's saves, and never a BIOS, a game or another player's folder.
+ *   make build/host/savelist_test */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "config.h"
+#include "profiles.h"
+#include "savelist.h"
+#include "state.h"
+#include "util.h"
+
+static char g_dir[64];
+const char *plat_data_dir(void) { return g_dir; }
+config_t g_cfg;
+void config_lock(void) {}
+void config_unlock(void) {}
+
+/* {what's on the disk, whether it moves: with the folder it moves in} */
+static const struct { const char *file, *moves; } files[] = {
+    {"ra/saves/Snes9x/Zelda.srm", "ra/saves/Snes9x/Zelda.srm"},
+    {"ra/saves/Snes9x/readme.txt", NULL},
+    {"ra/states/Snes9x/Zelda.state1", "ra/states/Snes9x/Zelda.state1"},
+    {"ra/states/Snes9x/Zelda.state1.png", "ra/states/Snes9x/Zelda.state1.png"},
+    {"ra/saves/PPSSPP/PSP/SAVEDATA/ULUS1/DATA.BIN", "ra/saves/PPSSPP/PSP/SAVEDATA/ULUS1"},
+    {"ra/saves/PPSSPP/PSP/GAME/HB/EBOOT.PBP", NULL},
+    {"ra/system/PPSSPP/PSP/SAVEDATA/ULUS2/DATA.BIN", "ra/system/PPSSPP/PSP/SAVEDATA/ULUS2"},
+    {"dc/data/dc_boot.bin", NULL},
+    {"dc/data/dc_flash.bin", NULL},
+    {"dc/data/vmu_save_A1.bin", "dc/data/vmu_save_A1.bin"},
+    {"dc/data/MK-51000.A1.bin", "dc/data/MK-51000.A1.bin"},
+    {"gc/User/GC/USA/IPL.bin", NULL},
+    {"gc/User/GC/USA/Card A/01-GALE-x.gci", "gc/User/GC/USA/Card A/01-GALE-x.gci"},
+    {"gc/User/GC/MemoryCardA.USA.raw", "gc/User/GC/MemoryCardA.USA.raw"},
+    {"gc/states/GALE01/1.state", "gc/states/GALE01/1.state"},
+    {"gc/User/Wii/title/00010000/52534245/data/save.bin", "gc/User/Wii/title/00010000/52534245/data"},
+    {"gc/User/Wii/title/00010001/57414c45/content/00.app", NULL},
+    {"gc/User/Wii/title/00010001/57414c45/data/save.bin", "gc/User/Wii/title/00010001/57414c45/data"},
+    {"cemu/title/00040000/00033500/data/00000001/main", "cemu/title/00040000/00033500/data"},
+    {"cemu/title/00040000/00033500/content/00.app", NULL},
+    {"cemu/save/00050000/101c9400/user/80000001/a.sav", "cemu/save/00050000/101c9400/user"},
+    {"cemu/save/00050000/101c9400/meta/meta.xml", NULL},
+    {"xb/hdd/Partition1/UDATA/4d530004/s/a.bin", "xb/hdd/Partition1/UDATA/4d530004"},
+    {"xb/hdd/Partition1/TDATA/4d530004/a.bin", "xb/hdd/Partition1/TDATA/4d530004"},
+    {"xb/hdd/Partition1/Dashboard/xbox.xbe", NULL},
+    {"xb/hdd/Partition2/xboxdash.xbe", NULL},
+    {"ps2/memcards/Mcd001.ps2", "ps2/memcards/Mcd001.ps2"},
+    {"ps2/memcards/Tekken 5.ps2/_pcsx2_superblock", "ps2/memcards/Tekken 5.ps2"},
+    {"ps2/memcards/notes.txt", NULL},
+    {"n64/saves/Mario.eep", "n64/saves/Mario.eep"},
+    {"n64/saves/mupen.cfg", NULL},
+    {"ps1/saves/SCUS-94194_1.mcd", "ps1/saves/SCUS-94194_1.mcd"},
+    {"ps1/states/SCUS-94194.resume", "ps1/states/SCUS-94194.resume"},
+    {"saturn/backup.bin", "saturn/backup.bin"},
+    {"saturn/bios.bin", NULL},
+    {"eden/save/0000/USER1/0100/a.bin", NULL},   /* its own players */
+    {"eden/save/0000/USER1/0100/b.srm", NULL},   /* even one that was synced */
+    {"elsewhere/Zelda.srm", "elsewhere/Zelda.srm"}, /* a game's own settings put it there */
+};
+#define FILES (sizeof files / sizeof files[0])
+
+typedef struct { const char *root, *layout, *save, *state, *exts, *sexts, *bundles, *cards; int users; } emu;
+static const emu emus[] = {
+    {"ra", "", "saves", "states", ".srm,.sav,.rtc", ".state*", "", "", USERS_MOVE},
+    {"ra", "psp", "saves", "", ".srm", "", "", "", USERS_MOVE}, /* the layout's own folders */
+    {"dc", "", "data", "", ".bin", "", "", "", USERS_MOVE},
+    {"gc", "gci", "", "states/{game_id}", "", ".state", "{root}/User/GC", "", USERS_MOVE},
+    {"gc", "wii", "", "", "", "", "{root}/User/Wii", "", USERS_MOVE},
+    {"cemu", "3ds", "", "", "", "", "{root}/title", "", USERS_MOVE},
+    {"cemu", "wiiu", "", "", "", "", "{root}/save", "", USERS_MOVE},
+    {"xb", "xbox", "", "", "", "", "{root}/hdd", "", USERS_MOVE},
+    {"ps2", "ps2", "", "", "", "", "", "memcards/Mcd001.ps2", USERS_MOVE},
+    {"n64", "", "none", "", ".srm", "", "", "", USERS_MOVE},
+    {"ps1", "", "saves", "states", ".mcd", ".state*", "", "", USERS_MOVE},
+    {"saturn", "", "", "", "", "", "", "backup.bin", USERS_MOVE},
+    {"eden", "switch", "save", "", ".srm", "", "{root}/save/0000/USER1", "", USERS_OWN},
+};
+#define EMUS (sizeof emus / sizeof emus[0])
+
+static void in_root(char *out, size_t n, const char *root, const char *rel) {
+    if (rel[0]) snprintf(out, n, "%s/%s", root, rel);
+}
+int profiles_expand(const cJSON *p, profile_map **out) {
+    (void)p;
+    profile_map *m = calloc(EMUS, sizeof *m);
+    for (size_t i = 0; i < EMUS; i++) {
+        const emu *e = &emus[i];
+        snprintf(m[i].root, sizeof m[i].root, "%s/%s", g_dir, e->root);
+        str_copy(m[i].save_layout, sizeof m[i].save_layout, e->layout);
+        in_root(m[i].save_dir, sizeof m[i].save_dir, m[i].root, e->save);
+        in_root(m[i].state_dir, sizeof m[i].state_dir, m[i].root, e->state);
+        in_root(m[i].bios_dir, sizeof m[i].bios_dir, m[i].root, "system");
+        in_root(m[i].memcards, sizeof m[i].memcards, m[i].root, e->cards);
+        str_copy(m[i].save_exts, sizeof m[i].save_exts, e->exts);
+        str_copy(m[i].state_exts, sizeof m[i].state_exts, e->sexts);
+        str_copy(m[i].bundle_dirs, sizeof m[i].bundle_dirs, e->bundles);
+        if (!strcmp(e->root, "ps2")) snprintf(m[i].pc_dirs, sizeof m[i].pc_dirs, "%s/memcards", m[i].root);
+        if (!strcmp(e->root, "n64")) snprintf(m[i].n64_split_dir, sizeof m[i].n64_split_dir, "%s/saves", m[i].root);
+        m[i].users = e->users;
+    }
+    *out = m;
+    return (int)EMUS;
+}
+void profiles_free(profile_map *m) { free(m); }
+void profile_card_dir(const profile_map *m, char *out, size_t n) { str_copy(out, n, m->pc_dirs); }
+const char *profile_bundle_defaults(const char *layout) {
+    return strcmp(layout, "psp") ? "" : "{save_path}/PSP/SAVEDATA,{save_root}/PPSSPP/PSP/SAVEDATA,{bios}/PPSSPP/PSP/SAVEDATA";
+}
+
+int main(void) {
+    int failures = 0, want = 0;
+    char p[PATH_MAX_LEN], **list = NULL;
+    snprintf(g_dir, sizeof g_dir, "/tmp/romm-savelist-test-%d", (int)getpid());
+    for (size_t i = 0; i < FILES; i++) {
+        path_join(p, sizeof p, g_dir, files[i].file);
+        if (write_file_atomic(p, "x", 1)) return 1;
+    }
+    state_load();
+    state_lock();
+    const char *synced[] = {"elsewhere/Zelda.srm", "eden/save/0000/USER1/0100/b.srm", "ra/saves/Gone.srm"};
+    for (int i = 0; i < 3; i++) {
+        path_join(p, sizeof p, g_dir, synced[i]);
+        state_entry_ensure("saves", p);
+    }
+    state_entry_ensure("saves", "/x/SAVEDATA#ULUS1");
+    state_unlock();
+    const int n = savelist(&list);
+    for (size_t i = 0; i < FILES; i++) {
+        path_join(p, sizeof p, g_dir, files[i].moves ? files[i].moves : files[i].file);
+        int hits = 0;
+        for (int k = 0; k < n; k++) {
+            const size_t l = strlen(list[k]);
+            /* What stays must not go with a folder that moves, either. */
+            hits += files[i].moves ? !strcmp(list[k], p) : !strncmp(p, list[k], l) && (!p[l] || p[l] == '/');
+        }
+        if (hits != (files[i].moves != NULL)) {
+            fprintf(stderr, "%s: %d, should %s\n", files[i].file, hits, files[i].moves ? "move once" : "stay");
+            failures++;
+        }
+        want += files[i].moves != NULL;
+    }
+    if (n != want) {
+        fprintf(stderr, "%d listed, %d should be\n", n, want);
+        for (int k = 0; k < n; k++) fprintf(stderr, "  %s\n", list[k]);
+        failures++;
+    }
+    savelist_free(list, n);
+    remove_tree(g_dir);
+    if (failures) fprintf(stderr, "%d failed\n", failures);
+    else printf("savelist_test: ok (%d of %d files move)\n", want, (int)FILES);
+    return failures != 0;
+}

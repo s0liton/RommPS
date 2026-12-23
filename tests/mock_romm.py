@@ -119,6 +119,10 @@ DB = {
 }
 TOKEN = os.environ.get("MOCK_TOKEN", "rmm_" + "a" * 64)  # another token: another server
 DEVICE_ID = "3f0e8c1a-0000-4000-8000-000000000001"
+PER_USER = ("saves", "states", "cards", "sessions", "username", "user_id", "device_user_id", "device_name")
+USERS = {1: {"token": TOKEN, "device": DEVICE_ID, "username": "tester", "user_id": 1},
+         2: {"token": "rmm_" + "b" * 64, "device": "22222222-2222-4222-8222-222222222222", "saves": {}, "states": {}, "cards": {},
+             "sessions": {}, "username": "ben", "user_id": 2, "device_user_id": 2, "device_name": None}}
 
 
 def next_id():
@@ -311,6 +315,24 @@ class H(BaseHTTPRequestHandler):
                 return part.get_filename(), part.get_payload(decode=True)
         return None, None
 
+    def as_user(self, p, qs):
+        # Two people on this RomM (tests/users_e2e.sh): each token is one's, with
+        # saves of their own. /_admin calls say whose with ?user=2, and
+        # _admin/next_user says who approves the pairings from there on.
+        global TOKEN, DEVICE_ID
+        who = 2 if self.headers.get("Authorization") == "Bearer " + USERS[2]["token"] else 1
+        if p.startswith("/_admin/"):
+            who = int(qs("user", 1))
+        elif p == "/api/auth/device/token":
+            who = DB.get("next_user", 1)
+        was = USERS[DB.get("user_now", 1)]
+        if DB.get("user_now", 1) != who:
+            for k in PER_USER:
+                was[k] = DB.get(k)
+                DB[k] = USERS[who][k]
+            DB["user_now"] = who
+        TOKEN, DEVICE_ID = USERS[who]["token"], USERS[who]["device"]
+
     def authed(self):
         # After _admin/sign_out the token is one RomM no longer knows (deleted,
         # expired, its device removed) until the next pairing hands out another.
@@ -328,6 +350,11 @@ class H(BaseHTTPRequestHandler):
         if SLOW["path"] and p.startswith(SLOW["path"]):
             time.sleep(SLOW["seconds"])
         with LOCK:
+            self.as_user(p, qs)
+            if p == "/_admin/next_user" and method == "POST":
+                b = self.json_body()
+                DB["next_user"], DB["hold_pairing"] = b["user"], b.get("hold", False)
+                return self.reply(200, {"ok": True})
             if p == "/_admin/sign_out" and method == "POST":
                 DB["signed_out"] = bool(self.json_body().get("on", True))
                 return self.reply(200, {"ok": True})
@@ -369,7 +396,7 @@ class H(BaseHTTPRequestHandler):
                 if not pend:
                     return self.reply(400, {"detail": "expired_token"})
                 pend["polls"] += 1
-                if pend["polls"] < 2:
+                if pend["polls"] < 2 or DB.get("hold_pairing"):
                     return self.reply(400, {"detail": "authorization_pending"})
                 DB["signed_out"] = False
                 return self.reply(200, {"access_token": TOKEN, "device_id": DEVICE_ID, "scopes": [], "expires_at": None})

@@ -26,6 +26,7 @@
 #include "romm.h"
 #include "events.h"
 #include "firmware.h"
+#include "saveswap.h"
 #include "state.h"
 #include "statefmt.h"
 #include "switchid.h"
@@ -145,6 +146,7 @@ static cJSON *g_roots;         /* folders scanned by the last sync, guarded by s
 static cJSON *g_roots_next, *g_bundle_roots_next;
 static cJSON *g_bundle_roots;  /* bundle folders, watched for any file, guarded by state_lock */
 static volatile int g_game_running;
+static volatile int g_stop; /* sync_stop() */
 static volatile int g_sync_count;
 
 static void set_phase(const char *p) { str_copy(g_phase, sizeof g_phase, p); }
@@ -1594,7 +1596,6 @@ static void record_save(const local_file *f, int save_id, const char *hash, cons
 
 static const local_file *find_save(const scan_ctx *c, int rom_id, const char *slot);
 
-#define Z32 "00000000000000000000000000000000" /* Azahar's SD card and console ids */
 
 /* ---- PS2 memory cards (pcsx2_cards in profiles.h) ---- */
 
@@ -1810,23 +1811,8 @@ static int bundle_bases(const local_rom *r, char bases[][PATH_MAX_LEN], int max)
         free(t);
         return max > 0;
     }
-    static const char *defaults[][3] = {
-        /* {save_path} follows RetroArch's sorting. {save_root} is the bare save
-         * folder, because Dolphin ignores sort-by-core entirely and drops
-         * dolphin-emu/User right in savefiles/. Thanks, Dolphin. */
-        {"psp", "{save_path}/PSP/SAVEDATA,{save_root}/PPSSPP/PSP/SAVEDATA,{bios}/PPSSPP/PSP/SAVEDATA", NULL},
-        /* RPCS3's own folders, as vfs.yml has them by default. */
-        {"ps3", "{root}/dev_hdd0/home/00000001/savedata", NULL},
-        {"gci", "{save_root}/dolphin-emu/User/GC,{save_path}/User/GC,{save_path}/dolphin-emu/User/GC,{bios}/dolphin-emu/User/GC", NULL},
-        {"wii", "{save_root}/dolphin-emu/User/Wii,{save_path}/User/Wii,{save_path}/dolphin-emu/User/Wii,{bios}/dolphin-emu/User/Wii", NULL},
-        /* RetroArch's Azahar keeps its user folder in savefiles/Azahar, or
-         * in system/Azahar without a save folder. */
-        {"3ds", "{save_root}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title,{bios}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title", NULL},
-    };
-    const char *tpl = r->map->bundle_dirs[0] ? r->map->bundle_dirs : NULL;
-    for (size_t i = 0; !tpl && i < sizeof defaults / sizeof defaults[0]; i++)
-        if (!strcmp(defaults[i][0], r->map->save_layout)) tpl = defaults[i][1];
-    if (!tpl) return 0;
+    const char *tpl = r->map->bundle_dirs[0] ? r->map->bundle_dirs : profile_bundle_defaults(r->map->save_layout);
+    if (!tpl[0]) return 0;
     char save_path[PATH_MAX_LEN], list[2048], *save = NULL;
     if (!expected_dir(r, 0, save_path, sizeof save_path)) str_copy(save_path, sizeof save_path, r->rules.save_dir);
     const char *vars[] = {"save_path", save_path, "save_root", r->rules.save_dir, "bios", r->map->bios_dir, "root", r->map->root,
@@ -4703,9 +4689,11 @@ static void server_id(char *out, size_t n) {
     config_unlock();
 }
 
-static void forget_server_records(void) {
+/* keep_roms: other accounts here are paired with the same RomM, so the games
+ * found on it are still those games. */
+static void forget_server_records(int keep_roms) {
     static const char *const sections[] = {"roms", "saves", "states", "conflicts", "memcards", "too_big"};
-    for (size_t i = 0; i < sizeof sections / sizeof sections[0]; i++) {
+    for (size_t i = keep_roms ? 1 : 0; i < sizeof sections / sizeof sections[0]; i++) {
         cJSON *sec = state_section(sections[i]);
         while (sec->child) cJSON_Delete(cJSON_DetachItemViaPointer(sec, sec->child));
     }
@@ -4717,12 +4705,15 @@ static void forget_server_records(void) {
 void sync_new_pairing(void) {
     char id[700];
     server_id(id, sizeof id);
+    config_lock();
+    const int others = config_others_paired();
+    config_unlock();
     state_lock();
-    forget_server_records();
+    forget_server_records(others);
     jset_str(state_section("server"), "id", id);
     state_save();
     state_unlock();
-    LOGI("new pairing: the games are matched again");
+    LOGI("new pairing: %s", others ? "what this account syncs starts over" : "the games are matched again");
 }
 
 /* Not while a sync runs: it would find the new address with the old id and
@@ -4764,7 +4755,7 @@ static void forget_other_server(void) {
     cJSON *meta = state_section("server");
     const char *was = jget_str(meta, "id", NULL);
     if (was && strcmp(was, id) != 0) {
-        forget_server_records();
+        forget_server_records(0);
         LOGI("paired with another RomM server: matching the games again");
     }
     jset_str(meta, "id", id);
@@ -4847,6 +4838,12 @@ static void n64_split_pass(const scan_ctx *c) {
 /* only_rom limits the transfers to one game; the rest wait for the next sync. */
 static void run_sync(const char *reason, int only_rom, sync_result *res) {
     memset(res, 0, sizeof *res);
+    /* Some of the saves in place may be another person's: nothing moves until
+     * they're back where they were (users_tick). */
+    if (saveswap_pending()) {
+        snprintf(res->error, sizeof res->error, "saves are being put back in place");
+        return;
+    }
     g_shared_to[0] = 0;
     g_shared = g_shared_bundles = 0;
     forget_other_server();
@@ -4909,7 +4906,8 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
     int session_id = (int)jget_num(neg, "session_id", 0);
     /* A running game would overwrite a downloaded save, so downloads wait until
      * it closes. The sync right after launch still downloads. */
-    int upload_only = g_game_running && strcmp(reason, "game started") != 0 && !only_rom;
+    int upload_only = (g_game_running && strcmp(reason, "game started") != 0 && !only_rom) ||
+                      !strcmp(reason, SYNC_LEAVING); /* their saves are about to be put away */
 
     const cJSON *op;
     int nops = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(neg, "operations")), k = 0;
@@ -4923,6 +4921,10 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         int save_id = (int)jget_num(op, "save_id", 0);
         const char *slot = jget_str(op, "slot", "");
         if (only_rom && rom_id != only_rom) continue;
+        if (g_stop) {
+            res->deferred++;
+            continue;
+        }
         if (!our_slot(&c, slot)) continue; /* another device's slot: its saves stay its own */
         const local_file *f = find_save(&c, rom_id, slot);
 
@@ -5510,6 +5512,7 @@ void sync_request(const char *reason) {
 
 int sync_is_running(void) { return g_running; }
 
+void sync_stop(int on) { g_stop = on; }
 void sync_pause(void) { pthread_mutex_lock(&g_run_lock); }
 void sync_resume(void) { pthread_mutex_unlock(&g_run_lock); }
 time_t sync_last_run(void) { return g_last_run; }

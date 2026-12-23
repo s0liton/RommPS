@@ -142,6 +142,17 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
                        : diag_ == 3 ? "Couldn't make it"
                                     : "Gather logs to report an issue. The bundle does not collect any personally identifiable information."};
     r[kDiagnostics].enabled = diag_ != 1;
+    {
+        const Status &s = app.status();
+        const std::string who = s.account.empty() ? "this account" : s.account;
+        r[kAccounts] = {RowKind::toggle, "Separate saves for each account", "",
+                        !s.accounts_on      ? "Everyone who signs in to this " ROMM_HERE " gets their own saves and RomM user. The saves here now stay with " + who
+                        : s.accounts_waiting ? "Close any open emulator to change from " + who + "'s saves"
+                        : s.accounts_first   ? "These are " + who + "'s saves"
+                                             : "These are " + who + "'s saves. Only the account that turned this on can turn it off",
+                        s.accounts_on};
+        r[kAccounts].enabled = !s.accounts_on || s.accounts_first;
+    }
     if (armed_ == kSetup || armed_ == kForget)
         r[static_cast<std::size_t>(armed_)].value = "Press again to confirm";
     if (!c.known)
@@ -163,7 +174,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
         {"Theme, sounds and notifications", {kLook, kSounds, kNotify, -1}},
         {"Emulators", {kEmulators, -1}},
         {"Updates", {kUpdate, kUpdateCheck, -1}},
-        {"RomM", {kMove, kSetup, kForget, -1}},
+        {"RomM", {kMove, kAccounts, kSetup, kForget, -1}},
         {"Help", {kDiagnostics, -1}},
     };
     std::vector<Row> out;
@@ -180,6 +191,8 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
                 break;
             // Save sync off: just the switch to turn it back on.
             if (!c.save_sync && id >= kInterval && id <= kPolicy)
+                continue;
+            if (id == kAccounts && !app.status().accounts_supported)
                 continue;
             out.push_back(r[static_cast<std::size_t>(id)]);
             if (ids)
@@ -337,6 +350,9 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
             app.say(App::kMoveBusy);
         else
             server_asked_ = true;
+        break;
+    case kAccounts:
+        app.set_accounts(!app.status().accounts_on);
         break;
     case kDiagnostics:
         diag_ = 1;

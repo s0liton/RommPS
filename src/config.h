@@ -53,6 +53,8 @@ typedef struct {
      * one with no token plays here and has no RomM user. */
     char account[24];
     char account_name[64];
+    char first_account[24]; /* who had this console before there were others (users.h) */
+    int multi_user;         /* each account's saves apart (users.h) */
     cJSON *users; /* NULL or an array */
 } config_t;
 

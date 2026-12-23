@@ -21,6 +21,7 @@ static char g_message[256];
 static char g_server[512];
 static romm_device_flow g_flow;
 static int g_generation; /* stops older poll threads */
+static char g_account[24]; /* whose pairing it is, when each account has its own */
 
 static void set_status(const char *st, const char *msg) {
     pthread_mutex_lock(&g_lock);
@@ -72,9 +73,23 @@ static int check_server(const char *base, char *err, int en) {
     return 0;
 }
 
-static void finish_pairing(const char *base, const char *token, const char *device_id) {
+static void pairing_account(char *out, size_t n) {
+    config_lock();
+    str_copy(out, n, g_cfg.account);
+    config_unlock();
+}
+
+/* account: who asked for it. Someone else signed in meanwhile keeps their own
+ * pairing. Bound only since (separate saves turned on): still the same person. */
+static int finish_pairing(const char *base, const char *token, const char *device_id, const char *account) {
     char was_user[sizeof g_cfg.user_id];
     config_lock();
+    if (account[0] && strcmp(account, g_cfg.account) != 0) {
+        config_unlock();
+        LOGW("another account signed in while pairing: not paired");
+        set_status("error", "Another account signed in meanwhile. Start again.");
+        return -1;
+    }
     /* The server and device it already was (RomM signed it out, or the user
      * paired again for new permissions): what's synced with it still stands. */
     int again = g_cfg.token[0] && !strcmp(g_cfg.server_url, base) && !strcmp(g_cfg.device_id, device_id);
@@ -103,12 +118,14 @@ static void finish_pairing(const char *base, const char *token, const char *devi
     if (again) LOGI("paired again with the same RomM: what's synced with it stays");
     else sync_new_pairing();
     sync_request("paired");
+    return 0;
 }
 
 static void *poll_thread(void *arg) {
     int gen = (int)(long)arg;
-    char base[512], code[128];
+    char base[512], code[128], account[24];
     pthread_mutex_lock(&g_lock);
+    str_copy(account, sizeof account, g_account);
     str_copy(base, sizeof base, g_server);
     str_copy(code, sizeof code, g_flow.device_code);
     int interval = g_flow.interval, left = g_flow.expires_in;
@@ -123,7 +140,7 @@ static void *poll_thread(void *arg) {
         if (gen != g_generation) return NULL;
         switch (r) {
         case POLL_OK:
-            finish_pairing(base, token, device_id);
+            finish_pairing(base, token, device_id, account);
             return NULL;
         case POLL_PENDING: break;
         case POLL_SLOW_DOWN: interval += 5; break;
@@ -152,9 +169,21 @@ static int resolve_server(const char *server_url, char *base, size_t n, char *er
     return 0;
 }
 
+/* Everyone on this console is on the same RomM: another server would leave
+ * the others' pairings pointing at it. */
+static int others_elsewhere(const char *base, char *err, int en) {
+    config_lock();
+    const int no = config_others_paired() && strcmp(base, g_cfg.server_url) != 0;
+    if (no) snprintf(err, (size_t)en, "Other accounts on this %s are paired with %s: use the same server", plat_here(), g_cfg.server_url);
+    config_unlock();
+    return no;
+}
+
 int pair_start(const char *server_url, char *err, int en) {
-    char base[512];
+    char base[512], account[24];
+    pairing_account(account, sizeof account);
     if (resolve_server(server_url, base, sizeof base, err, en) != 0) return -1;
+    if (others_elsewhere(base, err, en)) return -1;
     romm_device_flow flow;
     if (romm_device_init(base, &flow) != 0) {
         snprintf(err, (size_t)en, "server refused the pairing request");
@@ -162,6 +191,7 @@ int pair_start(const char *server_url, char *err, int en) {
     }
     pthread_mutex_lock(&g_lock);
     g_flow = flow;
+    str_copy(g_account, sizeof g_account, account);
     str_copy(g_server, sizeof g_server, base);
     str_copy(g_status, sizeof g_status, "pending");
     snprintf(g_message, sizeof g_message, "Approve code %s in RomM", flow.user_code);
@@ -172,8 +202,10 @@ int pair_start(const char *server_url, char *err, int en) {
 }
 
 int pair_with_code(const char *server_url, const char *code, char *err, int en) {
-    char base[512], token[256] = "", device_id[64] = "";
+    char base[512], token[256] = "", device_id[64] = "", account[24];
+    pairing_account(account, sizeof account);
     if (resolve_server(server_url, base, sizeof base, err, en) != 0) return -1;
+    if (others_elsewhere(base, err, en)) return -1;
     if (romm_pair_exchange(base, code, token, sizeof token) != 0) {
         snprintf(err, (size_t)en, "pairing code rejected (they expire after a minute)");
         return -1;
@@ -183,7 +215,10 @@ int pair_with_code(const char *server_url, const char *code, char *err, int en) 
         return -1;
     }
     g_generation++;
-    finish_pairing(base, token, device_id);
+    if (finish_pairing(base, token, device_id, account)) {
+        snprintf(err, (size_t)en, "Another account signed in meanwhile. Start again.");
+        return -1;
+    }
     return 0;
 }
 

@@ -787,6 +787,12 @@ void App::refresh_status()
             status_.server_state = state;
             platforms_wait_ = 0;
         }
+        const cJSON *users = cJSON_GetObjectItemCaseSensitive(j.get(), "users");
+        status_.accounts_supported = flag(users, "supported");
+        status_.accounts_on = flag(users, "on");
+        status_.accounts_first = flag(users, "first");
+        status_.accounts_waiting = flag(users, "waiting");
+        status_.account = plain(str(users, "account"));
         status_.uptime = num(j.get(), "uptime");
         const cJSON *sync = cJSON_GetObjectItemCaseSensitive(j.get(), "sync");
         status_.syncing = flag(sync, "running");
@@ -838,6 +844,18 @@ void App::refresh_status()
         if (!config_.known)
             refresh_config();
         const bool ready = status_.paired && status_.setup_complete;
+        // Someone else plays now: their RomM user's library, not the last one's.
+        if (const std::string who = status_.accounts_on ? status_.account : ""; who != was_account_)
+        {
+            if (!who.empty() && !was_account_.empty())
+            {
+                was_paired_ = false;
+                config_.known = false;
+                platforms_.clear();
+                refresh_config();
+            }
+            was_account_ = who;
+        }
         if (ready && (!was_paired_ || (platforms_.empty() && platforms_wait_ <= 0)) && !platforms_busy_)
         {
             refresh_platforms();
@@ -1526,6 +1544,16 @@ void App::set_config(const std::string &fields, const std::function<void(Config 
             say("Couldn't save that: " + r.message());
             refresh_config();
         }
+    });
+}
+
+void App::set_accounts(bool on)
+{
+    status_.accounts_on = on; // shown at once; the status says how it went
+    api_.post("/api/users", on ? "{\"on\":true}" : "{\"on\":false}", [this](const Response &r) {
+        if (!r.ok())
+            say(r.message());
+        refresh_status();
     });
 }
 

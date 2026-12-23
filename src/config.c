@@ -230,6 +230,8 @@ int config_load(void) {
                     sizeof g_cfg.client_device_identifier);
             get_str(j, "account", g_cfg.account, sizeof g_cfg.account);
             get_str(j, "account_name", g_cfg.account_name, sizeof g_cfg.account_name);
+            get_str(j, "first_account", g_cfg.first_account, sizeof g_cfg.first_account);
+            get_int(j, "multi_user", &g_cfg.multi_user);
             const cJSON *users = cJSON_GetObjectItemCaseSensitive(j, "users");
             if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
             /* Installs paired before the wizard existed are already set up. */
@@ -269,6 +271,8 @@ cJSON *config_to_json(int include_secrets) {
     if (g_cfg.account[0]) {
         cJSON_AddStringToObject(j, "account", g_cfg.account);
         cJSON_AddStringToObject(j, "account_name", g_cfg.account_name);
+        cJSON_AddStringToObject(j, "first_account", g_cfg.first_account);
+        cJSON_AddBoolToObject(j, "multi_user", g_cfg.multi_user);
     }
     if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));
     cJSON_AddBoolToObject(j, "tls_verify", g_cfg.tls_verify);

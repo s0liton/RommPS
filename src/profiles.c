@@ -87,6 +87,26 @@ static const char *DEFAULT_PROFILES_JSON =
     "]";
 
 
+#define Z32 "00000000000000000000000000000000" /* Azahar's SD card and console ids */
+const char *profile_bundle_defaults(const char *layout) {
+    static const char *defaults[][2] = {
+        /* {save_path} follows RetroArch's sorting. {save_root} is the bare save
+         * folder, because Dolphin ignores sort-by-core entirely and drops
+         * dolphin-emu/User right in savefiles/. Thanks, Dolphin. */
+        {"psp", "{save_path}/PSP/SAVEDATA,{save_root}/PPSSPP/PSP/SAVEDATA,{bios}/PPSSPP/PSP/SAVEDATA"},
+        /* RPCS3's own folders, as vfs.yml has them by default. */
+        {"ps3", "{root}/dev_hdd0/home/00000001/savedata"},
+        {"gci", "{save_root}/dolphin-emu/User/GC,{save_path}/User/GC,{save_path}/dolphin-emu/User/GC,{bios}/dolphin-emu/User/GC"},
+        {"wii", "{save_root}/dolphin-emu/User/Wii,{save_path}/User/Wii,{save_path}/dolphin-emu/User/Wii,{bios}/dolphin-emu/User/Wii"},
+        /* RetroArch's Azahar keeps its user folder in savefiles/Azahar, or
+         * in system/Azahar without a save folder. */
+        {"3ds", "{save_root}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title,{bios}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title"},
+    };
+    for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; i++)
+        if (!strcmp(defaults[i][0], layout)) return defaults[i][1];
+    return "";
+}
+
 static const char *jstr(const cJSON *a, const cJSON *b, const char *key, const char *def) {
     const cJSON *v = b ? cJSON_GetObjectItemCaseSensitive(b, key) : NULL;
     if (!cJSON_IsString(v)) v = cJSON_GetObjectItemCaseSensitive(a, key);
@@ -769,10 +789,21 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
             }
             str_copy(m->switch_user, sizeof m->switch_user, first ? first : "");
         } else {
+            /* "users": each console account's own user, by the account's id in
+             * decimal. Another account never falls back on the first's. */
+            if (g_cfg.multi_user) {
+                char key[24];
+                const cJSON *mine;
+                snprintf(key, sizeof key, "%lu", strtoul(g_cfg.account, NULL, 16));
+                mine = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(list, "users"), key);
+                if (cJSON_IsString(mine)) str_copy(m->switch_user, sizeof m->switch_user, mine->valuestring);
+                m->own_player = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(list, "users"));
+            }
             /* ProsperoEden's: "first" is the user made the first time it ran,
              * the one that's been playing. "current" follows whichever PS5
              * account played last: another player's saves never sync. */
-            str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
+            if (!m->switch_user[0] && (!m->own_player || !strcmp(g_cfg.account, g_cfg.first_account)))
+                str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
         }
         cJSON_Delete(cfg);
     }
@@ -894,6 +925,7 @@ static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const ch
     char homes[PATH_MAX_LEN], first[sizeof m->ps_user] = "";
     str_template(homes, sizeof homes, jstr(p, e, "ps_users", ""), vars);
     str_copy(m->ps_user, sizeof m->ps_user, jstr(p, e, "ps_user", ""));
+    if (g_cfg.multi_user) str_copy(m->ps_user, sizeof m->ps_user, g_cfg.account);
     DIR *d = m->ps_user[0] ? NULL : opendir(homes);
     struct dirent *de;
     while (d && (de = readdir(d))) {
@@ -917,6 +949,31 @@ static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const ch
     const char *hv[] = {"ps_home", home, "ps_user", m->ps_user, NULL};
     str_template(dirs, sizeof dirs, m->bundle_dirs, hv);
     str_copy(m->bundle_dirs, sizeof m->bundle_dirs, dirs);
+}
+
+/* Whose saves these are when each account's are kept apart (users.h). An
+ * emulator nobody can be told apart in keeps syncing the first account's
+ * alone: another's RomM user must never get them. */
+static void for_account(profile_map *m) {
+    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder"};
+    char dirs[sizeof m->bundle_dirs], *save = NULL;
+    m->users = USERS_FIRST;
+    for (size_t i = 0; i < sizeof moved / sizeof *moved; i++)
+        if (!strcmp(m->save_layout, moved[i])) m->users = USERS_MOVE;
+    if (!strcmp(m->save_layout, "xbox")) {
+        /* A hard disk image is the console's too: only one kept as folders. */
+        m->users = USERS_FIRST;
+        str_copy(dirs, sizeof dirs, m->bundle_dirs);
+        for (char *t = strtok_r(dirs, ",", &save); t; t = strtok_r(NULL, ",", &save))
+            if (dir_exists(t)) m->users = USERS_MOVE;
+    } else if (!strcmp(m->save_layout, "folder") && strstr(m->bundle_dirs, "{game_id}")) {
+        m->users = USERS_FIRST; /* a Wine prefix a game, the game in it */
+    }
+    if (m->own_player || m->console_games) m->users = USERS_OWN;
+    if (!g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account) || m->users != USERS_FIRST) return;
+    m->sync_saves = m->base_sync_saves = m->sync_states = 0;
+    snprintf(m->off_note, sizeof m->off_note, "%s keeps one player's saves for everyone: only the first account's sync.", m->profile_name);
+    str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
 }
 
 /* The folder an emulator's own file says one of o's keys is in ("named_in":
@@ -1523,6 +1580,7 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
         }
         cJSON_Delete(plats);
     }
+    for (int i = 0; i < cnt; i++) for_account(&maps[i]);
     /* An extra shares the main emulator's save only when both keep it in the
      * same known format (a PS1 card's "save_format", or one save layout: PS2
      * cards, Switch, PSP... folders); otherwise it syncs under a slot of its

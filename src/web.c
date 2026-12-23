@@ -37,6 +37,7 @@
 #include "sync.h"
 #include "ui_index.h" /* generated from ui/index.html */
 #include "update.h"
+#include "users.h"
 #include "util.h"
 #include "zip.h"
 
@@ -311,6 +312,7 @@ static cJSON *status_json(void) {
     pthread_mutex_unlock(&g_fg_lock);
     cJSON_AddItemToObject(j, "sync", sync_status_json());
     cJSON_AddBoolToObject(j, "busy", pair_move_busy()); /* syncing or downloading: no server move for now */
+    cJSON_AddItemToObject(j, "users", users_status());
     cJSON_AddItemToObject(j, "pairing", pair_status());
     cJSON_AddItemToObject(j, "covers", covers_status());
     cJSON_AddNumberToObject(j, "installed_sig", library_installed_sig());
@@ -1177,6 +1179,21 @@ static void route(request *r) {
         if (profiles && !rc) library_link_extras(); /* the folders follow the new profiles */
         if (rc) send_error(fd, 500, "could not save config");
         else send_ok(fd);
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/users")) { /* {"on": true} */
+        cJSON *j = body_json(r);
+        const int rc = users_enable(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "on")), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
+        else send_ok(fd);
+        return;
+    }
+    /* The pairing in place is still someone else's. */
+    if (is_post && (!strcmp(r->path, "/api/pair/start") || !strcmp(r->path, "/api/pair/code") ||
+                    !strcmp(r->path, "/api/pair/forget") || !strcmp(r->path, "/api/server/move")) &&
+        users_waiting(err, sizeof err)) {
+        send_error(fd, 409, err);
         return;
     }
     if (is_post && !strcmp(r->path, "/api/pair/start")) {

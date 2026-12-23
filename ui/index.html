@@ -45,8 +45,8 @@ document.title = APP;
     <div class="steps" id="wzSteps"><span data-s="1">Server</span><span data-s="2">Pair</span><span data-s="3">Emulators</span><span data-s="4">First sync</span><span data-s="5">Finish</span></div>
 
     <div class="wz" id="wz1">
-      <h2>Connect to RomM</h2>
-      <p class="muted">RomM 5.2.0 or newer.</p>
+      <h2 id="wzTitle">Connect to RomM</h2>
+      <p class="muted" id="wzSub">RomM 5.2.0 or newer.</p>
       <label for="srv">Server address</label>
       <input id="srv" placeholder="https://romm.example.com or 192.168.1.10:8080" autocomplete="off">
       <div class="toggle"><input type="checkbox" id="wzInsecure"><label for="wzInsecure">Don't verify TLS certificate</label></div>
@@ -249,6 +249,10 @@ document.title = APP;
       <div class="row"><input id="moveSrv" autocomplete="off"><button class="primary" id="moveGo">Update</button><button id="moveCancel">Cancel</button></div>
       <p class="err" id="moveErr"></p>
     </div>
+    <div id="accountsBox" style="display:none">
+      <div class="toggle"><input type="checkbox" id="accounts"><label for="accounts">Separate saves for each account on this <span class="here-name">console</span></label></div>
+      <p class="muted" id="accountsInfo"></p>
+    </div>
     <h3>Client certificate (mTLS)</h3>
     <div class="certBox" id="setCert"></div>
     <div id="pkgFeeds">
@@ -437,6 +441,7 @@ function renderStatus(s) {
   // The PS4's browser can't keep up with the frosted glass blur: it goes, the theme stays.
   if (s.platform === "ps4" && !renderStatus.flat) { renderStatus.flat = true; document.documentElement.style.setProperty("--glass", "none"); }
   state.status = s;
+  renderAccounts(s);
   // RomM can't be used: an amber dot, and why in a pulsing line under the server.
   $("conn").innerHTML = s.paired
     ? (s.server_trouble ? '<span class="warn pulse">&#9679;</span> ' : '<span class="ok">&#9679;</span> ') +
@@ -560,6 +565,25 @@ function renderQr(url) {
   try { var q = qrcode(0, "M"); q.addData(url); q.make(); $("pairQr").innerHTML = q.createSvgTag(6, 2); }
   catch (e) { $("pairQr").style.display = "none"; }
 }
+// Separate saves for each account: whose are in place, and who can turn it off.
+function renderAccounts(s) {
+  var u = s.users || {}, who = u.account || "this account", extra = u.on && s.setup_complete && !s.paired;
+  $("accountsBox").style.display = u.supported ? "" : "none";
+  $("accounts").checked = !!u.on; $("accounts").disabled = !!u.on && !u.first;
+  $("accountsInfo").textContent = !u.on ? "Everyone who signs in gets their own saves and RomM user. The saves here now stay with " + who + "."
+    : u.waiting ? "Close any open emulator to change from " + who + "'s saves."
+    : "These are " + who + "'s saves." + (u.first ? "" : " Only the account that turned this on can turn it off.");
+  $("wzTitle").textContent = extra ? "Pair " + who + " with RomM" : "Connect to RomM";
+  $("wzSub").textContent = extra ? "This account's saves are kept apart. Pair it with its own RomM user to sync them." : "RomM 5.2.0 or newer.";
+  if (extra && !$("srv").value) $("srv").value = s.server_url || "";
+  // Someone else plays now: the page starts over with their RomM user.
+  var now = u.on ? u.account : "";
+  if (renderAccounts.was && now && renderAccounts.was !== now) location.reload();
+  renderAccounts.was = now;
+}
+$("accounts").onchange = function () {
+  api("POST", "/api/users", { on: this.checked }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
+};
 function wizardFromStatus(s) {
   var p = s.pairing || {};
   // Another server asked for while paired: steps 1 and 2 as when unpaired,

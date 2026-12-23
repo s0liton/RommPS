@@ -64,6 +64,7 @@ class SettingsPage
         kSetup,
         kForget,
         kDiagnostics,
+        kAccounts, // PS5 only: the payload says if it can
         kCount,
         kHeader = -1 // a section's name
     };

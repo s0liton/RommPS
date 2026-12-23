@@ -293,8 +293,19 @@ typedef struct {
     char ra_cfg_dir[PATH_MAX_LEN];
     int explicit_dir[2];
     int base_sync_saves;
+    /* How this emulator tells people apart (users.h): USERS_MOVE, it doesn't,
+     * and its saves are moved for it; USERS_OWN, by the console's account;
+     * USERS_FIRST, neither way is known, and only the first account's sync. */
+    int users;
+    int own_player; /* switch_user is this account's own, the emulator says */
     char req_key[64], req_value[64], req_default[64], req_hint[200];
 } profile_map;
+
+enum { USERS_MOVE, USERS_OWN, USERS_FIRST };
+
+/* Where a save layout's folders are when "bundle_dirs" doesn't say, as
+ * templates ({save_path}, {save_root}, {bios}, {root}); "" for none. */
+const char *profile_bundle_defaults(const char *layout);
 
 /* Save rules for one game after RetroArch's per-core, per-folder and per-game
  * overrides (config/<core>/<name>.cfg and .opt). */

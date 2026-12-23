@@ -23,6 +23,11 @@ int sync_matching(void);
 int sync_server_moved(const char *base, const char *username, const char *user_id);
 int sync_is_running(void);
 /* Waits for a sync running and holds the next back while files move. */
+/* While on, a sync running moves no more saves after the one it's on. */
+void sync_stop(int on);
+/* The last sync of an account whose saves are about to be put away: it only
+ * sends. */
+#define SYNC_LEAVING "account leaving"
 void sync_pause(void);
 void sync_resume(void);
 time_t sync_last_run(void);

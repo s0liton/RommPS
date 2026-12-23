@@ -1820,6 +1820,9 @@ void SetupPage::draw_server(hui::gfx::DrawList &list, const hui::ui::Fonts &font
     else if (editing_)
         draw_heading(list, fonts, look, "Update Server Connection",
                      "The new address of the RomM server this " ROMM_HERE " is paired with. Games and saves stay as they are.");
+    else if (app.status().accounts_on && app.status().setup_complete)
+        draw_heading(list, fonts, look, ("Pair " + (app.status().account.empty() ? "this account" : app.status().account) + " with RomM").c_str(),
+                     "This account's saves are kept apart on this " ROMM_HERE ". Pair it with its own RomM user to sync them.");
     else
         draw_heading(list, fonts, look, "Connect to your RomM server",
                      "Its address as you'd open it in a browser, like http://192.168.1.20:8080 or https://romm.example.com");
@@ -1849,7 +1852,6 @@ void SetupPage::draw_server(hui::gfx::DrawList &list, const hui::ui::Fonts &font
                  tls_verify_ ? "Verify TLS certificate" : "Don't verify TLS certificate",
                  kField.x + 46, y, 22, look.muted);
     }
-    (void)app;
     list.push_opacity(busy_ ? 0.4f : 1.0f);
     ui::Canvas canvas{list, fonts, 0, clock};
     keys_.draw(canvas);

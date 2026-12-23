@@ -29,6 +29,7 @@
 #include "watch.h"
 #include "cfgwrite.h"
 #include "web.h"
+#include "users.h"
 #include "presets.h"
 
 #define MONITOR_INTERVAL_SEC 3
@@ -152,6 +153,7 @@ static void *app_main(void *arg) {
     config_load();
     if (g_cfg.profiles_custom && detect_refresh_profiles(g_cfg.profiles) > 0) config_save();
     state_load();
+    users_init();
     /* A power cut can fall between saving the config and the records. */
     state_lock();
     if (state_set_user(g_cfg.account)) state_save();
@@ -273,6 +275,8 @@ static void *app_main(void *arg) {
         if (!title[0] && current[0] && plat_app_alive(current) == 1) str_copy(title, sizeof title, current);
         web_set_foreground(title);
         sync_set_game_running(title[0] != 0);
+
+        users_tick(title);
 
         int on_exit, on_start, delay, interval;
         config_lock();

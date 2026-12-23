@@ -34,7 +34,7 @@ SIGIL_SRCS := $(addprefix $(SIGIL)/src/,sync.c sync_state.c sync_kinds.c sync_ki
         card_ps1.c card_ps2.c card_gamecube.c card_dreamcast.c card_saturn.c card_segacd.c zip_mem.c \
         zip_entries.c md5.c sha1.c io_file.c n64_save.c clock_gb.c rzip.c sfo_parser.c psp_sfo.c) \
         $(SIGIL)/third_party/tiny-AES-c/aes.c
-SRCS := src/main.c src/util.c src/version.c src/http.c src/clientcert.c src/romm.c src/config.c src/state.c src/saveswap.c \
+SRCS := src/main.c src/util.c src/version.c src/http.c src/clientcert.c src/romm.c src/config.c src/state.c src/saveswap.c src/savelist.c src/users.c \
         src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/esde.c src/library.c src/firmware.c src/pair.c src/web.c src/update.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c \
         third_party/cJSON.c third_party/md5.c third_party/monocypher.c third_party/monocypher-ed25519.c \
         $(CHDR_SRCS) $(SIGIL_SRCS)
@@ -164,6 +164,13 @@ build/host/users_test: tests/users_test.c src/config.c src/config.h src/state.c 
 # Saves changing hands: cut short and failing at every step.
 unit: build/host/saveswap_test
 build/host/saveswap_test: tests/saveswap_test.c src/saveswap.c src/saveswap.h src/util.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(filter-out -O2,$(COMMON_CFLAGS)) -g -fsanitize=address,undefined -o $@ $(filter %.c,$^) third_party/cJSON.c third_party/md5.c -lpthread
+	$@
+
+# Which files change hands, for every kind of save.
+unit: build/host/savelist_test
+build/host/savelist_test: tests/savelist_test.c src/savelist.c src/savelist.h src/profiles.h src/state.c src/util.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(filter-out -O2,$(COMMON_CFLAGS)) -g -fsanitize=address,undefined -o $@ $(filter %.c,$^) third_party/cJSON.c third_party/md5.c -lpthread
 	$@

@@ -42,6 +42,7 @@ jobs:
       - run: tests/ps2_e2e.sh
       - run: tests/psgames_e2e.sh
       - run: tests/link_e2e.sh
+      - run: tests/users_e2e.sh
       - run: tests/autostart.sh
       - name: No sanitizer reports
         if: always()
