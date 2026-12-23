@@ -370,7 +370,7 @@
       "detect": ["/data/eglantineps5", "/data/homebrew/PPSA98515"],
       "note": "Switch 2 games (.nup), keys and saves: one user's, its first unless you pick another. An early emulator: its folders are ProsperoEden's under another name, and that's all we know of it so far.",
       "profile": {
-        "root": "/data/eglantineps5", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
+        "root": "/data/eglantineps5", "mount_games": "data", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
         "bios_dir": "{root}",
         "firmware": {"by_ext": {".keys": "keys", ".nca": "firmware"}},
         "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "eglantineps5", "flat_games": true,
@@ -384,7 +384,7 @@
       "detect": ["/data/mariachii", "/data/homebrew/PPSA99021"],
       "note": "Switch 2 games (.nup), no keys or firmware needed. One player's saves, its first unless you pick another, in a slot of their own: it keeps a game's saves for the player and for the console in one folder, which the other Switch emulators don't.",
       "profile": {
-        "root": "/data/mariachii", "rom_dir": "{root}/roms", "state_exts": "",
+        "root": "/data/mariachii", "mount_games": "data", "rom_dir": "{root}/roms", "state_exts": "",
         "firmware": {"skip": true},
         "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "mariachii", "flat_games": true, "apart": true,
           "save_layout": "nxslot", "bundle_dirs": "{player_dir}/save"}]
