@@ -33,6 +33,9 @@ For each one, start from the old version actually installed and set up, then upd
 | any, no HEN folder at all (a payload manager starts it) | update, open RommPS | no "Couldn't set up the autostart" notice, no HEN folder made, the payload manager's copy is the new version |
 | a dev build, RommPS and payload | store update of RommPS, open it | payload swapped once idle, no dev copy left in any HEN folder |
 
+| previous RommPS (1.5.0 on), RommPS open | Settings > Updates > Install | RommPS closes and comes back as the new version with its release notes, theme kept |
+| previous RommPS (1.5.0 on), "Install by itself" | leave RommPS closed | nothing happens while a game runs, then it's in, and RommPS didn't open |
+
 ## Boot and rest mode
 
 - Reboot, jailbreak with onionHEN only, don't open RommPS: RomM Sync starts by itself, one copy.
@@ -49,6 +52,8 @@ For each one, start from the old version actually installed and set up, then upd
 
 Every PS5 release, alone or with the PS4, ships `PPSA76677.zip`. Only a PS4-only re-release (the manual Release run) skips it, and that never touches the PS5's files.
 
+- `manifest-app.json` and `.sig` sign the zip for RommPS's own update (`src/update.c`). Without them RommPS sends people to the store.
+- RommDeck's AppImage needs the same from its own release workflow, over in s0liton/RommDeck: `manifest-appimage.json` and `.sig` for `RommDeck-<version>-x86_64.AppImage`, and with `-aarch64` before the dot for the ARM one. Without them RommDeck only says there's a new version.
 - The release workflow builds the payloads, then RommPS (`.github/workflows/app.yml`), and publishes the release only once both have built. No zip, no release: rerun the failed job.
 - The store: the catalog bot proposes the new version within 8 hours. For sooner, open the pull request yourself on the catalog (`apps/PPSA76677.json`: `version`, `artifact_url`, `sha256`, `icon_url`), from the account that owns the repository; it's merged and live within minutes.
 - The Store workflow checks every hour and opens an issue if the latest release has no zip, or the store still lists the old version 12 hours after publishing.

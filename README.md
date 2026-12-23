@@ -16,6 +16,11 @@ A [RomM](https://romm.app) companion client for jailbroken PS5 consoles and PS4 
   - Settings > Diagnostic bundle saves the logs for a bug report, with your server, names and addresses left out.
 - **Interactive library**
   - Browse your RomM library from the RommPS app (or some other device via the Web UI), download games and BIOS files into the right emulator folders, and resolve save conflicts.
+  - Favorites: see RomM's in the Library, and add or remove a game from its page. A console paired before 1.5.0 has to pair again once for this (Settings > Server connection). Nothing is lost.
+- **Play from RommPS**
+  - On the PS5, games start in RetroArch straight from their page, with the latest save already there. RommPS comes back when you close the game. Needs a RetroArch new enough to be told which game to open (its 4.7.0 beta 4 is).
+- **Multiple users**
+  - Every console account gets its own RomM user and its own saves. See [Multiple Users](#multiple-users).
 - **BIOS and System File Sync**
   - Get the BIOS files and system data you need to run your emulators properly.
 - **Pluggable emulator profiles and multiple emulators per platform**
@@ -28,7 +33,7 @@ A [RomM](https://romm.app) companion client for jailbroken PS5 consoles and PS4 
 - **RomM API Compliant**
   - RommPS is meant to strictly stick to RomM's API and method of syncing saves and states, ensuring we don't break anything and support RomM's latest features.
 - **Secure and Human-Coded**
-  - Each release is signed. The payload checks the signature before it updates itself, and ProsperoStore checks every download against the release's checksum. This app was primarily coded by a **human**, and will be frequently updated and maintained. AI was primarily used for explaining concepts, creating documentation, and converting data. Ya know, the tedious stuff.
+  - Each release is signed. RommPS checks the signature before it updates itself, and ProsperoStore checks every download against the release's checksum. This app was primarily coded by a **human**, and will be frequently updated and maintained. AI was primarily used for explaining concepts, creating documentation, and converting data. Ya know, the tedious stuff.
 - **Easter Eggs**
   - Check in the Settings, scroll the settings list, see if you find the X. This **hint** won't be here forever.
 
@@ -94,6 +99,8 @@ The setup wizard walks you through five steps:
 
 **Back up your saves before the first sync.** Copy your emulator save folders to a computer or USB drive. RommPS keeps a local copy before replacing any file, but your own backup is the safest option.
 
+Moved your RomM server, or want to pair again? That's Settings > Server connection. There's no need to run the wizard again.
+
 ### Client certificate (mTLS)
 
 If your RomM server sits behind a reverse proxy that asks for a client certificate (mutual TLS: Traefik, Pangolin, nginx, Caddy), give RommPS that certificate as a PKCS#12 file (`.p12` or `.pfx`) **before** you connect:
@@ -117,6 +124,23 @@ rm cert.pem   # it holds the unencrypted key
 
 **Pangolin:** its own login for a resource (SSO, PIN, password) happens in a browser, which RommPS can't do. Turn authentication off for the RomM resource, or add a rule that lets it through, and let the client certificate (checked by Traefik) and RomM's own login guard it. I'll try and figure this out at some point.
 
+## Multiple Users
+
+More than one person plays on your console? Settings > Users says who they are on RomM. Each console account gets linked to a RomM user, and their saves are swapped in and out of the emulators when someone else signs in. Emulators with users of their own (ProsperoEden, Mariachii and the Xbox 360 ones) can be told which of them is whose.
+
+- It starts by itself when a second account signs in. With one account, nothing changes.
+- The swap waits until every emulator is closed. Nobody wants a save pulled out from under a running game.
+- An account can go without a RomM user. Its saves are kept apart, they just don't go anywhere.
+- Unlinking an account removes its link and the saves RommPS put away for it. If it's the one playing, the saves in the emulators stay.
+
+## Updates
+
+RommPS checks GitHub once a day. Under Settings > Updates you pick what happens next: it tells you, it installs the new version by itself (only while RommPS is closed and nothing is being played), or it doesn't look at all. The homebrew stores still work, use whichever you like.
+
+What changed is under Settings > Updates > Release notes, and comes up once after each update.
+
+On the PS4 a new version starts with the next jailbreak.
+
 ## Emulators
 RommPS has built-in profiles for most known emulators on the PS5, and will set the correct default game, save/save state, and bios directories for them. Since there is a huge influx of new emulators popping up, I will be doing my very best to keep up with them and add profiles accordingly. 
 
@@ -134,7 +158,7 @@ To keep up with the **insane** number of emulators that are popping up, RommPS n
 
 | Emulator | Systems | Game Downloads | Saves | Comments |
 | --- | --- | --- | --- | --- |
-| [RetroArch](https://github.com/mihawk-99/PS5_RetroArch) | NES, Famicom Disk System, SNES, Game Boy, Game Boy Color, Game Boy Advance, Genesis/Mega Drive, Master System, Game Gear, Sega CD, SG-1000, arcade (FinalBurn Neo), PS2 (PS5SX2 on RetroArch 2.0, LRPS2 before it), PSP (PPSSPP), GameCube and Wii (Dolphin). Any other core you install for a system RomM knows (PS1, N64, Dreamcast, Saturn, 3DS and friends) gets picked up too | Full Support | Full Support | - |
+| [RetroArch](https://github.com/mihawk-99/PS5_RetroArch) | NES, Famicom Disk System, SNES, Game Boy, Game Boy Color, Game Boy Advance, Genesis/Mega Drive, Master System, Game Gear, Sega CD, SG-1000, arcade (FinalBurn Neo), Neo Geo MVS/AES, PS2 (PS5SX2 on RetroArch 2.0, LRPS2 before it), PSP (PPSSPP), GameCube and Wii (Dolphin). Any other core you install for a system RomM knows (PS1, N64, Dreamcast, Saturn, 3DS and friends) gets picked up too | Full Support | Full Support | - |
 | [PSXS5](https://github.com/SynoPiia/PSXS5) | PS1 | Full Support | One memory card per game, and states | States work with RomM's web player (PCSX-ReARMed or Beetle, whichever PSXS5 is set to) |
 | [SwanStationPS5](https://github.com/darkxex/SwanStationPS5) | PS1 | Full Support | One memory card per game, and states | Plays PSXS5's games, keeps its own saves in `/data/SwanStationPS5`. Its states only load in SwanStationPS5 |
 | PSSwanStation | PS1 | Full Support | One memory card per game, and states | Its states only load in PSSwanStation |
@@ -148,7 +172,7 @@ To keep up with the **insane** number of emulators that are popping up, RommPS n
 | [Genesis Plus GX PS5](https://github.com/MisterTemaki/genplusgxPS5) | Genesis/Mega Drive, Master System, Sega CD | Full Support | Saves and states | Sega CD saves don't sync yet |
 | [Beetle PCE PS5](https://github.com/MisterTemaki/beetlepcePS5) | PC Engine, PC Engine CD, SuperGrafx | Full Support | Saves and states | - |
 | [GBCXY](https://github.com/Yahballon/PS5GBCX) | Game Boy, Game Boy Color | Full Support | Saves and states | - |
-| [FBNeo PS5](https://github.com/MisterTemaki/FBNeo-PS5) | Arcade | Full Support | Saves and states | - |
+| [FBNeo PS5](https://github.com/MisterTemaki/FBNeo-PS5) | Arcade, Neo Geo MVS/AES | Full Support | Saves and states | Neo Geo games go in the same folder as the arcade ones |
 | PSFlyCast | Dreamcast | Full Support | Each game's own VMU; the shared VMUs are backed up as RomM memory cards | Save states don't sync yet |
 | PS64 | Commodore 64 | Full Support | Save disks | Games save into their own disk images. No save states |
 | PS5-ECAM | Wii U, 3DS, DS, Switch | Full Support | Wii U, 3DS, DS and Switch saves, 3DS and DS states | 3DS and DS states only load in PS5-ECAM. Switch saves are one player's, the same save as ProsperoEden's on RomM |
@@ -172,7 +196,7 @@ To keep up with the **insane** number of emulators that are popping up, RommPS n
 | pNES | NES, Famicom Disk System | Saves and states | - |
 | pGEN | Genesis/Mega Drive, Master System, Game Gear, Sega CD, SG-1000 | Saves and states | - |
 | pGBA | Game Boy Advance, Game Boy Color, Game Boy | Saves and states | Saves and states share its saves folder |
-| pFBN | Arcade (FinalBurn Neo), Neo Geo Pocket (Color), ColecoVision, MSX, ZX Spectrum, SuperGrafx, Channel F | Saves and states | Arcade saves are the games' own memory (EEPROMs), backed up as they are |
+| pFBN | Arcade (FinalBurn Neo), Neo Geo MVS/AES, Neo Geo Pocket (Color), ColecoVision, MSX, ZX Spectrum, SuperGrafx, Channel F | Saves and states | Arcade saves are the games' own memory (EEPROMs), backed up as they are |
 | mGBA | Game Boy Advance, Game Boy Color, Game Boy | Saves and states | - |
 | SNESUI | SNES | Saves and states | - |
 | EmuSuNi | SNES, NES, N64 | Saves and states | Set its N64 folder to `/data/EmuSuNi/n64` in its settings |
@@ -194,7 +218,7 @@ PSP, GameCube and Wii saves are synced as one zip per game, the same format othe
 
 ## PS4/PS5 Games
 
-If you are interested in downloading PS4 and PS5 games from your RomM server, RomM has direct FPKGi support, simply add it as a library. This sync client does NOT do anything with PS4/PS5 saves at this time. I might add in backup support later.
+If you are interested in downloading PS4 and PS5 games from your RomM server, RomM has direct FPKGi support, simply add it as a library. RommPS can also download them, and backs up their saves. The saves go up encrypted, the way the console keeps them, so they only load for the same account. Unencrypted backups might come later.
 
 ## Web UI
 
