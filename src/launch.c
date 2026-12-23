@@ -248,13 +248,141 @@ static void best_file(const char *dir, int depth, char *best, size_t n, int *ran
     if (d) closedir(d);
 }
 
-/* A game kept as a folder: the playlist, the cue sheet or the one disc in it.
- * DOS and ScummVM games are the folder. */
-static void file_to_open(const way *w, char *out, size_t n) {
+/* ---------------------------------------------------------------- discs */
+
+/* Ranks that are a disc of their own: cue sheets and the like, and disc
+ * images. Not the playlist (2), not EBOOT.BIN (1), not a Wii U or 360 game's
+ * one file (5), and not a cue sheet's .bin tracks (9). */
+static int disc_rank(int rank) { return rank == 3 || rank == 4 || rank == 6; }
+
+#define MAX_DISCS 16
+typedef struct {
+    char rel[MAX_DISCS][PATH_MAX_LEN]; /* under the game's folder */
+    int n, playlist;                   /* playlist: there's an .m3u for all of them */
+} discs;
+
+static int rel_cmp(const void *a, const void *b) { return strcmp(a, b); }
+
+static void collect_discs(const char *top, const char *dir, int depth, discs *d, int *rank) {
+    DIR *dh = opendir(dir);
+    struct dirent *de;
+    while (dh && (de = readdir(dh))) {
+        char p[PATH_MAX_LEN];
+        if (de->d_name[0] == '.') continue;
+        path_join(p, sizeof p, dir, de->d_name);
+        if (dir_exists(p)) {
+            if (depth < 3) collect_discs(top, p, depth + 1, d, rank);
+            continue;
+        }
+        const int r = file_rank(de->d_name);
+        if (r == 2) d->playlist = 1;
+        if (!disc_rank(r) || (*rank && r > *rank)) continue;
+        if (r < *rank) d->n = 0; /* a better kind of disc: the worse ones were the same discs again */
+        *rank = r;
+        if (d->n < MAX_DISCS) str_copy(d->rel[d->n++], sizeof d->rel[0], p + strlen(top) + 1);
+    }
+    if (dh) closedir(dh);
+}
+
+/* The discs of a game kept as a folder, in order. Fewer than two: nothing to pick. */
+static void discs_in(const way *w, discs *d) {
+    int rank = 0;
+    memset(d, 0, sizeof *d);
+    if (!dir_exists(w->path) || !strcmp(w->system, "dos") || !strcmp(w->system, "scummvm")) return;
+    collect_discs(w->path, w->path, 0, d, &rank);
+    qsort(d->rel, (size_t)d->n, sizeof d->rel[0], rel_cmp);
+}
+
+/* What tells one disc from the others: its name past what they all start
+ * with, from the bracket or word that's different. "Gran Turismo 2 (USA)
+ * (Disc 2) (Simulation Mode).cue" is "(Disc 2) (Simulation Mode)". */
+static void disc_name(const discs *d, int i, char *out, size_t n) {
+    char names[2][PATH_MAX_LEN];
+    size_t common = SIZE_MAX;
+    for (int k = 0; k < d->n; k++) {
+        str_copy(names[k ? 1 : 0], sizeof names[0], path_basename(d->rel[k]));
+        char *dot = strrchr(names[k ? 1 : 0], '.');
+        if (dot) *dot = 0;
+        if (!k) continue;
+        size_t c = 0;
+        while (names[0][c] && names[0][c] == names[1][c]) c++;
+        if (c < common) common = c;
+    }
+    str_copy(names[0], sizeof names[0], path_basename(d->rel[i]));
+    char *dot = strrchr(names[0], '.');
+    if (dot) *dot = 0;
+    if (common == SIZE_MAX || common > strlen(names[0])) common = 0;
+    /* Back to the bracket it's in ("(Disc 1)", not "1)"), else to the word's start. */
+    size_t at = common, open = SIZE_MAX;
+    for (int depth = 0; at > 0; at--) {
+        const char c = names[0][at - 1];
+        if (c == ')' || c == ']') depth++;
+        else if ((c == '(' || c == '[') && depth-- == 0) {
+            open = at - 1;
+            break;
+        }
+    }
+    if (open != SIZE_MAX) common = open;
+    else
+        while (common > 0 && names[0][common - 1] != ' ') common--;
+    while (names[0][common] == ' ') common++;
+    str_copy(out, n, names[0][common] ? names[0] + common : names[0]);
+}
+
+/* The disc picked last time for the game: "all", a disc, or "" for none. Under the state lock. */
+static const char *disc_picked(int rom_id) {
+    char key[16];
+    snprintf(key, sizeof key, "%d", rom_id);
+    return jget_str(state_entry("launched", key), "disc", "");
+}
+
+cJSON *launch_discs(int rom_id) {
+    cJSON *out = cJSON_CreateArray();
+    if (!plat_can_play(NULL)) return out;
+    cores_memo memo = {"", ""};
+    profile_map *maps = NULL;
+    way *ways = NULL;
+    const int n = load_maps(&maps), k = ways_of(maps, n, rom_id, 0, &memo, &ways);
+    profiles_free(maps);
+    discs *d = k > 0 ? malloc(sizeof *d) : NULL;
+    if (d) discs_in(&ways[0], d);
+    if (d && d->n > 1) {
+        char picked[PATH_MAX_LEN], name[256];
+        state_lock();
+        str_copy(picked, sizeof picked, disc_picked(rom_id));
+        state_unlock();
+        if (d->playlist) {
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "id", "all");
+            cJSON_AddStringToObject(o, "name", "All discs, swapped in game");
+            cJSON_AddItemToArray(out, o);
+        }
+        for (int i = 0; i < d->n; i++) {
+            cJSON *o = cJSON_CreateObject();
+            disc_name(d, i, name, sizeof name);
+            cJSON_AddStringToObject(o, "id", d->rel[i]);
+            cJSON_AddStringToObject(o, "name", name);
+            if (!strcmp(picked, d->rel[i])) cJSON_AddTrueToObject(o, "picked");
+            cJSON_AddItemToArray(out, o);
+        }
+    }
+    free(d);
+    free(ways);
+    return out;
+}
+
+/* A game kept as a folder: the disc asked for, else the one picked last time,
+ * else the playlist, the cue sheet or the one disc in it. DOS and ScummVM
+ * games are the folder. */
+static void file_to_open(const way *w, const char *disc, char *out, size_t n) {
     char best[PATH_MAX_LEN] = "";
     int rank = 0;
     str_copy(out, n, w->path);
     if (!dir_exists(w->path) || !strcmp(w->system, "dos") || !strcmp(w->system, "scummvm")) return;
+    if (disc[0] && strcmp(disc, "all") != 0) {
+        path_join(out, n, w->path, disc);
+        return;
+    }
     best_file(w->path, 0, best, sizeof best, &rank);
     if (rank) str_copy(out, n, best);
 }
@@ -264,6 +392,7 @@ static void file_to_open(const way *w, char *out, size_t n) {
 typedef struct {
     way w;
     char name[256];
+    char disc[PATH_MAX_LEN]; /* "all", a disc under the game's folder, or "" */
     int rom_id, back;
     unsigned turn;
 } launch_job;
@@ -374,7 +503,7 @@ static void *launch_thread(void *arg) {
     launch_job *j = arg;
     char file[PATH_MAX_LEN], err[256] = "";
     bring_saves(j->rom_id);
-    file_to_open(&j->w, file, sizeof file);
+    file_to_open(&j->w, j->disc, file, sizeof file);
     char vita[16] = "", apps[PATH_MAX_LEN];
     if (!strcmp(j->w.system, "psvita")) {
         path_join(apps, sizeof apps, j->w.root, "ux0/app");
@@ -409,7 +538,7 @@ static void *launch_thread(void *arg) {
     return NULL;
 }
 
-int launch_start(int rom_id, const char *id, int back, char *err, int en) {
+int launch_start(int rom_id, const char *id, const char *disc, int back, char *err, int en) {
     if (!plat_can_play(NULL)) {
         snprintf(err, (size_t)en, "games can't be started from here on this %s", plat_here());
         return -1;
@@ -442,13 +571,37 @@ int launch_start(int rom_id, const char *id, int back, char *err, int en) {
     j->rom_id = rom_id;
     j->back = back;
     free(ways);
+    /* Only one of the game's own discs, never a path from outside: what's
+     * asked for has to be on the list, or it's whatever was picked before. */
+    discs *d = malloc(sizeof *d);
+    if (!d) {
+        snprintf(err, (size_t)en, "out of memory");
+        free(j);
+        return -1;
+    }
+    discs_in(&j->w, d);
+    state_lock();
+    const int asked = disc && disc[0];
+    str_copy(j->disc, sizeof j->disc, asked ? disc : disc_picked(rom_id));
+    state_unlock();
+    int known = !j->disc[0] || (!strcmp(j->disc, "all") && d->playlist);
+    for (int i = 0; i < d->n && !known; i++) known = !strcmp(d->rel[i], j->disc);
+    free(d);
+    if (!known && asked) {
+        snprintf(err, (size_t)en, "that disc isn't in the game's folder any more");
+        free(j);
+        return -1;
+    }
+    if (!known) j->disc[0] = 0; /* picked once, gone since: as if never */
     char key[16];
     snprintf(key, sizeof key, "%d", rom_id);
     state_lock();
     str_copy(j->name, sizeof j->name, jget_str(state_entry("roms", j->w.path), "name", ""));
     /* Only a pick is remembered: otherwise the newest save goes on deciding. */
-    if (id && id[0]) {
-        jset_str(state_entry_ensure("launched", key), "way", j->w.id);
+    if ((id && id[0]) || asked) {
+        cJSON *e = state_entry_ensure("launched", key);
+        if (id && id[0]) jset_str(e, "way", j->w.id);
+        if (asked) jset_str(e, "disc", j->disc);
         state_save();
     }
     state_unlock();

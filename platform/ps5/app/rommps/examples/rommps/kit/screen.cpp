@@ -577,6 +577,8 @@ class RommPS final : public app::Concept
         versions_open_ = false;
         remove_hold_ = -1; // a hold from before doesn't carry over
         action_ = way_ = ways_asked_ = action_count_ = 0;
+        disc_ = -1;
+        play_version_ = 0;
         action_kind_ = -1;
         action_position_.snap(0.0f);
         summary_scroll_.snap(0.0f);
@@ -594,7 +596,7 @@ class RommPS final : public app::Concept
     {
         std::string label;
         bool enabled;
-        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions, 7 install, 8 favorite, 9 play (Circle closes the sheet)
+        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions, 7 install, 8 favorite, 9 play (Circle closes the sheet), 10 which disc to play, 11 which version to play
     };
 
     std::vector<SheetAction> sheet_actions() const
@@ -604,8 +606,17 @@ class RommPS final : public app::Concept
         const rommps::Platform *p = app_.platform_by_id(sheet_game_.platform_id);
         const rommps::Download *d = g ? version_download() : nullptr;
         const rommps::Details &info = app_.details(sheet_game_.id);
-        if (!(d && d->active()) && !app_.ways(version_on_console()).empty())
+        if (!(d && d->active()) && !app_.ways(play_rom()).empty())
+        {
             actions.push_back({"Play", true, 9});
+            // Versions on the console that are games of their own (Gran
+            // Turismo 2's Arcade and Simulation): which one Play starts.
+            if (play_versions().size() > 1)
+                actions.push_back({"Version", true, 11});
+            // Discs that are different games, not one game's parts: which to start.
+            if (app_.play_discs(play_rom()).size() > 1)
+                actions.push_back({"Disc", true, 10});
+        }
         if (!info.versions.empty() && !(p && p->profile.empty()))
         {
             // Every version of the game, in a list of its own, which shows
@@ -805,7 +816,7 @@ class RommPS final : public app::Concept
             return;
         }
         // A version of the game rather than the game itself: its ways to play too.
-        if (const int here = version_on_console(); here && here != ways_asked_ && !app_.ways_known(here))
+        if (const int here = play_rom(); here && here != ways_asked_ && !app_.ways_known(here))
             app_.check_on_console(ways_asked_ = here);
         const std::vector<SheetAction> actions = sheet_actions();
         const int count = static_cast<int>(actions.size());
@@ -851,10 +862,32 @@ class RommPS final : public app::Concept
         action_kind_ = actions[static_cast<std::size_t>(action_)].kind;
         if (action_kind_ != 3)
             remove_hold_ = -1;
+        // Version: left and right pick which; its emulators and discs follow.
+        if (action_kind_ == 11 && (input.nav == Direction::left || input.nav == Direction::right))
+        {
+            const int n = static_cast<int>(play_versions().size());
+            if (n > 1)
+            {
+                play_version_ = (std::min(play_version_, n - 1) + (input.nav == Direction::right ? 1 : n - 1)) % n;
+                way_ = 0;
+                disc_ = -1;
+                feedback.play(audio::Cue::focus, 1.0f, 0.35f);
+            }
+        }
+        // Disc: left and right pick which, round and round.
+        if (action_kind_ == 10 && (input.nav == Direction::left || input.nav == Direction::right))
+        {
+            const int n = static_cast<int>(app_.play_discs(play_rom()).size());
+            if (n > 1)
+            {
+                disc_ = (disc_index() + (input.nav == Direction::right ? 1 : n - 1)) % n;
+                feedback.play(audio::Cue::focus, 1.0f, 0.35f);
+            }
+        }
         // Play: left and right pick the emulator, where there's more than one.
         if (action_kind_ == 9 && (input.nav == Direction::left || input.nav == Direction::right))
         {
-            const int n = static_cast<int>(app_.ways(version_on_console()).size());
+            const int n = static_cast<int>(app_.ways(play_rom()).size());
             if (n > 1)
             {
                 way_ = (std::min(way_, n - 1) + (input.nav == Direction::right ? 1 : n - 1)) % n;
@@ -884,12 +917,17 @@ class RommPS final : public app::Concept
                 feedback.rumble(0.7f, 0.18f);
                 sheet_open_ = false;
             }
-            else if (a.kind == 9 && g)
+            else if ((a.kind == 9 || a.kind == 10 || a.kind == 11) && g)
             {
-                const int id = version_on_console();
+                const int id = play_rom();
                 const std::vector<rommps::App::Way> &ways = app_.ways(id);
+                const std::vector<rommps::App::Disc> &discs = app_.play_discs(id);
                 const std::size_t w = static_cast<std::size_t>(way_);
-                app_.play(id, g->name, w > 0 && w < ways.size() ? ways[w].id : "");
+                const int di = disc_index();
+                starting_game_ = *g;
+                starting_way_ = w < ways.size() ? ways[w].name : "";
+                app_.play(id, g->name, w > 0 && w < ways.size() ? ways[w].id : "",
+                          di >= 0 && di < static_cast<int>(discs.size()) ? discs[static_cast<std::size_t>(di)].id : "");
                 feedback.play(audio::Cue::launch);
                 feedback.rumble(0.7f, 0.18f);
             }
@@ -2083,10 +2121,39 @@ class RommPS final : public app::Concept
                 rommps::draw_heart(list, label_x + 11, y + 36, 11, sheet_favorite() ? Color::rgb(0xff5c7a) : focused ? gfx::mix(L.highlight, L.on_highlight, 0.45f) : gfx::mix(L.panel, L.panel_text, 0.45f).with_alpha(1.0f));
                 label_x += 36;
             }
+            if (a.kind == 11)
+            {
+                // The version under it, by what sets it apart, between arrows.
+                ui::text(list, fonts.regular, context_.fonts.regular.font->fit(play_version_name(), 18, 350), label_x, y + 57, 18,
+                         ink.with_alpha(0.75f));
+                if (focused)
+                {
+                    list.triangle({ax + 460 - 62, y + 31, 10, 10}, ink, 0.0f, -1.5708f);
+                    list.triangle({ax + 460 - 42, y + 31, 10, 10}, ink, 0.0f, 1.5708f);
+                }
+                ui::text(list, fonts.semibold, a.label, label_x, y + 34, 26, ink);
+                continue;
+            }
+            if (a.kind == 10)
+            {
+                // The disc under it, between arrows.
+                const std::vector<rommps::App::Disc> &discs = app_.play_discs(play_rom());
+                const int di = disc_index();
+                if (di >= 0 && di < static_cast<int>(discs.size()))
+                    ui::text(list, fonts.regular, context_.fonts.regular.font->fit(discs[static_cast<std::size_t>(di)].name, 18, 350),
+                             label_x, y + 57, 18, ink.with_alpha(0.75f));
+                if (focused)
+                {
+                    list.triangle({ax + 460 - 62, y + 31, 10, 10}, ink, 0.0f, -1.5708f);
+                    list.triangle({ax + 460 - 42, y + 31, 10, 10}, ink, 0.0f, 1.5708f);
+                }
+                ui::text(list, fonts.semibold, a.label, label_x, y + 34, 26, ink);
+                continue;
+            }
             if (a.kind == 9)
             {
                 // The emulator under it, between arrows when there are others.
-                const std::vector<rommps::App::Way> &ways = app_.ways(version_on_console());
+                const std::vector<rommps::App::Way> &ways = app_.ways(play_rom());
                 const std::size_t w = static_cast<std::size_t>(way_);
                 const bool more = ways.size() > 1;
                 if (!ways.empty())
@@ -2106,14 +2173,46 @@ class RommPS final : public app::Concept
     }
 
     // A game on its way: nothing else to do until it's here.
+    // The game on its way: its cover, big, in its own colours, and what's
+    // happening, which is mostly waiting on its saves and then the console.
     void draw_starting(gfx::DrawList &list) const
     {
         const ui::Fonts &fonts = context_.fonts;
         const rommps::Look &L = look();
-        list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0, L.page.with_alpha(0.86f));
-        ui::text(list, fonts.display, fonts.display.font->fit("Starting " + app_.starting(), 54, 1600), kScreenW / 2, gfx::kVirtualHeight / 2 - 20, 54,
-                 L.text, gfx::Align::center);
-        ui::text(list, fonts.regular, "Getting its latest saves first", kScreenW / 2, gfx::kVirtualHeight / 2 + 40, 26, L.muted, gfx::Align::center);
+        const bool known = starting_game_.name == app_.starting();
+        const rommps::Game *g = known ? &starting_game_ : nullptr;
+        const rommps::Palette palette = g ? app_.cover(g->cover).palette : rommps::Palette{};
+        list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0,
+                          g && L.covers ? gfx::mix(palette.dark, kInk, 0.55f).with_alpha(0.94f) : L.page.with_alpha(0.94f));
+        if (!g)
+        {
+            // Started from somewhere without the game at hand: the old, plain way.
+            ui::text(list, fonts.display, fonts.display.font->fit("Starting " + app_.starting(), 54, 1600), kScreenW / 2,
+                     gfx::kVirtualHeight / 2 - 20, 54, L.text, gfx::Align::center);
+            ui::text(list, fonts.regular, "Getting its latest saves first", kScreenW / 2, gfx::kVirtualHeight / 2 + 40, 26, L.muted,
+                     gfx::Align::center);
+            return;
+        }
+        const rommps::Platform *p = app_.platform_by_id(g->platform_id);
+        const Color acc = cover_accent(palette);
+        // The cover on the left, as large as its shape allows; the words beside it.
+        const Rect space{300, 220, 520, 640};
+        const Rect cover = rommps::fit_cover(rommps::cover_shape(app_, g), space);
+        list.shadow({cover.x, cover.y + 24, cover.w, cover.h}, 30, 70, Color::rgb(0x000000, 0.55f));
+        rommps::draw_cover(list, fonts, L, app_, g, cover, 1.0f, 30);
+        const float x = space.x + space.w + 90, mid = space.y + space.h / 2;
+        ui::text(list, fonts.semibold, ui::upper(p ? p->name : ""), x, mid - 110, 22, acc, gfx::Align::left, 4.0f);
+        const float bottom = ui::paragraph(list, fonts.display, g->name, x - 3, mid - 40, 68, 820, 76, L.text, 2);
+        // What it's doing, with three dots that take turns.
+        const bool opening = app_.starting_step() == "opening";
+        const std::string step = opening ? (starting_way_.empty() ? "Opening it" : "Opening in " + starting_way_) : "Getting your saves";
+        const float sy = bottom + 30;
+        const float w = ui::text(list, fonts.regular, fonts.regular.font->fit(step, 28, 760), x, sy, 28, L.muted);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float on = 0.5f + 0.5f * std::sin(static_cast<float>(clock_) * 5.0f - static_cast<float>(i) * 0.9f);
+            list.circle(x + w + 22 + static_cast<float>(i) * 18, sy - 9, 4.5f, acc.with_alpha(0.25f + 0.75f * on));
+        }
     }
 
     void draw_toast(gfx::DrawList &list) const
@@ -2293,6 +2392,46 @@ class RommPS final : public app::Concept
     tween::Spring queue_scroll_; // the window's first row, eased
     bool queue_free_ = false;    // scrolled by touch, away from the focus
     int way_ = 0;              // the sheet's Play: which emulator, 0 the best
+    int disc_ = -1;            // and which disc: -1 the one picked last time
+    int play_version_ = 0;     // and which version on the console, an index into play_versions()
+    // Every version of the sheet's game that's on the console, the game first.
+    std::vector<int> play_versions() const
+    {
+        std::vector<int> out;
+        if (app_.on_console(sheet_game_.id))
+            out.push_back(sheet_game_.id);
+        for (const rommps::Details::Version &v : app_.details(sheet_game_.id).versions)
+            if (app_.on_console(v.id) && std::find(out.begin(), out.end(), v.id) == out.end())
+                out.push_back(v.id);
+        return out;
+    }
+    // The version Play starts.
+    int play_rom() const
+    {
+        const std::vector<int> all = play_versions();
+        return all.empty() ? 0 : all[static_cast<std::size_t>(std::min(play_version_, static_cast<int>(all.size()) - 1))];
+    }
+    std::string play_version_name() const
+    {
+        const int id = play_rom();
+        for (const rommps::Details::Version &v : app_.details(sheet_game_.id).versions)
+            if (v.id == id)
+                return !v.label.empty() ? v.label : v.name;
+        return sheet_game_.name;
+    }
+    rommps::Game starting_game_; // the game on its way, for the Starting screen
+    std::string starting_way_;   // and what it opens in
+    // disc_, or the disc picked last time (else the first) before one's chosen here.
+    int disc_index() const
+    {
+        if (disc_ >= 0)
+            return disc_;
+        const std::vector<rommps::App::Disc> &discs = app_.play_discs(play_rom());
+        for (std::size_t i = 0; i < discs.size(); ++i)
+            if (discs[i].picked)
+                return static_cast<int>(i);
+        return discs.empty() ? -1 : 0;
+    }
     int ways_asked_ = 0;       // the version whose ways were asked for
     int action_count_ = 0, action_kind_ = -1; // the sheet's actions as they last were, and the focused one
     std::vector<Shelved> shelf_; // the Downloads tab: this console's games, by console and name

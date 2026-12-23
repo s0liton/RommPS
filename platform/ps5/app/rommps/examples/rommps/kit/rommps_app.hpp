@@ -442,11 +442,28 @@ class App
         return found == ways_.end() ? none : found->second;
     }
     bool ways_known(int rom_id) const { return ways_.count(rom_id) > 0; }
+    // A game kept as a folder of several discs it can be started from ("all"
+    // for the lot, swapped in game, else one disc), and which was picked last
+    // time. Empty for every other game.
+    struct Disc
+    {
+        std::string id, name;
+        bool picked = false;
+    };
+    const std::vector<Disc> &play_discs(int rom_id) const
+    {
+        static const std::vector<Disc> none;
+        const auto found = play_discs_.find(rom_id);
+        return found == play_discs_.end() ? none : found->second;
+    }
     // Starts a game: its saves come first, then the emulator. with: one of its
     // ways, "" for the best.
-    void play(int rom_id, const std::string &name, const std::string &with);
+    // disc: one of play_discs, "" for the one picked last time.
+    void play(int rom_id, const std::string &name, const std::string &with, const std::string &disc = "");
     // The game on its way, "" when there's none.
     const std::string &starting() const { return starting_; }
+    // How it's going: "saves" while its saves come down, then "opening".
+    const std::string &starting_step() const { return starting_step_; }
     // Whether a disc of a game is on its way, alone or with the whole game.
     bool disc_downloading(int rom_id, int disc) const;
     // A game's details; asks for them the first time.
@@ -546,6 +563,10 @@ class App
 
     Api api_;
     Api slow_api_; // calls that may take minutes
+    // Small answers the screen is waiting on (can this game be played here?),
+    // so they don't queue behind a details request or a page of games. Only
+    // ever give it calls that come back in milliseconds, or it's no faster.
+    Api quick_api_;
     // Covers on workers of their own, so lists never wait behind them; asked
     // for only while they're on screen (wanted_), newest first.
     static constexpr int kCoverWorkers = 3;
@@ -576,8 +597,9 @@ class App
     std::unordered_set<int> on_console_; // installed_'s ids
     std::unordered_map<int, std::vector<int>> discs_here_; // check_on_console's discs
     std::unordered_map<int, std::vector<Way>> ways_;       // and its ways to play
+    std::unordered_map<int, std::vector<Disc>> play_discs_; // and the discs it starts from
     void watch_play();
-    std::string starting_, starting_in_;
+    std::string starting_, starting_in_, starting_step_;
     double starting_at_ = 0, starting_asked_ = 0;
     bool installed_known_ = false;
     double installed_sig_ = -1; // the payload's, from /api/status: changes when a game comes or goes

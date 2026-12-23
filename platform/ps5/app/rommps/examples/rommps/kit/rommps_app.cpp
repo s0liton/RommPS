@@ -482,6 +482,7 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
     api_.poll();
     watch_play();
     slow_api_.poll();
+    quick_api_.poll();
     for (Api &a : covers_api_)
         a.poll();
     for (Api &a : pages_api_)
@@ -1315,7 +1316,7 @@ void App::check_on_console(int rom_id)
 {
     char path[64];
     std::snprintf(path, sizeof path, "/api/roms/%d/on_console", rom_id);
-    api_.get(path, [this, rom_id](const Response &r) {
+    quick_api_.get(path, [this, rom_id](const Response &r) {
         std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
         if (!r.ok() || !j) // an older payload doesn't know it
             return;
@@ -1337,6 +1338,11 @@ void App::check_on_console(int rom_id)
             cJSON_ArrayForEach(w, play)
                 ways.push_back({str(w, "id"), str(w, "name")});
         }
+        std::vector<Disc> &starts = play_discs_[rom_id];
+        starts.clear();
+        const cJSON *d;
+        cJSON_ArrayForEach(d, cJSON_GetObjectItemCaseSensitive(j.get(), "play_discs"))
+            starts.push_back({str(d, "id"), plain(str(d, "name")), flag(d, "picked")});
         if (!installed_known_)
             return;
         const bool here = flag(j.get(), "installed");
@@ -1605,18 +1611,23 @@ void launch_over(bool failed)
     g_launch_failed = failed;
 }
 
-void App::play(int rom_id, const std::string &name, const std::string &with)
+void App::play(int rom_id, const std::string &name, const std::string &with, const std::string &disc)
 {
     if (!starting_.empty())
         return;
     starting_ = name;
+    starting_step_ = "saves";
     starting_at_ = starting_asked_ = clock_;
     std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
     cJSON_AddNumberToObject(body.get(), "rom_id", rom_id);
     cJSON_AddStringToObject(body.get(), "with", with.c_str());
+    if (!disc.empty())
+        cJSON_AddStringToObject(body.get(), "disc", disc.c_str());
     cJSON_AddTrueToObject(body.get(), "back");
     char *json = cJSON_PrintUnformatted(body.get());
-    api_.post("/api/launch", json ? json : "{}", [this, name](const Response &r) {
+    // The fast lane: with a page of games queued ahead, Play would sit there
+    // for a second doing nothing, and that's the second people notice.
+    quick_api_.post("/api/launch", json ? json : "{}", [this, name](const Response &r) {
         if (r.ok())
             return;
         starting_.clear();
@@ -1648,11 +1659,13 @@ void App::watch_play()
         starting_.clear();
         return;
     }
-    api_.get("/api/launch", [this](const Response &r) {
+    quick_api_.get("/api/launch", [this](const Response &r) {
         std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
         if (starting_.empty() || !r.ok() || !j)
             return;
         const std::string state = str(j.get(), "state");
+        if (state == "ready" || state == "started")
+            starting_step_ = "opening";
         if (state == "failed")
         {
             say("Couldn't start " + starting_ + ": " + str(j.get(), "error"));

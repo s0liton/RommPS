@@ -15,10 +15,18 @@ cJSON *launch_ways(int rom_id);
  * on a machine where the service can't start them itself (the Deck's app does). */
 void launch_mark(cJSON *games);
 
-/* Starts one: way is an id of launch_ways, "" for the best. back: the app
- * comes back once the game is closed. 0 when it's on its way (launch_status
- * says how it goes), or -1 with why in err. */
-int launch_start(int rom_id, const char *way, int back, char *err, int en);
+/* A game kept as a folder of several discs: [{"id", "name", "picked"}], the
+ * discs it can be started from. "all" (first, when there's an .m3u) starts
+ * them all, swapped in game; any other id is a disc under the game's folder.
+ * picked: the one chosen last time. Empty for a game with one disc or none,
+ * like a game whose discs are different games (Gran Turismo 2's Arcade and
+ * Simulation) needs. */
+cJSON *launch_discs(int rom_id);
+/* Starts one: way is an id of launch_ways, "" for the best; disc one of
+ * launch_discs, "" for the one picked last time (or the playlist, or the
+ * first). back: the app comes back once the game is closed. 0 when it's on
+ * its way (launch_status says how it goes), or -1 with why in err. */
+int launch_start(int rom_id, const char *way, const char *disc, int back, char *err, int en);
 /* {"state": "idle", "saves", "ready", "started" or "failed", "rom_id", "error",
  * "name"}. "ready" is for the app to run: "argv" and "cwd", given once. */
 cJSON *launch_status(void);

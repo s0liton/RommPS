@@ -99,4 +99,18 @@ rm "$T/data/app_shown"; sleep 3
 post /api/launch '{"rom_id":711,"back":true}' >/dev/null; sleep 0.3; launched started
 echo PPSA99169 > "$T/data/foreground"; sleep 4; echo PPSA11111 > "$T/data/foreground"; sleep 5; rm "$T/data/foreground"; sleep 6
 [[ ! -e "$T/data/app_shown" ]] || fail "it came back over something else"
+
+echo "7. a game's discs: all of them, or one picked (Gran Turismo 2's two games), and that pick kept"
+discs() { get /api/roms/721/on_console "[(x['id'], x['name'], x.get('picked', False)) for x in d['play_discs']]"; }
+[[ "$(discs)" == "[('all', 'All discs, swapped in game', False), ('Two Discs (Disc 1).cue', '(Disc 1)', False), ('Two Discs (Disc 2).cue', '(Disc 2)', False)]" ]] || fail "the discs: $(discs)"
+[[ "$(get /api/roms/711/on_console "d['play_discs']")" == "[]" ]] || fail "a one-file game has no discs to pick"
+rm -f "$T/data/played.json"; post /api/launch '{"rom_id":721,"disc":"Two Discs (Disc 2).cue"}' >/dev/null; sleep 0.3; launched started
+[[ "$(played)" == *"/Two Discs/Two Discs (Disc 2).cue" ]] || fail "disc 2: $(played)"
+[[ "$(discs)" == *"'(Disc 2)', True"* ]] || fail "the pick isn't kept: $(discs)"
+rm -f "$T/data/played.json"; post /api/launch '{"rom_id":721}' >/dev/null; sleep 0.3; launched started
+[[ "$(played)" == *"(Disc 2).cue" ]] || fail "no disc asked for: the one picked last time: $(played)"
+rm -f "$T/data/played.json"; post /api/launch '{"rom_id":721,"disc":"all"}' >/dev/null; sleep 0.3; launched started
+[[ "$(played)" == *"/Two Discs.m3u" ]] || fail "all of them: the playlist: $(played)"
+code=$(curl -s -o "$T/out" -w '%{http_code}' -X POST "$API/api/launch" -d '{"rom_id":721,"disc":"../../data/config.json"}')
+[[ "$code" == 409 ]] || fail "a path from outside the game: $code $(cat "$T/out")"
 echo OK

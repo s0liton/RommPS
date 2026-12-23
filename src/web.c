@@ -1708,6 +1708,7 @@ static void route(request *r) {
         cJSON *discs = library_discs_here(id);
         if (discs) cJSON_AddItemToObject(j, "discs", discs);
         cJSON_AddItemToObject(j, "play", launch_ways(id));
+        cJSON_AddItemToObject(j, "play_discs", launch_discs(id));
         send_json(fd, 200, j);
         return;
     }
@@ -1785,9 +1786,9 @@ static void route(request *r) {
         send_json(fd, 200, launch_status());
         return;
     }
-    if (is_post && !strcmp(r->path, "/api/launch")) { /* {"rom_id", "with": a way of on_console's "play", "back"} */
+    if (is_post && !strcmp(r->path, "/api/launch")) { /* {"rom_id", "with": a way of on_console's "play", "disc": one of its "play_discs", "back"} */
         cJSON *j = body_json(r);
-        const int rc = launch_start((int)jget_num(j, "rom_id", 0), jget_str(j, "with", ""),
+        const int rc = launch_start((int)jget_num(j, "rom_id", 0), jget_str(j, "with", ""), jget_str(j, "disc", ""),
                                     cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "back")), err, sizeof err);
         cJSON_Delete(j);
         if (rc) send_error(fd, 409, err);
