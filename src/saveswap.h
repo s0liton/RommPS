@@ -6,14 +6,18 @@
  * and counts from the moment the config names the new user: cut short before
  * that, everything goes back; after it, nothing is left to do but tidy.
  * Nothing is ever deleted or written over: a file in the way that no list
- * knows is set aside in <data>/users/kept/. */
+ * knows is set aside in <data>/users/kept/. Whose saves are in place is written
+ * down too (<data>/users/here), apart from the config: syncs compare the two. */
 #ifndef ROMM_SAVESWAP_H
 #define ROMM_SAVESWAP_H
+
+#include <stddef.h>
 
 /* Puts from's saves (paths: files, or folders taken whole) away and brings
  * to's back, then calls commit, which makes to the active user in the config
  * and returns 0 once that's saved. The caller makes sure nothing reads or
  * writes the saves meanwhile: no emulator, no sync.
+ * Refused (-1) when the saves in place are known not to be from's.
  * 0: done. -1: it couldn't, and everything is as it was. -2: it couldn't, and
  * not everything went back: nothing may sync until saveswap_recover() has. */
 int saveswap_run(const char *from, const char *to, char *const *paths, int n, int (*commit)(void *), void *ctx);
@@ -23,6 +27,11 @@ int saveswap_pending(void);
 /* active: the account the config names. 0 once it's settled (or nothing was
  * pending), -1 if something still can't be moved: try again later. */
 int saveswap_recover(const char *active);
+
+/* The account whose saves are in place, "" when that was never written down. */
+void saveswap_here(char *out, size_t n);
+/* Says so, where nothing has moved yet. 0, or -1 when it couldn't be written. */
+int saveswap_set_here(const char *account);
 
 /* Tests: called before each step that touches the disk; non-zero makes that
  * step fail. */

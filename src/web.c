@@ -1189,6 +1189,15 @@ static void route(request *r) {
         else send_ok(fd);
         return;
     }
+    if (is_post && !strcmp(r->path, "/api/users/answer")) { /* {"account": "<id>", "me": false, "owner": "<id>"} */
+        cJSON *j = body_json(r);
+        const int rc = users_answer(jget_str(j, "account", ""), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "me")),
+                                    jget_str(j, "owner", ""), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
+        else send_ok(fd);
+        return;
+    }
     /* The pairing in place is still someone else's. */
     if (is_post && (!strcmp(r->path, "/api/pair/start") || !strcmp(r->path, "/api/pair/code") ||
                     !strcmp(r->path, "/api/pair/forget") || !strcmp(r->path, "/api/server/move")) &&

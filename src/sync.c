@@ -30,6 +30,7 @@
 #include "state.h"
 #include "statefmt.h"
 #include "switchid.h"
+#include "users.h"
 #include "util.h"
 #include "zip.h"
 
@@ -4867,7 +4868,13 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         return;
     }
     romm_update_device_name();
-    romm_update_user_id();
+    const int who = romm_check_user();
+    if (who) {
+        snprintf(res->error, sizeof res->error, who == -1 ? "This pairing belongs to another RomM user, so nothing synced" : "RomM didn't say whose pairing this is, so nothing synced");
+        res->unreachable = who == -2;
+        scan_free(&c);
+        return;
+    }
     n64_split_pass(&c);
     share_saves(&c);
     scan_saves(&c);
@@ -5261,7 +5268,13 @@ static void run_and_record(const char *reason, int only_rom, sync_result *r) {
     pthread_mutex_lock(&g_run_lock);
     events_set_sync(reason);
     g_running = 1;
-    run_sync(reason, only_rom, r);
+    char whose[200];
+    if (users_verify(whose, sizeof whose)) {
+        memset(r, 0, sizeof *r);
+        str_copy(r->error, sizeof r->error, whose);
+    } else {
+        run_sync(reason, only_rom, r);
+    }
     g_running = 0;
     g_last_run = time(NULL);
     set_phase("idle");

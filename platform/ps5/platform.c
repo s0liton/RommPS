@@ -7,6 +7,7 @@
 #include "platform.h"
 #include "emulators_json.h" /* generated from platform/ps5/emulators.json */
 
+#include <dirent.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -317,6 +318,23 @@ int plat_account(char *id, size_t n, char *name, size_t nn) {
     if (sceUserServiceGetUserName(user, buf, 32)) buf[0] = 0;
     snprintf(name, nn, "%s", buf);
     return 1;
+}
+
+/* Each has a folder named by its id. */
+int plat_accounts(plat_person *out, int max) {
+    int n = 0;
+    DIR *d = opendir("/user/home");
+    struct dirent *de;
+    while (d && n < max && (de = readdir(d))) {
+        char name[64] = "", *end;
+        const unsigned long id = strtoul(de->d_name, &end, 16);
+        if (strlen(de->d_name) != 8 || *end || !id) continue;
+        if (sceUserServiceGetUserName((int32_t)id, name, 32)) name[0] = 0;
+        snprintf(out[n].id, sizeof out[n].id, "%08lx", id);
+        snprintf(out[n++].name, sizeof out[0].name, "%s", name);
+    }
+    if (d) closedir(d);
+    return n;
 }
 
 int plat_running_title(char *title_id, size_t n) {

@@ -118,6 +118,11 @@ int plat_app_alive(const char *title_id);
  * one account giving way to another), -1 where accounts aren't told apart. */
 int plat_account(char *id, size_t n, char *name, size_t nn);
 
+/* Every account on the console, signed in or not: up to max of them, "" for a
+ * name it doesn't give. How many; 0 where accounts aren't told apart. */
+typedef struct { char id[24], name[64]; } plat_person;
+int plat_accounts(plat_person *out, int max);
+
 /* Where config, state and logs are kept. */
 const char *plat_data_dir(void);
 

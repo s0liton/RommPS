@@ -89,6 +89,9 @@ static void bens(void) {
     CHECK(!file_exists(P("saves/Mario.srm")) && !dir_exists(P("SAVEDATA/ULUS1")) && has("saves/readme.txt", "all"));
 }
 static void whose(void) {
+    char here[64];
+    saveswap_here(here, sizeof here);
+    CHECK(is_active(here)); /* written down as whose they are */
     char cmd[400];
     snprintf(cmd, sizeof cmd, "find %s %s -name '*.swap-*' | grep -q .", g_data, g_emu);
     CHECK(system(cmd) != 0); /* nothing of ours left beside the saves */
@@ -205,7 +208,10 @@ static int run(void) {
     snprintf(sp, sizeof sp, "{\"from\":\"ana\",\"to\":\"ben\",\"phase\":\"in\",\"out\":[\"%s\"],\"in\":[]}", P("saves/Zelda.srm"));
     CHECK(!write_file_atomic(jp, sp, strlen(sp)));
     CHECK(swap("ben", "ana", commit) == -1); /* not before that's settled */
-    CHECK(saveswap_recover("ben") == 0);
+    CHECK(!saveswap_set_here("ana") && saveswap_recover("ben") == 0); /* the cut came before that was written, too */
+    bens();
+    whose();
+    CHECK(swap("ana", "ben", commit) == -1); /* they aren't hers to put away */
     bens();
 
     /* A file no list knows, where his save goes: kept, not lost. */

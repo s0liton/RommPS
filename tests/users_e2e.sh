@@ -78,7 +78,12 @@ post /api/pair/start "{\"server_url\":\"$MOCK\"}" >/dev/null
 until_ok "Ana didn't pair" eval '[[ "$(status "d[\"paired\"]")" == True ]]'
 post /api/setup/finish '{"conflict_policy":"ask"}' >/dev/null
 until_ok "Ana's save didn't go up" romm_has 1 "=ana-1"
-grep -q '"account"' "$T/data/config.json" "$T/data/state.json" && fail "accounts in the files of a console with one user"
+# Who paired is known from then on, so somebody new can be asked; nothing else is.
+python3 - "$T/data" <<'PY' || fail "the files of a console with one user"
+import json,sys
+c,s=(json.load(open(sys.argv[1]+f)) for f in ("/config.json","/state.json"))
+sys.exit(not (c["account"]=="1cca6f81" and c["first_account"]=="" and not c["multi_user"] and "users" not in c and "account" not in s and "users" not in s))
+PY
 account "1cca6f82 Ben"; sleep 7
 has "$ZELDA" ana-1 || fail "the saves moved though it's off"
 [[ ! -e "$T/data/users" ]] || fail "a users folder though it's off"
@@ -122,6 +127,12 @@ sleep 4
 account "1cca6f82 Ben"
 until_ok "Ben's turn didn't come" is_who Ben
 has "$ZELDA" ben-1 || fail "Ben's save: $(cat "$ZELDA")"
+
+echo "3c. Ben approves it signed in to RomM as Ana: refused, and he stays unpaired"
+admin next_user '{"user":1}'
+post /api/pair/start "{\"server_url\":\"$MOCK\"}" >/dev/null
+until_ok "paired as Ana" eval '[[ "$(status "d[\"pairing\"][\"status\"]")" == error ]]'
+[[ "$(status "d['pairing']['message']")" == "Ana already uses that RomM user"* && "$(status "d['paired']")" == False ]] || fail "$(status "d['pairing']")"
 
 echo "4. Ben pairs as himself: his save goes to his RomM user"
 [[ "$(curl -s -X POST "$API/api/pair/start" -d '{"server_url":"http://localhost:'$MOCK_PORT'"}')" == *"use the same server"* ]] || fail "another server while Ana is paired"
@@ -173,6 +184,22 @@ account "1cca6f81 Ana"
 until_ok "Ana's turn didn't come" is_who Ana
 until_ok "busy" idle
 
+echo "5c. whose saves these are isn't certain: nothing syncs, whatever changed, until it is"
+printf 1cca6f82 > "$T/data/users/here"; echo "ana-lost?" > "$ZELDA"
+post /api/sync >/dev/null
+until_ok "nobody was told" eval '[[ "$(status "d[\"sync\"][\"history\"][-1].get(\"error\",\"\")")" == "Not sure whose saves"* ]]'
+romm 1 | grep -q "ana-lost" && fail "synced without knowing whose it was"
+account "1cca6f82 Ben"; sleep 25
+[[ "$(who)" == Ana ]] || fail "saves changed hands without knowing whose they were"
+grep -q "couldn't be put away" "$T/daemon.log" || fail "Ben wasn't told his saves can't come"
+account "1cca6f81 Ana"; printf 1cca6f81 > "$T/data/users/here"; echo ana-2 > "$ZELDA"
+until_ok "Ana's back" is_who Ana
+until_ok "busy" idle
+admin identity '{"user_id":7}'; post /api/sync >/dev/null
+until_ok "another RomM user's pairing synced" eval '[[ "$(status "d[\"sync\"][\"history\"][-1].get(\"error\",\"\")")" == *"another RomM user"* ]]'
+admin identity '{"user_id":1}'
+until_ok "busy" idle
+
 echo "6. an emulator open keeps its saves: they change hands once it closes"
 echo "PPSA00000" > "$T/data/foreground"
 until_ok "the game wasn't seen" eval '[[ "$(status "d[\"foreground\"]")" == PPSA00000 ]]'
@@ -181,11 +208,11 @@ has "$ZELDA" ana-2 || fail "her saves went while the emulator had them"
 [[ "$(status "d['users']['waiting']")" == True ]] || fail "the clients aren't told"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/api/pair/forget" -d '{}')" == 409 ]] || fail "Ben could unpair Ana"
 [[ "$(grep -c "these are Ana's saves" "$T/daemon.log")" == 1 ]] || fail "Ben must be told, once"
-was="$(grep -c 'sync (game exited)' "$T/daemon.log" || true)"
+was="$(grep -c 'sync (game exited)' "$T/daemon.log" || true)" told="$(grep -c "couldn't be put away" "$T/daemon.log" || true)"
 rm "$T/data/foreground"
 until_ok "Ben's turn didn't come" is_who Ben
 [[ "$(grep -c 'sync (game exited)' "$T/daemon.log" || true)" == "$was" ]] || fail "a second sync held up the change"
-grep -q "couldn't be put away" "$T/daemon.log" && fail "told of a failure there wasn't"
+[[ "$(grep -c "couldn't be put away" "$T/daemon.log" || true)" == "$told" ]] || fail "told of a failure there wasn't"
 has "$ZELDA" ben-1 || fail "Ben's save: $(cat "$ZELDA")"
 
 echo "7. RomM gone: the saves change hands all the same, and go up once it's back"

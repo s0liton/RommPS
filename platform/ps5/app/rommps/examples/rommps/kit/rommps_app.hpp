@@ -257,9 +257,14 @@ struct Status
     // answers at the address), "signed_out" (RomM let the pairing go: pair again).
     std::string server_state;
     bool signed_out() const { return server_state == "signed_out"; }
-    // Separate saves for each of the console's accounts (users.h in the payload).
+    // Multiple user support: each of the console's accounts with its own saves (users.h in the payload).
     bool accounts_supported = false, accounts_on = false, accounts_first = true, accounts_waiting = false;
     std::string account; // whose saves are in place
+    // Who's signed in now, and whether it's asked if this RomM user is theirs
+    // (accounts_ask); the accounts it can be otherwise (id, name), when nobody knows.
+    std::string account_id;
+    bool accounts_ask = false;
+    std::vector<std::pair<std::string, std::string>> owners;
     int port = 8780;
     int tracked_saves = 0, conflicts = 0, sync_count = 0;
     bool syncing = false;
@@ -441,7 +446,7 @@ class App
     void refresh_config();
     // Changes settings: fields is a JSON object's members ("\"notify\":true").
     // The copy here changes at once; a refusal puts the payload's back.
-    // Separate saves for each account, on or off.
+    // Multiple user support, on or off.
     void set_accounts(bool on);
     void set_config(const std::string &fields, const std::function<void(Config &)> &apply);
 

@@ -21,6 +21,7 @@ jobs:
       - run: tests/psgames_e2e.sh
       - run: tests/link_e2e.sh
       - run: tests/users_e2e.sh
+      - run: tests/users_ask_e2e.sh
       - run: tests/autostart.sh
 
   # RommDeck and the Deck's sync service: build, lint, test, package.

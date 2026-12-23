@@ -770,6 +770,13 @@ static int yuzu_user(const char *path, char *out, size_t n) {
     return found;
 }
 
+/* Another account (its id in decimal) of the first one's owner, whose turn it is. */
+static int same_owner(const char *decimal) {
+    char id[24];
+    snprintf(id, sizeof id, "%08lx", strtoul(decimal, NULL, 10));
+    return !strcmp(g_cfg.account, g_cfg.first_account) && ext_in_list(id, g_cfg.same_accounts);
+}
+
 static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
     char path[PATH_MAX_LEN];
     str_copy(m->switch_user, sizeof m->switch_user, jstr(p, e, "switch_user", ""));
@@ -801,7 +808,7 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
                 str_copy(m->players_file, sizeof m->players_file, path);
                 cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(list, "users")) {
                     const size_t at = strlen(m->others_players);
-                    if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, key) != 0 && strcmp(u->valuestring, m->switch_user) != 0)
+                    if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, key) != 0 && strcmp(u->valuestring, m->switch_user) != 0 && !same_owner(u->string))
                         snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
                 }
             }

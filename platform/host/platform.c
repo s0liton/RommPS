@@ -107,6 +107,22 @@ int plat_account(char *id, size_t n, char *name, size_t nn) {
     return id[0] != 0;
 }
 
+/* The file "accounts": "<id> <name>" a line. */
+int plat_accounts(plat_person *out, int max) {
+    char p[PATH_MAX_LEN], *save = NULL;
+    int n = 0;
+    path_join(p, sizeof p, g_data, "accounts");
+    char *txt = read_file(p, NULL);
+    for (char *l = txt ? strtok_r(txt, "\r\n", &save) : NULL; l && n < max; l = strtok_r(NULL, "\r\n", &save)) {
+        char *sp = strchr(l, ' ');
+        if (sp) *sp = 0;
+        str_copy(out[n].id, sizeof out[n].id, l);
+        str_copy(out[n++].name, sizeof out[0].name, sp ? sp + 1 : "");
+    }
+    free(txt);
+    return n;
+}
+
 const char *plat_data_dir(void) { return g_data; }
 
 int plat_fs_places(char (*places)[PATH_MAX_LEN], int max) {

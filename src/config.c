@@ -138,6 +138,27 @@ int config_switch_account(const char *account, const char *name) {
     return 1;
 }
 
+int config_user_taken(const char *user_id, char *name, size_t n) {
+    const cJSON *u;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(u, "user_id"), *t = cJSON_GetObjectItemCaseSensitive(u, "token");
+        if (!user_id[0] || !cJSON_IsString(id) || strcmp(id->valuestring, user_id) != 0 || !cJSON_IsString(t) || !t->valuestring[0]) continue;
+        name[0] = 0;
+        get_str(u, "account_name", name, n);
+        return 1;
+    }
+    return 0;
+}
+
+void config_account_name(const char *account, char *out, size_t n) {
+    const cJSON *u;
+    if (!strcmp(account, g_cfg.account)) str_copy(out, n, g_cfg.account_name);
+    else cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) get_str(u, "account_name", out, n);
+    }
+}
+
 int config_others_paired(void) {
     const cJSON *u;
     cJSON_ArrayForEach(u, g_cfg.users) {
@@ -232,6 +253,7 @@ int config_load(void) {
             get_str(j, "account_name", g_cfg.account_name, sizeof g_cfg.account_name);
             get_str(j, "first_account", g_cfg.first_account, sizeof g_cfg.first_account);
             get_int(j, "multi_user", &g_cfg.multi_user);
+            get_str(j, "same_accounts", g_cfg.same_accounts, sizeof g_cfg.same_accounts);
             const cJSON *users = cJSON_GetObjectItemCaseSensitive(j, "users");
             if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
             /* Installs paired before the wizard existed are already set up. */
@@ -273,6 +295,7 @@ cJSON *config_to_json(int include_secrets) {
         cJSON_AddStringToObject(j, "account_name", g_cfg.account_name);
         cJSON_AddStringToObject(j, "first_account", g_cfg.first_account);
         cJSON_AddBoolToObject(j, "multi_user", g_cfg.multi_user);
+        if (g_cfg.same_accounts[0]) cJSON_AddStringToObject(j, "same_accounts", g_cfg.same_accounts);
     }
     if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));
     cJSON_AddBoolToObject(j, "tls_verify", g_cfg.tls_verify);

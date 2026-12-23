@@ -46,6 +46,9 @@ class SetupPage
     // RomM signed the console out: a new code to approve, at the address it
     // already has, then back to where the app was.
     void pair_again(App &app);
+    // An account nobody has seen here, on a console linked to somebody's RomM
+    // user: is it theirs? Asked each time RommPS opens until it's answered.
+    void ask_who();
     bool editing() const { return editing_; }
     void update(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app, float clock) const;
@@ -59,7 +62,8 @@ class SetupPage
         kApprove,
         kEmulators,
         kPreview,
-        kFinish
+        kFinish,
+        kWho // an account that isn't linked yet: before the steps, or instead of them
     };
     struct System
     {
@@ -141,6 +145,19 @@ class SetupPage
     void update_emulators(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_preview(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_finish(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
+    void update_who(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
+    // What kWho asks: whose the RomM user is, whose the saves are when it's
+    // not theirs, or whether to link the account that's kept apart.
+    enum Question
+    {
+        kIsItYou,
+        kWhose,
+        kLink,
+        kGettingReady // the other account's saves are being put away
+    };
+    Question question(const App &app) const;
+    std::vector<Row> who_rows(const App &app) const;
+    void answer_who(App &app, bool me, const std::string &owner);
     void load_emulators(App &app);
     // Whether each extra plays the main emulator's games through a mount, or
     // why not (/api/paths), by "system|root".
@@ -247,6 +264,12 @@ class SetupPage
     bool fs_loading_ = false;
     std::string fs_error_;
     RowList pick_rows_;
+
+    // Before the steps
+    bool asking_ = false; // kWho over a console that's set up (ask_who)
+    bool whose_ = false;  // it isn't theirs: whose is it?
+    bool linking_ = false; // the code is for one more account, not for the console
+    bool later_ = false;  // Not now: their saves stay here
 
     // 4
     Preview preview_;

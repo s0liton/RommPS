@@ -230,9 +230,24 @@ static int undo(cJSON *j) {
     return unlink(p) && errno != ENOENT ? -1 : 0;
 }
 
+void saveswap_here(char *out, size_t n) {
+    char p[PATH_MAX_LEN];
+    users_path(p, sizeof p, "here");
+    char *t = read_file(p, NULL);
+    str_copy(out, n, t ? t : "");
+    free(t);
+}
+
+int saveswap_set_here(const char *account) {
+    char p[PATH_MAX_LEN];
+    users_path(p, sizeof p, "here");
+    return write_file_atomic(p, account, strlen(account));
+}
+
 /* The config names to: its saves are out, and its list has nothing left. */
 static int finish(const cJSON *j) {
     char p[PATH_MAX_LEN];
+    if (saveswap_set_here(str_of(j, "to"))) return -1; /* the journal stays, and it's tried again */
     sweep_all(j);
     items_path(p, sizeof p, str_of(j, "to"));
     unlink(p);
@@ -265,6 +280,12 @@ int saveswap_recover(const char *active) {
 int saveswap_run(const char *from, const char *to, char *const *paths, int n, int (*commit)(void *), void *ctx) {
     char p[PATH_MAX_LEN], a[PATH_MAX_LEN];
     if (!from[0] || !to[0] || !strcmp(from, to) || saveswap_pending()) return -1;
+    char here[64];
+    saveswap_here(here, sizeof here);
+    if (here[0] && strcmp(here, from) != 0) {
+        LOGE("no change of user: the saves in place are %s's, not %s's", here, from);
+        return -1;
+    }
     items_path(p, sizeof p, to);
     cJSON *j = cJSON_CreateObject(), *out = cJSON_AddArrayToObject(j, "out"), *e;
     cJSON *in = file_exists(p) ? read_json(p) : cJSON_CreateArray();

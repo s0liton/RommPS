@@ -47,6 +47,7 @@ document.title = APP;
     <div class="wz" id="wz1">
       <h2 id="wzTitle">Connect to RomM</h2>
       <p class="muted" id="wzSub">RomM 5.2.0 or newer.</p>
+      <div id="wzAddress">
       <label for="srv">Server address</label>
       <input id="srv" placeholder="https://romm.example.com or 192.168.1.10:8080" autocomplete="off">
       <div class="toggle"><input type="checkbox" id="wzInsecure"><label for="wzInsecure">Don't verify TLS certificate</label></div>
@@ -54,6 +55,7 @@ document.title = APP;
         <summary class="muted">Client certificate (mTLS)</summary>
         <div class="certBox" id="wzCert"></div>
       </details>
+      </div>
       <div class="row" style="margin-top:14px"><button id="wzBack1" style="display:none">Back</button><button class="primary" id="pairStart">Continue</button></div>
       <details style="margin-top:18px">
         <summary class="muted">Use a pairing code instead</summary>
@@ -146,6 +148,12 @@ document.title = APP;
 
 <section id="home" class="active">
   <div class="notice" id="updNotice" style="display:none"></div>
+  <div class="card" id="whoCard" style="display:none">
+    <h2 id="whoTitle"></h2>
+    <p class="muted" id="whoText"></p>
+    <div id="whoOwner"><label for="whoOwnerSel">Whose saves are here now, if it's someone else</label><select id="whoOwnerSel"></select></div>
+    <div class="row" style="margin-top:14px"><button class="primary" id="whoMe">Yes, that's me</button><button id="whoNot">No, I'm someone else</button></div>
+  </div>
   <div class="card" id="raMoveCard" style="display:none">
     <h2 class="warn" style="margin-top:0">RetroArch 2.0 has new game folders</h2>
     <p class="muted" id="raMoveText"></p>
@@ -250,7 +258,7 @@ document.title = APP;
       <p class="err" id="moveErr"></p>
     </div>
     <div id="accountsBox" style="display:none">
-      <div class="toggle"><input type="checkbox" id="accounts"><label for="accounts">Separate saves for each account on this <span class="here-name">console</span></label></div>
+      <div class="toggle"><input type="checkbox" id="accounts"><label for="accounts">Multiple user support</label></div>
       <p class="muted" id="accountsInfo"></p>
     </div>
     <h3>Client certificate (mTLS)</h3>
@@ -565,7 +573,7 @@ function renderQr(url) {
   try { var q = qrcode(0, "M"); q.addData(url); q.make(); $("pairQr").innerHTML = q.createSvgTag(6, 2); }
   catch (e) { $("pairQr").style.display = "none"; }
 }
-// Separate saves for each account: whose are in place, and who can turn it off.
+// Multiple user support: whose are in place, and who can turn it off.
 function renderAccounts(s) {
   var u = s.users || {}, who = u.account || "this account", extra = u.on && s.setup_complete && !s.paired;
   $("accountsBox").style.display = u.supported ? "" : "none";
@@ -574,13 +582,36 @@ function renderAccounts(s) {
     : u.waiting ? "Close any open emulator to change from " + who + "'s saves."
     : "These are " + who + "'s saves." + (u.first ? "" : " Only the account that turned this on can turn it off.");
   $("wzTitle").textContent = extra ? "Pair " + who + " with RomM" : "Connect to RomM";
-  $("wzSub").textContent = extra ? "This account's saves are kept apart. Pair it with its own RomM user to sync them." : "RomM 5.2.0 or newer.";
-  if (extra && !$("srv").value) $("srv").value = s.server_url || "";
+  $("wzSub").textContent = extra ? "This account has its own saves here. Link its own RomM user to sync them." : "RomM 5.2.0 or newer.";
+  // One RomM server for everyone here: no address to type.
+  if (extra) $("srv").value = s.server_url || "";
+  $("wzAddress").style.display = extra ? "none" : "";
+  renderWho(s, u);
   // Someone else plays now: the page starts over with their RomM user.
   var now = u.on ? u.account : "";
   if (renderAccounts.was && now && renderAccounts.was !== now) location.reload();
   renderAccounts.was = now;
 }
+// An account nobody has seen here is signed in: is this RomM user theirs?
+function renderWho(s, u) {
+  $("whoCard").style.display = u.ask ? "" : "none";
+  if (!u.ask) return;
+  var name = u.account || "An account", user = s.username || "a RomM user", owners = u.owners || [];
+  $("whoTitle").textContent = "Is " + user + " you?";
+  $("whoText").textContent = name + " is signed in on this " + HERE + " for the first time, and it's linked to " + user + " on RomM. Someone else gets their own saves and RomM user.";
+  $("whoOwner").style.display = owners.length > 1 ? "" : "none";
+  var ids = owners.map(function (o) { return o.id; }).join();
+  if ($("whoOwnerSel").dataset.ids !== ids) {
+    $("whoOwnerSel").dataset.ids = ids;
+    $("whoOwnerSel").innerHTML = owners.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name || "Account " + o.id) + "</option>"; }).join("");
+  }
+}
+function answerWho(me) {
+  var u = state.status.users, owner = u.owners && u.owners.length > 1 ? $("whoOwnerSel").value : "";
+  api("POST", "/api/users/answer", { account: u.id, me: me, owner: owner }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
+}
+$("whoMe").onclick = function () { answerWho(true); };
+$("whoNot").onclick = function () { answerWho(false); };
 $("accounts").onchange = function () {
   api("POST", "/api/users", { on: this.checked }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
 };

@@ -145,7 +145,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     {
         const Status &s = app.status();
         const std::string who = s.account.empty() ? "this account" : s.account;
-        r[kAccounts] = {RowKind::toggle, "Separate saves for each account", "",
+        r[kAccounts] = {RowKind::toggle, "Multiple user support", "",
                         !s.accounts_on      ? "Everyone who signs in to this " ROMM_HERE " gets their own saves and RomM user. The saves here now stay with " + who
                         : s.accounts_waiting ? "Close any open emulator to change from " + who + "'s saves"
                         : s.accounts_first   ? "These are " + who + "'s saves"

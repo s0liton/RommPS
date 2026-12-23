@@ -41,8 +41,10 @@ void romm_update_device_name(void);
  * (/api/users/me's "id", a device's "user_id"); "" when it doesn't. */
 void romm_user_id(const cJSON *j, const char *key, char *out, size_t n);
 /* Asks RomM who the token is when the id isn't saved yet (a pairing from
- * before it was kept). One request, only then. */
-void romm_update_user_id(void);
+ * before it was kept), and every time with multiple user support on. 0; -1
+ * when the token is another RomM user than the one paired here, -2 when RomM
+ * didn't say (only told with multiple user support on). */
+int romm_check_user(void);
 
 /* GETs a paged RomM list such as /api/roms?..., limit items from offset, 60
  * at a time (the library's page), 16 on the PS4. RomM's game lists carry each

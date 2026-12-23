@@ -437,21 +437,28 @@ void romm_user_id(const cJSON *j, const char *key, char *out, size_t n) {
     else if (n) out[0] = 0;
 }
 
-void romm_update_user_id(void) {
+int romm_check_user(void) {
     char id[sizeof g_cfg.user_id];
     config_lock();
-    int known = g_cfg.user_id[0] != 0;
+    const int known = g_cfg.user_id[0] != 0, several = g_cfg.multi_user;
     config_unlock();
-    if (known) return;
+    if (known && !several) return 0;
     long st = 0;
     cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
     romm_user_id(me, "id", id, sizeof id);
     cJSON_Delete(me);
-    if (st != 200 || !id[0]) return;
+    if (st != 200 || !id[0]) return several ? -2 : 0;
     config_lock();
+    if (known) {
+        const int same = !strcmp(g_cfg.user_id, id);
+        config_unlock();
+        if (!same) LOGE("the token here is RomM user %s's, not this account's", id);
+        return same ? 0 : -1;
+    }
     str_copy(g_cfg.user_id, sizeof g_cfg.user_id, id);
     config_save();
     config_unlock();
+    return 0;
 }
 
 int romm_register_device(const char *base, const char *token, char *device_id, int dn) {

@@ -55,6 +55,7 @@ typedef struct {
     char account_name[64];
     char first_account[24]; /* who had this console before there were others (users.h) */
     int multi_user;         /* each account's saves apart (users.h) */
+    char same_accounts[256]; /* other accounts of the first one's owner, comma-separated: they share its saves */
     cJSON *users; /* NULL or an array */
 } config_t;
 
@@ -86,6 +87,10 @@ void config_bind_account(const char *account, const char *name);
  * one's pairing comes back, or none on its first time. 1 if it changed. The
  * sync records go with it: state_set_user() right after saving. */
 int config_switch_account(const char *account, const char *name);
+/* Another account here is paired as this RomM user: 1, and its name. */
+int config_user_taken(const char *user_id, char *name, size_t n);
+/* The name an account had when it last played; as it was when not known. */
+void config_account_name(const char *account, char *out, size_t n);
 /* Whether anyone but the active user has a pairing here. */
 int config_others_paired(void);
 

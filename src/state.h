@@ -34,6 +34,8 @@ void state_unlock(void);
  * how a start after a power cut between saving the config and this catches
  * up. 1 if they changed hands. Take state_lock around it, and save. */
 int state_set_user(const char *account);
+/* Whose records these are, "" for nobody in particular. Under state_lock. */
+void state_user(char *out, size_t n);
 
 cJSON *state_section(const char *name);           /* object, created on demand */
 cJSON *state_entry(const char *section, const char *key); /* NULL if missing */

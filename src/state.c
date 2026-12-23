@@ -90,6 +90,11 @@ int state_set_user(const char *account) {
     return !first;
 }
 
+void state_user(char *out, size_t n) {
+    const cJSON *a = cJSON_GetObjectItemCaseSensitive(g_state, "account");
+    str_copy(out, n, cJSON_IsString(a) ? a->valuestring : "");
+}
+
 cJSON *state_section(const char *name) {
     cJSON *s = cJSON_GetObjectItemCaseSensitive(g_state, name);
     if (!s) {

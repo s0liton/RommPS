@@ -68,6 +68,19 @@ static int is_emulator(const char *title) {
     return is;
 }
 
+/* Another account of the first one's owner. Under config_lock. */
+static int same_person(const char *id) { return id[0] && ext_in_list(id, g_cfg.same_accounts); }
+
+/* The accounts what's here can belong to, when it isn't id's. */
+#define PEOPLE 16
+static int owners(const char *id, plat_person *out) {
+    const int n = plat_accounts(out, PEOPLE);
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        if (strcmp(out[i].id, id) != 0) out[k++] = out[i];
+    return k;
+}
+
 static void active_account(char *out, size_t n) {
     config_lock();
     str_copy(out, n, g_cfg.account);
@@ -143,7 +156,7 @@ static void watch_player(const char *title, const char *name) {
     } else if (strcmp(told, now) != 0) {
         str_copy(told, sizeof told, now);
         LOGI("%s plays as another account's user (%s)", name, now);
-        plat_notify("%s: that player belongs to another account\nTheir saves aren't here, and what you save won't sync. Pick your own player.", plat_product());
+        plat_notify("%s: that player belongs to another account\nTheir saves aren't here, and what you save won't sync. Pick your own player, or make one.", plat_product());
     }
     cJSON_Delete(j);
 }
@@ -152,6 +165,31 @@ void users_init(void) {
     char active[24];
     active_account(active, sizeof active);
     if (saveswap_pending() && emulators_closed("")) saveswap_recover(active);
+    /* Turned on before it was written down whose saves are in place. */
+    char here[24];
+    saveswap_here(here, sizeof here);
+    config_lock();
+    const int on = g_cfg.multi_user;
+    config_unlock();
+    if (on && !here[0] && !saveswap_pending()) saveswap_set_here(active);
+}
+
+int users_verify(char *err, int en) {
+    char here[24], active[24], was[24];
+    config_lock();
+    const int on = g_cfg.multi_user;
+    str_copy(active, sizeof active, g_cfg.account);
+    config_unlock();
+    if (!on) return 0;
+    saveswap_here(here, sizeof here);
+    state_lock();
+    state_user(was, sizeof was);
+    state_unlock();
+    if (active[0] && !saveswap_pending() && !strcmp(here, active) && !strcmp(was, active)) return 0;
+    LOGE("nothing syncs: the pairing is %s's, the saves %s's, the records %s's%s", active, here[0] ? here : "nobody", was[0] ? was : "nobody",
+         saveswap_pending() ? ", and a change isn't finished" : "");
+    snprintf(err, (size_t)en, "Not sure whose saves are here, so nothing synced");
+    return -1;
 }
 
 void users_tick(const char *title) {
@@ -166,6 +204,10 @@ void users_tick(const char *title) {
     str_copy(g_seen, sizeof g_seen, rc > 0 ? id : "");
     str_copy(g_name, sizeof g_name, rc > 0 ? name : "");
     const int on = g_cfg.multi_user;
+    if (on && rc > 0 && same_person(id)) {
+        str_copy(id, sizeof id, g_cfg.first_account);
+        config_account_name(id, name, sizeof name);
+    }
     str_copy(active, sizeof active, g_cfg.account);
     char whose[64];
     str_copy(whose, sizeof whose, g_cfg.account_name);
@@ -239,7 +281,7 @@ void users_tick(const char *title) {
     const int paired = config_is_paired();
     config_unlock();
     if (paired) sync_request("account changed");
-    else plat_notify("%s: %s's saves are kept apart\nPair with RomM in RommPS to sync them", plat_product(), name[0] ? name : "This account");
+    else plat_notify("%s: %s has their own saves here\nLink a RomM user in RommPS to sync them", plat_product(), name[0] ? name : "This account");
 }
 
 int users_enable(int on, char *err, int en) {
@@ -249,11 +291,11 @@ int users_enable(int on, char *err, int en) {
         if (!g_supported || !g_seen[0]) {
             snprintf(err, (size_t)en, "This %s doesn't say who is signed in", plat_here());
             rc = -1;
-        } else if (!g_cfg.account[0]) {
-            config_bind_account(g_seen, g_name);
-            str_copy(g_cfg.first_account, sizeof g_cfg.first_account, g_seen);
+        } else {
+            if (!g_cfg.account[0]) config_bind_account(g_seen, g_name);
+            str_copy(g_cfg.first_account, sizeof g_cfg.first_account, g_cfg.account);
+            g_cfg.multi_user = 1;
         }
-        if (!rc) g_cfg.multi_user = 1;
     } else if (!on && g_cfg.multi_user) {
         /* The saves in place stay in place, so they have to be the first one's. */
         if (strcmp(g_cfg.account, g_cfg.first_account) != 0) {
@@ -263,20 +305,80 @@ int users_enable(int on, char *err, int en) {
             g_cfg.multi_user = 0;
         }
     }
+    if (!rc && on && saveswap_set_here(g_cfg.account)) {
+        g_cfg.multi_user = 0;
+        snprintf(err, (size_t)en, "could not write to %s", plat_data_dir());
+        rc = -1;
+    }
     if (!rc && config_save()) {
         snprintf(err, (size_t)en, "could not save config");
         rc = -1;
     }
     char account[24];
     str_copy(account, sizeof account, g_cfg.account);
+    /* Turned on by, or for, someone other than whose saves are in place. */
+    if (!rc && on && g_seen[0] && strcmp(g_seen, account) != 0 && !same_person(g_seen)) g_waiting = 1;
     config_unlock();
     if (rc) return rc;
     state_lock();
     state_set_user(account);
     state_save();
     state_unlock();
-    LOGI("separate saves for each account: %s", on ? "on" : "off");
+    LOGI("multiple user support: %s", on ? "on" : "off");
     return 0;
+}
+
+int users_answer(const char *account, int me, const char *owner, char *err, int en) {
+    plat_person who[PEOPLE];
+    const int n = owners(account, who);
+    int rc = 0, on = 0;
+    config_lock();
+    if (g_cfg.multi_user || !account[0] || strcmp(account, g_seen) != 0) {
+        snprintf(err, (size_t)en, "Another account signed in meanwhile. Try again.");
+        rc = -1;
+    } else if (me) {
+        const size_t at = strlen(g_cfg.same_accounts);
+        if (!g_cfg.account[0]) {
+            config_bind_account(g_seen, g_name);
+        } else if (strcmp(g_cfg.account, account) != 0 && !same_person(account)) {
+            if (at + strlen(account) + 2 > sizeof g_cfg.same_accounts) {
+                snprintf(err, (size_t)en, "Too many accounts");
+                rc = -1;
+            } else {
+                snprintf(g_cfg.same_accounts + at, sizeof g_cfg.same_accounts - at, "%s%s", at ? "," : "", account);
+            }
+        }
+    } else if (!strcmp(g_cfg.account, account) || same_person(account)) {
+        snprintf(err, (size_t)en, "This account said it's %s", g_cfg.username);
+        rc = -1;
+    } else {
+        if (!g_cfg.account[0]) {
+            int k = n == 1 && !owner[0] ? 0 : -1;
+            for (int i = 0; i < n; i++) if (owner[0] && !strcmp(who[i].id, owner)) k = i;
+            if (k < 0) {
+                snprintf(err, (size_t)en, "Choose whose saves are here now");
+                rc = -1;
+            } else {
+                config_bind_account(who[k].id, who[k].name);
+            }
+        }
+        on = !rc;
+    }
+    if (!rc && !on && config_save()) {
+        snprintf(err, (size_t)en, "could not save config");
+        rc = -1;
+    }
+    config_unlock();
+    return on ? users_enable(1, err, en) : rc;
+}
+
+void users_paired(void) {
+    config_lock();
+    if (!g_cfg.multi_user && !g_cfg.account[0] && g_seen[0]) {
+        config_bind_account(g_seen, g_name);
+        config_save();
+    }
+    config_unlock();
 }
 
 int users_changing(void) { return g_waiting; }
@@ -292,12 +394,31 @@ int users_waiting(char *err, int en) {
 
 cJSON *users_status(void) {
     cJSON *j = cJSON_CreateObject();
+    int whose = 0;
+    char seen[24];
     config_lock();
+    const int ask = !g_cfg.multi_user && g_seen[0] && config_is_paired() && g_cfg.setup_complete &&
+                    strcmp(g_seen, g_cfg.account) != 0 && !same_person(g_seen);
+    whose = ask && !g_cfg.account[0];
+    str_copy(seen, sizeof seen, g_seen);
+    cJSON_AddStringToObject(j, "id", g_seen);
+    cJSON_AddBoolToObject(j, "ask", ask);
     cJSON_AddBoolToObject(j, "supported", g_supported);
     cJSON_AddBoolToObject(j, "on", g_cfg.multi_user);
     cJSON_AddStringToObject(j, "account", g_cfg.multi_user ? g_cfg.account_name : g_name);
     cJSON_AddBoolToObject(j, "first", !g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account));
     cJSON_AddBoolToObject(j, "waiting", g_waiting);
     config_unlock();
+    if (whose) {
+        plat_person who[PEOPLE];
+        const int n = owners(seen, who);
+        cJSON *list = cJSON_AddArrayToObject(j, "owners");
+        for (int i = 0; i < n; i++) {
+            cJSON *p = cJSON_CreateObject();
+            cJSON_AddStringToObject(p, "id", who[i].id);
+            cJSON_AddStringToObject(p, "name", who[i].name);
+            cJSON_AddItemToArray(list, p);
+        }
+    }
     return j;
 }

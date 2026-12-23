@@ -211,6 +211,13 @@ class RommPS final : public app::Concept
             update_pair(input, dt, feedback);
             return;
         }
+        // An account nobody has seen here: whose RomM user is this? Once a launch, for each account.
+        if (ready && app_.status().accounts_ask && app_.status().account_id != who_asked_ && !calling && !sheet_open_ &&
+            !setup_.editing())
+        {
+            who_asked_ = app_.status().account_id;
+            setup_.ask_who();
+        }
         // Settings' Emulators opens that setup step on its own.
         if (settings_.take_emulators_request())
             setup_.edit_emulators();
@@ -2061,6 +2068,7 @@ class RommPS final : public app::Concept
     bool pair_open_ = false;           // saying collections need pairing again, or that RomM signed the console out
     bool pair_signed_out_ = false;     // which of the two
     bool signed_out_asked_ = false;    // this time it's signed out
+    std::string who_asked_;            // the account asked this launch whether the RomM user is theirs
     rommps::RowList pair_list_;
 };
 

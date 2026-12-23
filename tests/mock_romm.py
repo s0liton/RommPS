@@ -328,7 +328,7 @@ class H(BaseHTTPRequestHandler):
         was = USERS[DB.get("user_now", 1)]
         if DB.get("user_now", 1) != who:
             for k in PER_USER:
-                was[k] = DB.get(k)
+                was[k] = DB.get(k, was.get(k))  # never set: still what they started with
                 DB[k] = USERS[who][k]
             DB["user_now"] = who
         TOKEN, DEVICE_ID = USERS[who]["token"], USERS[who]["device"]

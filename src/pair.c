@@ -13,6 +13,7 @@
 #include "romm.h"
 #include "state.h"
 #include "sync.h"
+#include "users.h"
 #include "util.h"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -80,14 +81,32 @@ static void pairing_account(char *out, size_t n) {
 }
 
 /* account: who asked for it. Someone else signed in meanwhile keeps their own
- * pairing. Bound only since (separate saves turned on): still the same person. */
+ * pairing. Bound only since (multiple user support turned on): still the same person. */
 static int finish_pairing(const char *base, const char *token, const char *device_id, const char *account) {
-    char was_user[sizeof g_cfg.user_id];
+    char was_user[sizeof g_cfg.user_id], auth[300], id[sizeof g_cfg.user_id], other[64] = "";
+    /* Who it is comes first: two accounts as one RomM user would mix their saves there. */
+    long st = 0;
+    snprintf(auth, sizeof auth, "Bearer %s", token);
+    cJSON *me = romm_call_raw(base, auth, "GET", "/api/users/me", NULL, &st);
+    romm_user_id(st == 200 ? me : NULL, "id", id, sizeof id);
+    config_lock();
+    const int several = g_cfg.multi_user, taken = config_user_taken(id, other, sizeof other);
+    config_unlock();
+    if (several && (taken || !id[0])) {
+        char why[200];
+        if (taken) snprintf(why, sizeof why, "%s already uses that RomM user on this %s. Sign in to RomM as yourself and approve again.", other[0] ? other : "Another account", plat_here());
+        else snprintf(why, sizeof why, "RomM didn't say who approved it. Try again.");
+        LOGW("not paired: %s", why);
+        set_status("error", why);
+        cJSON_Delete(me);
+        return -1;
+    }
     config_lock();
     if (account[0] && strcmp(account, g_cfg.account) != 0) {
         config_unlock();
         LOGW("another account signed in while pairing: not paired");
         set_status("error", "Another account signed in meanwhile. Start again.");
+        cJSON_Delete(me);
         return -1;
     }
     /* The server and device it already was (RomM signed it out, or the user
@@ -101,11 +120,9 @@ static int finish_pairing(const char *base, const char *token, const char *devic
     config_unlock();
     romm_link_reset();
     sync_outage_over();
-    long st = 0;
-    cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
     config_lock();
     if (st == 200) str_copy(g_cfg.username, sizeof g_cfg.username, jget_str(me, "username", ""));
-    romm_user_id(st == 200 ? me : NULL, "id", g_cfg.user_id, sizeof g_cfg.user_id);
+    str_copy(g_cfg.user_id, sizeof g_cfg.user_id, id);
     if (was_user[0] && strcmp(was_user, g_cfg.user_id)) again = 0; /* as someone else */
     config_save();
     config_unlock();
@@ -115,6 +132,7 @@ static int finish_pairing(const char *base, const char *token, const char *devic
     set_status("ok", msg);
     LOGI("paired with %s, device %s", base, device_id);
     if (!plat_app_installed()) plat_notify("%s: paired with RomM\n%s", plat_product(), base);
+    if (!again) users_paired();
     if (again) LOGI("paired again with the same RomM: what's synced with it stays");
     else sync_new_pairing();
     sync_request("paired");
@@ -216,7 +234,9 @@ int pair_with_code(const char *server_url, const char *code, char *err, int en) 
     }
     g_generation++;
     if (finish_pairing(base, token, device_id, account)) {
-        snprintf(err, (size_t)en, "Another account signed in meanwhile. Start again.");
+        pthread_mutex_lock(&g_lock);
+        snprintf(err, (size_t)en, "%s", g_message);
+        pthread_mutex_unlock(&g_lock);
         return -1;
     }
     return 0;

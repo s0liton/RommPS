@@ -793,6 +793,12 @@ void App::refresh_status()
         status_.accounts_first = flag(users, "first");
         status_.accounts_waiting = flag(users, "waiting");
         status_.account = plain(str(users, "account"));
+        status_.account_id = str(users, "id");
+        status_.accounts_ask = flag(users, "ask");
+        status_.owners.clear();
+        const cJSON *owner;
+        cJSON_ArrayForEach(owner, cJSON_GetObjectItemCaseSensitive(users, "owners"))
+            status_.owners.emplace_back(str(owner, "id"), plain(str(owner, "name")));
         status_.uptime = num(j.get(), "uptime");
         const cJSON *sync = cJSON_GetObjectItemCaseSensitive(j.get(), "sync");
         status_.syncing = flag(sync, "running");
