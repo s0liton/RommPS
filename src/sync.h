@@ -11,6 +11,9 @@ void sync_init(void);                    /* starts the worker thread */
 void sync_request(const char *reason);   /* queued; repeats are merged */
 /* After pairing: forgets the game and save ids of any server before. */
 void sync_new_pairing(void);
+/* Paired again, or the server moved: the next failed sync is one worth a
+ * notification again (they're told once an outage). */
+void sync_outage_over(void);
 /* Whether the games here are still being matched after one: until that's
  * done, a game not reached yet looks like it isn't here. */
 int sync_matching(void);

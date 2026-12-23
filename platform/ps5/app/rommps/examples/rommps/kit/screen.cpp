@@ -189,9 +189,20 @@ class RommPS final : public app::Concept
             collections_checked_ = true;
             app_.want_collections();
         }
-        if (ready && !pair_asked_ && app_.collections_need_pair() && !calling && !setup_.editing())
+        // RomM signed the console out (its token deleted or expired there):
+        // said once each time it happens, with the way back in.
+        if (app_.status().server_state.empty()) // not while it's merely unreachable for a moment, still signed out
+            signed_out_asked_ = false;
+        if (ready && app_.status().signed_out() && !signed_out_asked_ && !pair_open_ && !calling && !setup_.editing())
+        {
+            signed_out_asked_ = pair_open_ = pair_signed_out_ = true;
+            pair_list_.set_focus(0);
+            feedback.play(audio::Cue::modal_open);
+        }
+        if (ready && !pair_asked_ && !pair_open_ && app_.collections_need_pair() && !calling && !setup_.editing())
         {
             pair_asked_ = pair_open_ = true;
+            pair_signed_out_ = false;
             pair_list_.set_focus(0);
             feedback.play(audio::Cue::modal_open);
         }
@@ -204,7 +215,13 @@ class RommPS final : public app::Concept
         if (settings_.take_emulators_request())
             setup_.edit_emulators();
         if (settings_.take_server_request())
-            setup_.edit_server();
+        {
+            // Signed out: there's nothing to move, the pairing is what's asked for again.
+            if (app_.status().signed_out())
+                setup_.pair_again(app_);
+            else
+                setup_.edit_server();
+        }
         const bool setting_up = (!ready && app_.status().known && app_.status().reachable) || setup_.editing();
         if (setting_up && !setting_up_ && !setup_.editing())
             setup_.enter();
@@ -1068,11 +1085,11 @@ class RommPS final : public app::Concept
                         clock_);
     }
 
-    // ---------------------------------------------------------------- collections need pairing again
+    // ---------------------------------------------------------------- pairing again: for collections, or signed out
 
-    static std::vector<rommps::Row> pair_rows()
+    std::vector<rommps::Row> pair_rows() const
     {
-        return {{rommps::RowKind::action, "Open Settings"}, {rommps::RowKind::action, "Not now"}};
+        return {{rommps::RowKind::action, pair_signed_out_ ? "Pair again" : "Open Settings"}, {rommps::RowKind::action, "Not now"}};
     }
 
     void update_pair(const InputFrame &pad, float dt, app::Feedback &feedback)
@@ -1092,6 +1109,11 @@ class RommPS final : public app::Concept
         {
             feedback.play(audio::Cue::select);
             pair_open_ = false;
+            if (pair_signed_out_)
+            {
+                setup_.pair_again(app_);
+                return;
+            }
             tab_ = kSettings;
             tab_age_ = 0.0f;
             settings_.enter(app_);
@@ -1108,10 +1130,14 @@ class RommPS final : public app::Concept
         solid.a = 1.0f;
         list.rounded_rect(box, L.radius, solid);
         draw_panel(list, box);
-        ui::text(list, context_.fonts.display, "Collections are here", box.x + 48, box.y + 84, 40, L.panel_text);
+        ui::text(list, context_.fonts.display, pair_signed_out_ ? "Signed out of RomM" : "Collections are here", box.x + 48,
+                 box.y + 84, 40, L.panel_text);
         ui::paragraph(list, context_.fonts.regular,
-                      "RomM's collections now show in the Library. To see them, pair with RomM again: in Settings, "
-                      "Unpair from RomM, then pair. Your games and saves stay.",
+                      pair_signed_out_
+                          ? "RomM no longer accepts this " ROMM_HERE "'s pairing, so nothing syncs or downloads. Pair again to "
+                            "carry on. Your games and saves stay."
+                          : "RomM's collections now show in the Library. To see them, pair with RomM again: in Settings, "
+                            "Unpair from RomM, then pair. Your games and saves stay.",
                       box.x + 48, box.y + 146, 26, box.w - 96, 36, L.muted, 4);
         pair_list_.draw(list, context_.fonts, L, pair_rows(), {box.x + 16, box.y + 300, box.w - 32, 2 * rommps::RowList::kRowHeight},
                         clock_);
@@ -1309,8 +1335,13 @@ class RommPS final : public app::Concept
                     : s.reachable ? L.warning
                                   : L.danger);
         if (trouble)
-            ui::text(list, fonts.semibold, "Difficulties connecting to server", 1824, 122, 20, L.warning.with_alpha(pulse),
-                     gfx::Align::right);
+            ui::text(list, fonts.semibold,
+                     s.server_state == "offline"      ? "No network connection"
+                     : s.server_state == "no_answer"  ? "RomM isn't answering"
+                     : s.server_state == "not_romm"   ? "No RomM at the server's address"
+                     : s.signed_out()                 ? "Signed out of RomM"
+                                                      : "Difficulties connecting to server",
+                     1824, 122, 20, L.warning.with_alpha(pulse), gfx::Align::right);
         list.pop_opacity();
     }
 
@@ -2027,7 +2058,9 @@ class RommPS final : public app::Concept
     rommps::RowList move_list_;
     bool collections_checked_ = false; // asked RomM for them, this launch
     bool pair_asked_ = false;          // this launch
-    bool pair_open_ = false;           // saying collections need pairing again
+    bool pair_open_ = false;           // saying collections need pairing again, or that RomM signed the console out
+    bool pair_signed_out_ = false;     // which of the two
+    bool signed_out_asked_ = false;    // this time it's signed out
     rommps::RowList pair_list_;
 };
 

@@ -284,7 +284,7 @@ static cJSON *status_json(void) {
     cJSON_AddStringToObject(j, "device_id", g_cfg.device_id);
     cJSON_AddNumberToObject(j, "web_port", g_cfg.web_port);
     config_unlock();
-    /* RomM not answering: the clients say so (it's checked again meanwhile). */
+    /* RomM can't be used: the clients say why (it's checked again meanwhile). */
     char trouble[256];
     config_lock();
     char server[sizeof g_cfg.server_url];
@@ -298,9 +298,13 @@ static cJSON *status_json(void) {
             asked = time(NULL);
             romm_check_back();
         }
-    } else if (romm_no_answer(trouble, sizeof trouble)) {
-        cJSON_AddStringToObject(j, "server_trouble", trouble);
-        romm_check_back();
+    } else {
+        const romm_link link = romm_trouble(trouble, sizeof trouble);
+        if (link != LINK_OK) {
+            cJSON_AddStringToObject(j, "server_trouble", trouble);
+            cJSON_AddStringToObject(j, "server_state", romm_link_name(link));
+            romm_check_back();
+        }
     }
     pthread_mutex_lock(&g_fg_lock);
     cJSON_AddStringToObject(j, "foreground", g_foreground);
@@ -1182,6 +1186,11 @@ static void route(request *r) {
         /* 409: a server answers there, but not the one paired with. 423: busy, try later. */
         if (rc) send_error(fd, rc == -2 ? 409 : rc == -3 ? 423 : 400, err);
         else send_ok(fd);
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/pair/cancel")) {
+        pair_cancel();
+        send_ok(fd);
         return;
     }
     if (is_post && !strcmp(r->path, "/api/pair/forget")) {

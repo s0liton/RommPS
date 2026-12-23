@@ -312,7 +312,9 @@ class H(BaseHTTPRequestHandler):
         return None, None
 
     def authed(self):
-        if self.headers.get("Authorization") != "Bearer " + TOKEN:
+        # After _admin/sign_out the token is one RomM no longer knows (deleted,
+        # expired, its device removed) until the next pairing hands out another.
+        if DB.get("signed_out") or self.headers.get("Authorization") != "Bearer " + TOKEN:
             self.reply(401, {"detail": "Not authenticated"})
             return False
         return True
@@ -326,6 +328,16 @@ class H(BaseHTTPRequestHandler):
         if SLOW["path"] and p.startswith(SLOW["path"]):
             time.sleep(SLOW["seconds"])
         with LOCK:
+            if p == "/_admin/sign_out" and method == "POST":
+                DB["signed_out"] = bool(self.json_body().get("on", True))
+                return self.reply(200, {"ok": True})
+            if p == "/_admin/stranger" and method == "POST":
+                # Something else answers at the address from now on, as a router's own page does.
+                DB["stranger"] = bool(self.json_body().get("on", True))
+                return self.reply(200, {"ok": True})
+            if DB.get("stranger") and not p.startswith("/_admin/"):
+                self.body()
+                return self.reply(401, {"error": {"code": 401, "message": "Unauthorized"}})
             # no auth needed
             n = int(self.headers.get("Content-Length") or 0)
             if DB["max_upload"] and p in ("/api/saves", "/api/states") and method == "POST" and n > DB["max_upload"]:
@@ -359,6 +371,7 @@ class H(BaseHTTPRequestHandler):
                 pend["polls"] += 1
                 if pend["polls"] < 2:
                     return self.reply(400, {"detail": "authorization_pending"})
+                DB["signed_out"] = False
                 return self.reply(200, {"access_token": TOKEN, "device_id": DEVICE_ID, "scopes": [], "expires_at": None})
             if parts[0] == "_github":
                 d = os.environ.get("MOCK_RELEASE_DIR", "")

@@ -1170,7 +1170,7 @@ static int smp_list_edit(const char *list, const cJSON *lines, int add) {
         }
         p += ll + (p[ll] == '\n');
     }
-    cJSON_ArrayForEach(l, add ? lines : NULL) {
+    cJSON_ArrayForEach(l, (add ? lines : NULL)) {
         const cJSON *h;
         int there = 0;
         cJSON_ArrayForEach(h, have) there |= !strcmp(h->valuestring, l->valuestring);
@@ -2080,7 +2080,7 @@ cJSON *library_platforms(char *err, int en) {
     long st = 0;
     cJSON *plats = romm_call("GET", "/api/platforms", NULL, &st);
     if (st != 200 || !cJSON_IsArray(plats)) {
-        if (st || !romm_no_answer(err, en)) snprintf(err, (size_t)en, "could not load platforms (HTTP %ld)", st);
+        if (!romm_trouble(err, en)) snprintf(err, (size_t)en, "could not load platforms (HTTP %ld)", st);
         cJSON_Delete(plats);
         return NULL;
     }
@@ -2194,7 +2194,7 @@ static int collections_of(collection_kind kind, const char *me, cJSON ***all, in
             snprintf(err, (size_t)en, "RomM didn't allow reading collections: pair %s again to grant it", plat_product());
             *refused = 1;
         }
-        else if (st || !romm_no_answer(err, en))
+        else if (!romm_trouble(err, en))
             snprintf(err, (size_t)en, "could not load collections (HTTP %ld)", st);
         cJSON_Delete(list);
         return -1;
@@ -2807,7 +2807,7 @@ cJSON *library_details(int rom_id, char *err, int en) {
     long st = 0;
     cJSON *rom = romm_call("GET", path, NULL, &st);
     if (st != 200 || !rom) {
-        if (st || !romm_no_answer(err, en)) snprintf(err, (size_t)en, "could not load the game from RomM (HTTP %ld)", st);
+        if (!romm_trouble(err, en)) snprintf(err, (size_t)en, "could not load the game from RomM (HTTP %ld)", st);
         cJSON_Delete(rom);
         return NULL;
     }
@@ -3577,7 +3577,7 @@ cJSON *library_roms(const library_scope *scope, const char *search, int offset, 
     long st = 0;
     if (romm_list(path, offset, limit, add_library_rom, out, &st) < 0) {
         if (st == 200) snprintf(err, (size_t)en, "could not read RomM's list of games (see the log)");
-        else if (st || !romm_no_answer(err, en)) snprintf(err, (size_t)en, "could not load games (HTTP %ld)", st);
+        else if (!romm_trouble(err, en)) snprintf(err, (size_t)en, "could not load games (HTTP %ld)", st);
         cJSON_Delete(out);
         return NULL;
     }

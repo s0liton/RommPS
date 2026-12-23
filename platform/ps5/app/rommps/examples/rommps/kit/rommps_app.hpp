@@ -252,7 +252,11 @@ struct Status
     bool paired = false, setup_complete = false;
     bool busy = false; // syncing, or a download queued or running: the server's address stays as it is meanwhile
     std::string version, server, user, ip, error;
-    std::string server_trouble; // RomM isn't answering: what the payload says, "" while it does
+    std::string server_trouble; // RomM can't be used: what the payload says of it, "" while it can
+    // Why: "offline" (no network here), "no_answer", "not_romm" (something else
+    // answers at the address), "signed_out" (RomM let the pairing go: pair again).
+    std::string server_state;
+    bool signed_out() const { return server_state == "signed_out"; }
     int port = 8780;
     int tracked_saves = 0, conflicts = 0, sync_count = 0;
     bool syncing = false;
@@ -336,6 +340,8 @@ class App
     // The payload into the HEN's autostart folder, so it starts with the console.
     void install_autostart(Api::Callback done);
     const std::vector<Platform> &platforms() const { return platforms_; }
+    // Why the platforms didn't load the last time they were asked for, "" if they did.
+    const std::string &platforms_error() const { return platforms_error_; }
     // The collections of every kind the payload offers: the user's own, then
     // other users' public ones, each by name. Asked for when first looked at
     // (want_collections) and when refresh_collections says so.
@@ -441,6 +447,8 @@ class App
 
     // Pairing: asks RomM for a code to approve (status().pairing follows it).
     void pair_start(const std::string &server_url, bool tls_verify);
+    // Gives up a pairing RomM hasn't approved yet; the one in place stays.
+    void pair_cancel();
     void pair_forget();
     // The same RomM server at another address: the pairing moves there
     // (/api/server/move), or the answer says why not (409: another server,
@@ -501,6 +509,8 @@ class App
     int covers_in_flight_ = 0, next_cover_worker_ = 0;
     Status status_;
     std::vector<Platform> platforms_;
+    std::string platforms_error_;
+    float platforms_wait_ = 0; // seconds before they're asked for again
     std::vector<Collection> collections_;
     std::string collections_error_;
     bool collections_loaded_ = false;
@@ -520,6 +530,8 @@ class App
     };
     std::unordered_map<std::string, CachedList> lists_;
     double clock_ = 0;
+    std::string said_; // the last notification, and when (say())
+    double said_at_ = 0;
     Config config_;
     Update update_;
     float update_timer_ = 0;

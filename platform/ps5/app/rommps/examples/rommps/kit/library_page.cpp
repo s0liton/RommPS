@@ -719,8 +719,13 @@ void LibraryPage::draw_platforms(hui::gfx::DrawList &list, const hui::ui::Fonts 
     ui::text(list, fonts.semibold, label, kMargin, top, 24, look.text);
     if (all.empty())
     {
-        const bool failed = browse_ == kByCollection && !app.collections_error().empty();
+        bool failed = browse_ == kByCollection && !app.collections_error().empty();
         std::string empty = "Loading your platforms";
+        // RomM away: what the background service says of it, which is the whole story.
+        if (browse_ == kByPlatform && !app.status().server_trouble.empty())
+            empty = app.status().server_trouble, failed = true;
+        else if (browse_ == kByPlatform && !app.platforms_error().empty())
+            empty = "Couldn't load your platforms: " + app.platforms_error(), failed = true;
         if (browse_ == kByCollection)
             empty = !app.collections_loaded() ? "Loading your collections"
                     : failed                  ? "Couldn't load your collections: " + app.collections_error()

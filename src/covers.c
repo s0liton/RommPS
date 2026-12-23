@@ -632,7 +632,16 @@ static void *worker(void *arg) {
             size_t len = 0;
             const char *type;
             char why[160];
-            if (covers_fetch(p, &body, &len, &type) == 0) {
+            if (romm_trouble(why, sizeof why) && !romm_no_answer(why, sizeof why)) {
+                /* Signed out of RomM, or it isn't RomM there: no cover comes
+                 * until that's over, and a cover's own fetch can't tell when. */
+                covers_warm(p);
+                pthread_mutex_lock(&g_lock);
+                str_copy(g_state, sizeof g_state, "waiting");
+                pthread_mutex_unlock(&g_lock);
+                romm_check_back();
+                sleep(10);
+            } else if (covers_fetch(p, &body, &len, &type) == 0) {
                 free(body);
             } else if (http_out_of_memory()) {
                 /* No room for it now: it goes first again once some is free,

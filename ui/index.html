@@ -415,16 +415,34 @@ function showTab(name) {
 }
 each(".tab", function (t) { t.onclick = function () { showTab(t.dataset.tab); }; });
 
+// RomM signed the console out: a new code to approve at the same address,
+// under the server's line. The pairing in place stays until RomM approves, so
+// what's synced is kept (unpairing first would let it go).
+function pairAgain(s) {
+  var p = s.pairing || {};
+  if (state.pairAgain && p.status === "ok") { state.pairAgain = false; toast("Paired"); }
+  if (state.pairAgain && p.status === "error") { state.pairAgain = false; toast(p.message || "RomM didn't accept the pairing"); }
+  if (state.pairAgain && p.status === "pending")
+    return '<div style="font-size:14px">Open ' + esc(p.verification_url) + ' and enter <b>' + esc(p.user_code) + '</b></div>';
+  return s.server_state === "signed_out" && !state.pairAgain ? '<div><button id="pairAgain">Pair again</button></div>' : "";
+}
+$("conn").onclick = function (e) {
+  if (!e.target || e.target.id !== "pairAgain") return;
+  state.pairAgain = true;
+  api("POST", "/api/pair/start", { server_url: state.status.server_url }).then(function () { poll(); }, function (err) { state.pairAgain = false; toast(err.message); });
+};
+
 // Status
 function renderStatus(s) {
   // The PS4's browser can't keep up with the frosted glass blur: it goes, the theme stays.
   if (s.platform === "ps4" && !renderStatus.flat) { renderStatus.flat = true; document.documentElement.style.setProperty("--glass", "none"); }
   state.status = s;
-  // RomM not answering: an amber dot, and a pulsing line under the server.
+  // RomM can't be used: an amber dot, and why in a pulsing line under the server.
   $("conn").innerHTML = s.paired
     ? (s.server_trouble ? '<span class="warn pulse">&#9679;</span> ' : '<span class="ok">&#9679;</span> ') +
       esc(s.username || "") + " at " + esc(s.server_url.replace(/^https?:\/\//, "")) +
-      (s.server_trouble ? '<div class="warn pulse" style="font-size:14px">Difficulties connecting to server</div>' : "")
+      (s.server_trouble ? '<div class="warn pulse" style="font-size:14px">' + esc(s.server_trouble) + '</div>' : "") +
+      pairAgain(s)
     : '<span class="warn">&#9679;</span> Not paired';
   if (!s.paired || !s.setup_complete) {
     if (!document.querySelector("#pair.active") && !document.querySelector("#log.active")) showTab("pair");

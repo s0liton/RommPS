@@ -39,6 +39,7 @@ namespace
 {
 
 constexpr float kStatusEvery = 3.0f;
+constexpr float kPlatformsEvery = 15.0f;
 constexpr float kQueueEvery = 1.0f;     // while one is running
 constexpr float kQueueIdleEvery = 5.0f; // otherwise
 constexpr int kCoverRetries = 3;            // a failed cover is tried again after 15, 30, 60 s
@@ -445,6 +446,13 @@ void App::say(const std::string &message)
     // The console's own notification, through RomM Sync (an app can't send
     // one): "Couldn't cancel: <why>" shows "Couldn't cancel" in bold with the
     // reason above it. Drawn in the app when RomM Sync can't be reached.
+    // The console queues its notifications and shows each for seconds, so
+    // one said over and over outlasts its cause by minutes: the same words
+    // aren't said twice in a row within ten seconds.
+    if (message == said_ && clock_ - said_at_ < 10.0)
+        return;
+    said_ = message;
+    said_at_ = clock_;
     if (status_.reachable)
     {
         std::string text = message;
@@ -518,6 +526,7 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
     status_timer_ += dt;
     if (status_timer_ >= kStatusEvery && !status_busy_)
         refresh_status();
+    platforms_wait_ -= dt;
     update_timer_ += dt;
     if (update_.busy() && !update_busy_ && update_timer_ >= 1.0f)
         refresh_update();
@@ -772,6 +781,12 @@ void App::refresh_status()
         status_.server = str(j.get(), "server_url");
         status_.user = plain(str(j.get(), "username"));
         status_.server_trouble = plain(str(j.get(), "server_trouble"));
+        // RomM can be used again (or can't, another way): the platforms are asked for now.
+        if (const std::string state = str(j.get(), "server_state"); state != status_.server_state)
+        {
+            status_.server_state = state;
+            platforms_wait_ = 0;
+        }
         status_.uptime = num(j.get(), "uptime");
         const cJSON *sync = cJSON_GetObjectItemCaseSensitive(j.get(), "sync");
         status_.syncing = flag(sync, "running");
@@ -823,7 +838,7 @@ void App::refresh_status()
         if (!config_.known)
             refresh_config();
         const bool ready = status_.paired && status_.setup_complete;
-        if (ready && (!was_paired_ || platforms_.empty()) && !platforms_busy_)
+        if (ready && (!was_paired_ || (platforms_.empty() && platforms_wait_ <= 0)) && !platforms_busy_)
         {
             refresh_platforms();
             refresh_installed();
@@ -843,13 +858,15 @@ void App::refresh_status()
 void App::refresh_platforms()
 {
     platforms_busy_ = true;
+    // None came (RomM away, or no games in it yet): asked for again in a
+    // while, not at every look at the status. The Library says why; a
+    // notification each time would queue up on the console.
+    platforms_wait_ = kPlatformsEvery;
     api_.get("/api/platforms", [this](const Response &r) {
         platforms_busy_ = false;
+        platforms_error_ = r.ok() ? "" : plain(r.message().c_str());
         if (!r.ok())
-        {
-            say("Couldn't load your platforms: " + r.message());
             return;
-        }
         std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
         std::vector<Platform> list;
         const cJSON *p;
@@ -1617,6 +1634,14 @@ void App::server_move(const std::string &server_url, bool tls_verify, Api::Callb
             refresh_status();
         }
         done(r);
+    });
+}
+
+void App::pair_cancel()
+{
+    api_.post("/api/pair/cancel", "{}", [this](const Response &) {
+        status_.pairing.clear();
+        refresh_status();
     });
 }
 

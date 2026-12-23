@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/utsname.h>
+#include <unistd.h>
 
 #include "platform.h"
 #include "util.h"
@@ -188,6 +189,10 @@ void plat_console_name(char *buf, size_t n) {
 
 void plat_local_ip(char *buf, size_t n) {
     buf[0] = 0;
+    /* Tests take the network away with a file. */
+    char off[PATH_MAX_LEN];
+    path_join(off, sizeof off, g_data, "no_network");
+    if (access(off, F_OK) == 0) return;
     struct ifaddrs *ifs, *i;
     if (getifaddrs(&ifs) != 0) return;
     for (i = ifs; i; i = i->ifa_next) {

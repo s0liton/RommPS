@@ -132,6 +132,8 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
 
     r[kEmulators] = {RowKind::action, "Configure Emulators", "", ""};
     r[kMove] = {RowKind::action, "Update Server Connection", "", app.status().server};
+    if (app.status().signed_out())
+        r[kMove] = {RowKind::action, "Pair with RomM again", "", "RomM signed this " ROMM_HERE " out"};
     r[kSetup] = {RowKind::action, "Re-run setup wizard", "", ""};
     r[kForget] = {RowKind::action, "Unpair from RomM", "", "Files on this " ROMM_HERE " are kept"};
     r[kForget].danger = true;

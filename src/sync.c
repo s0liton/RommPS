@@ -4861,8 +4861,10 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         ready = scan_prepare(&c) == 0;
     }
     if (!ready) {
-        snprintf(res->error, sizeof res->error, "%s",
-                 c.server_status == 0 && http_out_of_memory() ? "out of memory" : "cannot reach RomM server");
+        if (c.server_status == 0 && http_out_of_memory()) snprintf(res->error, sizeof res->error, "out of memory");
+        else if (romm_trouble(res->error, sizeof res->error) != LINK_OK) LOGD("no sync: %s", res->error);
+        else if (c.server_status) snprintf(res->error, sizeof res->error, "RomM answered with an error (HTTP %ld)", c.server_status);
+        else snprintf(res->error, sizeof res->error, "cannot reach RomM server");
         res->unreachable = c.server_status == 0;
         scan_free(&c);
         return;
@@ -5309,6 +5311,36 @@ static int notify_on(void) {
 static volatile time_t g_retry_at;
 static int g_retries, g_disk_retries;
 
+/* One notification an outage, not one a failed sync (every game start and
+ * exit asks for one, and the clock does every few minutes): the user is told
+ * once that syncing fails, and once more if it turns out to need them. A sync
+ * that works ends the outage. One the user asked for always says how it went. */
+enum { TOLD_NOTHING, TOLD_FAILING, TOLD_NEEDS_THEM };
+static volatile int g_told;
+
+/* Paired again, with another server or at another address: what was said of
+ * the one before says nothing of this one. */
+void sync_outage_over(void) { g_told = TOLD_NOTHING; }
+
+static void notify_failed(romm_link link, const sync_result *r) {
+    char why[256], ip[64] = "";
+    if (link != LINK_SIGNED_OUT) {
+        plat_notify("%s: couldn't sync\n%s", plat_product(),
+                    romm_trouble(why, sizeof why) ? why : r->unreachable ? "Check your connection" : r->error);
+        return;
+    }
+    if (plat_app_installed()) {
+        plat_notify("%s: RomM signed this %s out\nPair it again in Settings", plat_product(), plat_here());
+        return;
+    }
+    config_lock();
+    const int port = g_cfg.web_port;
+    config_unlock();
+    plat_local_ip(ip, sizeof ip);
+    plat_notify("%s: RomM signed this %s out\nPair it again at http://%s:%d", plat_product(), plat_here(),
+                ip[0] ? ip : "127.0.0.1", port);
+}
+
 int sync_retry_due(void) {
     time_t at = g_retry_at;
     if (!at || time(NULL) < at) return 0;
@@ -5349,7 +5381,9 @@ static void *worker(void *arg) {
 
         int retry_in = 0;
         if (r.error[0] && r.unreachable && g_retries < MAX_RETRIES) {
-            retry_in = RETRY_FIRST_SEC << g_retries++;
+            /* ROMM_SYNC_RETRY_SEC shortens the wait in tests. */
+            const char *env = getenv("ROMM_SYNC_RETRY_SEC");
+            retry_in = (env && atoi(env) > 0 ? atoi(env) : RETRY_FIRST_SEC) << g_retries++;
             g_retry_at = time(NULL) + retry_in;
         } else if (g_disk_busy && !g_game_running && g_disk_retries < MAX_DISK_RETRIES) {
             g_disk_retries++;
@@ -5362,12 +5396,18 @@ static void *worker(void *arg) {
         }
 
         int notify = notify_on();
-        if (r.error[0] && retry_in) {
-            LOGE("sync failed: %s; trying again in %ds", r.error, retry_in);
-        } else if (r.error[0]) {
-            LOGE("sync failed: %s", r.error);
-            if (notify) plat_notify("%s: couldn't sync\n%s", plat_product(), r.unreachable ? "Check your connection" : r.error);
+        if (r.error[0]) {
+            if (retry_in) LOGE("sync failed: %s; trying again in %ds", r.error, retry_in);
+            else LOGE("sync failed: %s", r.error);
+            const romm_link link = romm_link_state();
+            const int tell = link == LINK_NOT_ROMM || link == LINK_SIGNED_OUT ? TOLD_NEEDS_THEM : TOLD_FAILING;
+            /* Nothing while it's still being tried again, unless the user asked. */
+            if ((!retry_in && tell > g_told) || !strcmp(reason, "manual")) {
+                if (notify) notify_failed(link, &r);
+                if (tell > g_told) g_told = tell;
+            }
         } else {
+            g_told = TOLD_NOTHING;
             /* Issue #10 - Added notification and log file for memory card operations. */
             LOGI("sync done: %d up, %d down, %d conflicts, %d failed, %d states, %d cards up, %d cards down; largest free block %d MB",
                  r.uploaded, r.downloaded, r.conflicts, r.failed, r.states_up, r.cards, r.cards_down, mem_largest_mb());

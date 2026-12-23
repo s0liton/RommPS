@@ -73,17 +73,25 @@ static int check_server(const char *base, char *err, int en) {
 }
 
 static void finish_pairing(const char *base, const char *token, const char *device_id) {
+    char was_user[sizeof g_cfg.user_id];
     config_lock();
+    /* The server and device it already was (RomM signed it out, or the user
+     * paired again for new permissions): what's synced with it still stands. */
+    int again = g_cfg.token[0] && !strcmp(g_cfg.server_url, base) && !strcmp(g_cfg.device_id, device_id);
+    str_copy(was_user, sizeof was_user, g_cfg.user_id);
     str_copy(g_cfg.server_url, sizeof g_cfg.server_url, base);
     str_copy(g_cfg.token, sizeof g_cfg.token, token);
     str_copy(g_cfg.device_id, sizeof g_cfg.device_id, device_id);
     g_cfg.romm_device_name[0] = 0; /* told at the first sync: RomM keeps an existing device's old name */
     config_unlock();
+    romm_link_reset();
+    sync_outage_over();
     long st = 0;
     cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
     config_lock();
     if (st == 200) str_copy(g_cfg.username, sizeof g_cfg.username, jget_str(me, "username", ""));
     romm_user_id(st == 200 ? me : NULL, "id", g_cfg.user_id, sizeof g_cfg.user_id);
+    if (was_user[0] && strcmp(was_user, g_cfg.user_id)) again = 0; /* as someone else */
     config_save();
     config_unlock();
     cJSON_Delete(me);
@@ -92,7 +100,8 @@ static void finish_pairing(const char *base, const char *token, const char *devi
     set_status("ok", msg);
     LOGI("paired with %s, device %s", base, device_id);
     if (!plat_app_installed()) plat_notify("%s: paired with RomM\n%s", plat_product(), base);
-    sync_new_pairing();
+    if (again) LOGI("paired again with the same RomM: what's synced with it stays");
+    else sync_new_pairing();
     sync_request("paired");
 }
 
@@ -256,13 +265,22 @@ int pair_move(const char *server_url, int tls_verify, char *err, int en) {
         http_set_tls_verify(verify);
         return rc;
     }
+    romm_link_reset();
+    sync_outage_over();
     LOGI("RomM is at %s now, the pairing stays", base);
     sync_request("server address changed");
     return 0;
 }
 
+void pair_cancel(void) {
+    g_generation++;
+    set_status("idle", "");
+}
+
 void pair_forget(void) {
     g_generation++;
+    romm_link_reset();
+    sync_outage_over();
     config_lock();
     g_cfg.token[0] = 0;
     g_cfg.device_id[0] = 0;

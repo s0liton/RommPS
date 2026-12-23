@@ -219,6 +219,7 @@ SetupPage::SetupPage()
 void SetupPage::edit_emulators()
 {
     editing_ = true;
+    repairing_ = false;
     leaving_ = false;
     saved_.clear();
     go(kEmulators);
@@ -227,15 +228,30 @@ void SetupPage::edit_emulators()
 void SetupPage::edit_server()
 {
     editing_ = true;
+    repairing_ = false;
     changing_ = false;
     go(kServer);
     error_.clear();
     url_known_ = false;
 }
 
+void SetupPage::pair_again(App &app)
+{
+    editing_ = repairing_ = true;
+    changing_ = false;
+    url_ = app.status().server;
+    tls_verify_ = app.config().tls_verify;
+    url_known_ = true;
+    go(kServer);
+    error_.clear();
+    busy_ = true;
+    app.pair_start(url_, tls_verify_);
+}
+
 void SetupPage::enter()
 {
     editing_ = false;
+    repairing_ = false;
     changing_ = false;
     go(kServer);
     error_.clear();
@@ -255,7 +271,7 @@ void SetupPage::go(Step step)
     {
     case kServer:
         // The key that sends the address says what it does with it.
-        keys_.style.done_label = editing_ ? "Update" : "Connect";
+        keys_.style.done_label = repairing_ ? "Pair" : editing_ ? "Update" : "Connect";
         keys_.set_layouts({url_layout(keys_.style.done_label.c_str()), hui::ui::KeyboardLayout::symbols()});
         keys_.enter();
         break;
@@ -282,9 +298,30 @@ void SetupPage::go(Step step)
 
 void SetupPage::follow_status(App &app)
 {
+    const Status &s = app.status();
+    if (repairing_)
+    {
+        // The code to approve, then back to where the app was.
+        if (s.pairing == "pending")
+        {
+            busy_ = false;
+            if (step_ != kApprove)
+                go(kApprove);
+        }
+        else if (s.pairing == "error" && (busy_ || step_ == kApprove))
+        {
+            error_ = s.pairing_message.empty() ? "RomM didn't accept the pairing" : s.pairing_message;
+            go(kServer);
+        }
+        else if (s.pairing == "ok" && step_ == kApprove)
+        {
+            app.say("Paired with RomM");
+            editing_ = repairing_ = false;
+        }
+        return;
+    }
     if (editing_)
         return; // Settings' Emulators: the setup is done, its steps don't follow the status
-    const Status &s = app.status();
     // Another server asked for while paired: steps 1 and 2 as when unpaired,
     // until RomM approves the new pairing (the old one stays until then).
     if (!s.paired || (step_ == kApprove && s.pairing == "ok"))
@@ -338,7 +375,14 @@ void SetupPage::update(App &app, const hui::InputFrame &input, float dt, hui::ui
         update_server(app, input, dt, feedback);
         break;
     case kApprove:
-        if (input.is_pressed(Action::back))
+        if (input.is_pressed(Action::back) && repairing_)
+        {
+            // Not now: the code is let go, and the app is where it was.
+            feedback.play(Cue::back);
+            app.pair_cancel();
+            editing_ = repairing_ = false;
+        }
+        else if (input.is_pressed(Action::back))
         {
             feedback.play(Cue::back);
             app.pair_forget();
@@ -415,7 +459,7 @@ void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hu
         const hui::ui::Event event = keys_.handle(input, feedback);
         if (event == hui::ui::Event::cancelled && editing_)
         {
-            editing_ = false; // back to Settings, nothing changed
+            editing_ = repairing_ = false; // back to Settings, nothing changed
             return;
         }
         if (event == hui::ui::Event::cancelled && changing_)
@@ -437,7 +481,7 @@ void SetupPage::update_server(App &app, const hui::InputFrame &pad, float dt, hu
             {
                 error_.clear();
                 busy_ = true;
-                if (editing_ || changing_)
+                if (!repairing_ && (editing_ || changing_))
                     move_server(app);
                 else
                     app.pair_start(url_, tls_verify_);
@@ -1707,13 +1751,13 @@ std::vector<hui::ui::Hint> SetupPage::hints() const
     {
     case kServer:
     {
-        std::vector<hui::ui::Hint> hints = {{Button::square, "Delete"}, {Button::triangle, tls_verify_ ? "Don't verify TLS certificate" : "Verify TLS certificate"}, {Button::r2, editing_ ? "Update" : "Connect"}};
+        std::vector<hui::ui::Hint> hints = {{Button::square, "Delete"}, {Button::triangle, tls_verify_ ? "Don't verify TLS certificate" : "Verify TLS certificate"}, {Button::r2, repairing_ ? "Pair" : editing_ ? "Update" : "Connect"}};
         if (changing_ || editing_)
             hints.push_back({Button::circle, "Back"});
         return hints;
     }
     case kApprove:
-        return {{Button::circle, "Use another server"}};
+        return {{Button::circle, repairing_ ? "Not now" : "Use another server"}};
     case kEmulators:
         if (picking_)
             return {{Button::cross, "Choose"}, {Button::circle, "Back"}};
@@ -1770,7 +1814,10 @@ void SetupPage::draw_steps(hui::gfx::DrawList &list, const hui::ui::Fonts &, con
 void SetupPage::draw_server(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app,
                             float clock) const
 {
-    if (editing_)
+    if (repairing_)
+        draw_heading(list, fonts, look, "Pair with RomM again",
+                     "RomM signed this " ROMM_HERE " out. Games and saves stay as they are.");
+    else if (editing_)
         draw_heading(list, fonts, look, "Update Server Connection",
                      "The new address of the RomM server this " ROMM_HERE " is paired with. Games and saves stay as they are.");
     else

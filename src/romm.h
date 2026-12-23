@@ -58,13 +58,32 @@ int romm_list(const char *path, int offset, int limit, romm_list_cb cb, void *ct
 cJSON *romm_call_raw(const char *base, const char *auth, const char *method, const char *path,
                      const cJSON *body, long *status);
 
-/* 1 while the paired server isn't answering at all (see http_down), with what
- * to tell the user in msg: "RomM at 192.168.1.2:8085 isn't answering". */
+/* How the paired server is doing, as the calls to it found it. */
+typedef enum {
+    LINK_OK,
+    LINK_OFFLINE,    /* nothing answers, and this console has no network at all */
+    LINK_NO_ANSWER,  /* nothing answers at the server's address (see http_down) */
+    LINK_NOT_ROMM,   /* something answers there with a 401, and it isn't RomM */
+    LINK_SIGNED_OUT, /* RomM answers and no longer takes the token: pair again */
+} romm_link;
+romm_link romm_link_state(void);
+const char *romm_link_name(romm_link l); /* "ok", "offline", "no_answer", "not_romm", "signed_out" */
+/* A new pairing or server address: what was found of the old one is let go. */
+void romm_link_reset(void);
+
+/* Why the paired server can't be used (LINK_OK, which is 0, while it can),
+ * with what to tell the user in msg: "RomM at 192.168.1.2:8085 isn't
+ * answering", "This PS5 isn't connected to a network", "RomM signed this PS5
+ * out. Pair it again". While it's not RomM or signed out, calls fail at once
+ * with a 401 and the server is asked again once a minute. */
+romm_link romm_trouble(char *msg, int n);
+/* The same, only while nothing answers at all (offline included): what comes
+ * back by itself, and is worth waiting for. */
 int romm_no_answer(char *msg, int n);
 
-/* While it isn't answering, finds out in the background when it does again
- * (one check at a time, paced as http_down says), so nothing waits for the
- * next sync to notice. */
+/* While it can't be used, finds out in the background when it can again (one
+ * check at a time, paced as http_down and romm_trouble say), so nothing waits
+ * for the next sync to notice. */
 void romm_check_back(void);
 
 /* Checks the server and fills in its version. 0 on success. */

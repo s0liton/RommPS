@@ -43,6 +43,9 @@ class SetupPage
     // Settings' Update Server Connection: just the address, for the server
     // paired with at a new one; Update or Circle goes back to Settings.
     void edit_server();
+    // RomM signed the console out: a new code to approve, at the address it
+    // already has, then back to where the app was.
+    void pair_again(App &app);
     bool editing() const { return editing_; }
     void update(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app, float clock) const;
@@ -224,6 +227,7 @@ class SetupPage
     // system key -> emulator root -> games, saves, states ("" keeps that one).
     std::map<std::string, std::map<std::string, std::array<std::string, 3>>> custom_dirs_;
     bool editing_ = false;
+    bool repairing_ = false; // editing_, and it's the pairing that's asked for again
     std::string saved_;      // save_body() + ps2_cards_ as last saved (Settings' Emulators)
     bool leaving_ = false;   // asking whether to save before going back
     RowList leave_list_;
