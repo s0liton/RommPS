@@ -693,7 +693,7 @@ function pplLoad(err) {
     if (ppl !== now) return;
     d.emulators = d.emulators.filter(function (e) { return e.players.length; });
     ppl.d = d;
-    pplSuggest(); pplDraw(err);
+    pplSuggest(); ppl.opened = JSON.stringify(pplPicked()); pplDraw(err);
   }).catch(function (e) { if (ppl === now) $("pplErr").textContent = e.message; });
 }
 // Whose the emulator says a player is, or somebody picked before. Where nobody
@@ -709,6 +709,15 @@ function pplSuggest() {
     ppl.d.accounts.forEach(function (a) { e.players.forEach(function (p) { if (same(p.name, a.name) || same(p.name, a.romm)) pick(a.id, p); }); });
     if (e.players.length === 1 && ppl.d.me) pick(ppl.d.me, e.players[0]);
   });
+}
+// What Save would send: only real picks, so None and untouched look the same.
+function pplPicked() {
+  var players = {};
+  ppl.d.emulators.forEach(function (e) {
+    players[e.id] = {};
+    ppl.d.accounts.forEach(function (a) { if (ppl.picks[e.id][a.id] && (ppl.d.all || a.id === ppl.d.me)) players[e.id][a.id] = ppl.picks[e.id][a.id]; });
+  });
+  return players;
 }
 function pplHead(left, right) { return '<div class="ppl pplHead"><span>' + esc(left) + "</span><span>" + esc(right) + "</span></div>"; }
 function pplDraw(err) {
@@ -770,10 +779,7 @@ $("pplBody").onclick = function (ev) {
     return;
   }
   if (!b.dataset.save) return;
-  ppl.d.emulators.forEach(function (e) {
-    players[e.id] = {};
-    ppl.d.accounts.forEach(function (a) { if (ppl.picks[e.id][a.id] && (ppl.d.all || a.id === ppl.d.me)) players[e.id][a.id] = ppl.picks[e.id][a.id]; });
-  });
+  players = pplPicked();
   b.disabled = true;
   api("POST", "/api/users/players", { players: players }).then(function () { toast("Saved"); pplLoad(); }, function (e) { b.disabled = false; $("pplErr").textContent = e.message; });
 };
@@ -785,9 +791,20 @@ function pplFollow(p) {
   pplLoad(err);
 }
 $("pplBack").onclick = function () {
-  if (ppl.link) api("POST", "/api/pair/cancel").then(poll, poll);
-  ppl = {};
-  showTab(state.status && !state.status.paired ? "pair" : "settings");
+  function leave() {
+    if (ppl.link) api("POST", "/api/pair/cancel").then(poll, poll);
+    ppl = {};
+    showTab(state.status && !state.status.paired ? "pair" : "settings");
+  }
+  // Changed emulator accounts and didn't save: ask, don't just drop them.
+  if (ppl.d && ppl.opened && JSON.stringify(pplPicked()) !== ppl.opened) {
+    if (!confirm("You changed some emulator accounts. Save them before leaving?\n\nOK saves them. Cancel leaves without saving.")) return leave();
+    $("pplBack").disabled = true;
+    api("POST", "/api/users/players", { players: pplPicked() }).then(function () { $("pplBack").disabled = false; toast("Saved"); leave(); },
+      function (e) { $("pplBack").disabled = false; $("pplErr").textContent = e.message; });
+    return;
+  }
+  leave();
 };
 $("wzUsers").onclick = pplOpen;
 $("accounts").onclick = pplOpen;

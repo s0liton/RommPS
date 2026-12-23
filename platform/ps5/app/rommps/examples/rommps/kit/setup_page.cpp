@@ -276,6 +276,7 @@ void SetupPage::enter()
 
 void SetupPage::go(Step step)
 {
+    asking_leave_ = false;
     step_ = step;
     step_age_ = 0.0f;
     rows_.set_focus(0);

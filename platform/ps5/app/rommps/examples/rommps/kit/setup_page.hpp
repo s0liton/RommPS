@@ -312,6 +312,12 @@ class SetupPage
     bool all_ = true;      // it can give everyone their player, not only itself
     bool people_loaded_ = false, people_loading_ = false;
     bool unlink_armed_ = false; // Unlink pressed once
+    // Accounts in emulators: the picks as the page opened with them, and
+    // whether Back with changes is asking Save, Discard or Keep editing.
+    std::vector<std::map<std::string, std::string>> picks_opened_;
+    bool asking_leave_ = false;
+    bool players_changed() const;
+    void restore_players();
     std::string pick_for_; // kPick: whose RomM user
     bool showing_code_ = false; // somebody's code to approve
     std::string link_for_, link_key_; // whose, and what the service calls them in the pairing

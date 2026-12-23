@@ -109,7 +109,34 @@ void SetupPage::load_people(App &app)
                 player_sets_.push_back(std::move(set));
         }
         suggest_players();
+        picks_opened_.clear();
+        for (const PlayerSet &set : player_sets_)
+            picks_opened_.push_back(set.picks);
     });
+}
+
+// Anything picked since the page opened that isn't saved yet. None and an
+// untouched slot are the same thing.
+bool SetupPage::players_changed() const
+{
+    if (picks_opened_.size() != player_sets_.size())
+        return false;
+    const auto same = [](const std::map<std::string, std::string> &a, const std::map<std::string, std::string> &b) {
+        for (const auto &[account, id] : a)
+            if (const auto it = b.find(account); id != (it == b.end() ? std::string() : it->second))
+                return false;
+        return true;
+    };
+    for (std::size_t i = 0; i < player_sets_.size(); ++i)
+        if (!same(player_sets_[i].picks, picks_opened_[i]) || !same(picks_opened_[i], player_sets_[i].picks))
+            return true;
+    return false;
+}
+
+void SetupPage::restore_players()
+{
+    for (std::size_t i = 0; i < player_sets_.size() && i < picks_opened_.size(); ++i)
+        player_sets_[i].picks = picks_opened_[i];
 }
 
 // Where to start from: whose the emulator says a player is, or somebody picked
@@ -274,7 +301,8 @@ void SetupPage::choose_romm(App &app, const std::string &account, const std::str
 }
 
 // ids: what each row is: "a<account>" its RomM user, "e" the accounts in
-// emulators, "r" look again, "s" save, "p<emulator index> <account>",
+// emulators, "r" look again, "s" save, "d" discard, "k" keep editing,
+// "p<emulator index> <account>",
 // "" for nothing.
 std::vector<Row> SetupPage::people_rows(const App &app, std::vector<std::string> *ids) const
 {
@@ -299,6 +327,14 @@ std::vector<Row> SetupPage::people_rows(const App &app, std::vector<std::string>
             add({RowKind::header, ""}, "");
             add({RowKind::action, "Accounts in emulators", "", "Which of each emulator's own accounts is whose"}, "e");
         }
+    }
+    else if (asking_leave_)
+    {
+        Row save{RowKind::action, busy_ ? "Saving" : "Save changes"};
+        save.enabled = !busy_;
+        add(save, "s");
+        add({RowKind::action, "Discard changes", "", "Puts back what was there when you opened this"}, "d");
+        add({RowKind::action, "Keep editing"}, "k");
     }
     else
     {
@@ -370,12 +406,19 @@ void SetupPage::update_people(App &app, const hui::InputFrame &pad, float dt, hu
         error_.clear();
         if (step_ == kPeople)
             leave_people();
-        else
+        else if (step_ == kPlayers && asking_leave_)
         {
-            if (step_ == kPlayers)
-                suggest_players(); // not saved: as it was
-            go(kPeople);
+            asking_leave_ = false; // Back on the question: Keep editing
+            rows_.set_focus(0);
         }
+        else if (step_ == kPlayers && players_changed())
+        {
+            // Changed and not saved: ask, instead of quietly throwing it away.
+            asking_leave_ = true;
+            rows_.set_focus(0);
+        }
+        else
+            go(kPeople);
         return;
     }
     const std::string id = e.row >= 0 && e.row < static_cast<int>(ids.size()) ? ids[static_cast<std::size_t>(e.row)] : "";
@@ -388,6 +431,16 @@ void SetupPage::update_people(App &app, const hui::InputFrame &pad, float dt, hu
         load_people(app);
     else if (id == "e")
         go(kPlayers);
+    else if (id == "k")
+    {
+        asking_leave_ = false;
+        rows_.set_focus(0);
+    }
+    else if (id == "d")
+    {
+        restore_players();
+        go(kPeople);
+    }
     else if (id[0] == 'a')
     {
         pick_for_ = id.substr(1);
@@ -426,6 +479,7 @@ void SetupPage::draw_people(hui::gfx::DrawList &list, const hui::ui::Fonts &font
     draw_heading(list, fonts, look, title.c_str(),
                  !error_.empty() ? error_
                  : step_ == kPeople && people_loaded_ && people_.size() < 2 ? "Add more in the " ROMM_HERE "'s Settings."
+                 : step_ == kPlayers && asking_leave_ ? "You changed some emulator accounts. Save them before going back?"
                  : step_ == kPlayers ? "Link each " ROMM_HERE " user to their own profile in these emulators, which support more than one. "
                                        "Without a RomM user, saves are still swapped for them, just not synced."
                                                                             : "");
