@@ -45,8 +45,9 @@ static const struct { const char *file, *moves; } files[] = {
     /* The console's own: its Miis, its menu. */
     {"cemu/save/00050010/1004a100/user/common/db/FFL_ODB.dat", NULL},
     {"gc/User/Wii/title/00000001/00000002/data/setting.txt", NULL},
-    {"xb/hdd/Partition1/UDATA/4d530004/s/a.bin", "xb/hdd/Partition1/UDATA/4d530004"},
-    {"xb/hdd/Partition1/TDATA/4d530004/a.bin", "xb/hdd/Partition1/TDATA/4d530004"},
+    {"xb/hdd/Partition1/UDATA/4d530004/s/a.bin", "xb/hdd/Partition1/UDATA/4d530004/s"},
+    {"xb/hdd/Partition1/UDATA/4d530004/TitleMeta.xbx", NULL},
+    {"xb/hdd/Partition1/TDATA/4d530004/a.bin", "xb/hdd/Partition1/TDATA/4d530004/a.bin"},
     {"xb/hdd/Partition1/Dashboard/xbox.xbe", NULL},
     {"xb/hdd/Partition2/xboxdash.xbe", NULL},
     {"ps2/memcards/Mcd001.ps2", "ps2/memcards/Mcd001.ps2"},

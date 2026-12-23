@@ -52,6 +52,7 @@
 #ifndef ROMM_BUNDLE_H
 #define ROMM_BUNDLE_H
 
+#include <strings.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -84,6 +85,10 @@ typedef struct {
 } bundle;
 
 int bundle_supported(const char *layout);
+/* xbox: TitleMeta.xbx and the like, the game's own and nobody's save. */
+static inline int bundle_xbox_title_file(const char *name) {
+    return !strcasecmp(name, "TitleMeta.xbx") || !strcasecmp(name, "TitleImage.xbx") || !strcasecmp(name, "SaveImage.xbx");
+}
 
 /* Picks the game's folder from candidate base folders (.../PSP/SAVEDATA,
  * .../User/GC, .../User/Wii, the 3DS SD card's .../title or Cemu's

@@ -273,6 +273,9 @@ static void xbox_folders(bundle *b, const char *hdd) {
     }
     path_join(b->dir, sizeof b->dir, udata, name);
     add_tree(b, b->dir, name, 0);
+    int saved = 0;
+    for (int i = 0; i < b->n && !saved; i++) saved = !bundle_xbox_title_file(path_basename(b->files[i].name));
+    if (!saved) b->n = 0, b->size = 0, b->mtime = 0; /* played, nothing saved */
     /* The copy an image needed (xbox_copy_out) is just clutter from here on,
      * and so is its folder once the last one's gone. */
     snprintf(copy, sizeof copy, "%s/xbox/%s", plat_data_dir(), b->game_id);

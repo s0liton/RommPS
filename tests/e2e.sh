@@ -2456,6 +2456,10 @@ for s in sorted(d['saves'], key=lambda s: s['updated_at']):
     z=zipfile.ZipFile(io.BytesIO(urllib.request.urlopen('$SV/_admin/save_content?id=%d' % s['id'], context=tls).read()))
     out[s['slot']] = (s['emulator'], sorted((n, z.read(n).decode()) for n in z.namelist()))
 print(sorted(out.items()))"; }
+mv "$OS" "$OD/held"   # started once, nothing saved: its name and pictures are no save
+syncnow
+[[ "$(ogunits)" != *autosave-ogbox* ]] || fail "a game's title files alone went up as a save: $(ogunits)"
+mv "$OD/held" "$OS"
 syncnow
 units=$(ogunits)
 [[ "$units" == *"('autosave-ogbox', ('ogbox', [('4d530004/0123456789AB/SaveMeta.xbx', 'meta'), ('4d530004/0123456789AB/savegame.bin', 'og-halo-1'), ('4d530004/TitleMeta.xbx', 'title')]))"* ]] \

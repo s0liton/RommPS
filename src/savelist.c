@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "bundle.h"
 #include "config.h"
 #include "profiles.h"
 #include "state.h"
@@ -128,9 +129,19 @@ static void ps2_card(list *l, const char *path, const char *name, const void *ar
     if (str_ends_with_ci(name, ".ps2")) add(l, path); /* a file, or a folder card */
 }
 
+/* What's in a game's folder on E:, never the folder: the emulator makes it
+ * once, and without it the game can't save (OGBox, Halo). */
+static void xbox_save(list *l, const char *path, const char *name, const void *arg) {
+    (void)arg;
+    if (!bundle_xbox_title_file(name)) add(l, path);
+}
+static void xbox_title(list *l, const char *path, const char *name, const void *arg) {
+    (void)name, (void)arg;
+    if (is_dir(path)) each(l, path, xbox_save, NULL);
+}
 static void xbox_entry(list *l, const char *path, const char *name, const void *arg) {
     (void)arg;
-    if (!strcasecmp(name, "UDATA") || !strcasecmp(name, "TDATA")) each(l, path, whole, NULL);
+    if (!strcasecmp(name, "UDATA") || !strcasecmp(name, "TDATA")) each(l, path, xbox_title, NULL);
 }
 
 static void bundle_base(list *l, const char *layout, const char *base) {
