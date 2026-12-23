@@ -475,10 +475,9 @@ void SetupPage::draw_people(hui::gfx::DrawList &list, const hui::ui::Fonts &font
         return;
     }
     const Person *one = person(pick_for_);
-    const std::string title = step_ == kPeople ? "Users" : step_ == kPlayers ? "Accounts in emulators" : (one ? shown(one->id, one->name) : "This account") + "'s RomM user";
+    const std::string title = step_ == kPeople ? "Manage Users" : step_ == kPlayers ? "Accounts in emulators" : (one ? shown(one->id, one->name) : "This account") + "'s RomM user";
     draw_heading(list, fonts, look, title.c_str(),
                  !error_.empty() ? error_
-                 : step_ == kPeople && people_loaded_ && people_.size() < 2 ? "Add more in the " ROMM_HERE "'s Settings."
                  : step_ == kPlayers && asking_leave_ ? "You changed some emulator accounts. Save them before going back?"
                  : step_ == kPlayers ? "Link each " ROMM_HERE " user to their own profile in these emulators, which support more than one. "
                                        "Without a RomM user, saves are still swapped for them, just not synced."

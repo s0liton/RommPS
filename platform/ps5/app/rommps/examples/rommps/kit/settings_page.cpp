@@ -40,11 +40,6 @@ std::string str_json(const char *key, const char *value)
     return std::string("\"") + key + "\":\"" + value + "\"";
 }
 
-const char *update_choice(const Config &c)
-{
-    return !c.update_check ? "off" : c.update_install ? "install" : "tell";
-}
-
 } // namespace
 
 void SettingsPage::enter(App &app)
@@ -71,9 +66,9 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
                   "When a save changed both on this " ROMM_HERE " and on RomM"};
     r[kConcurrency] = {RowKind::choice, "Concurrent Game Downloads", std::to_string(c.download_concurrency), ""};
     r[kNotify] = {RowKind::toggle, "Notifications", "", "", c.notify};
-    r[kUpdateCheck] = {RowKind::choice, "New versions", label_of(kUpdates, update_choice(c)),
-                       !c.update_check ? "" : !c.update_install ? "Looks once a day"
-                                                               : "Once a day, while " ROMM_APP " is closed and nothing is being played"};
+    r[kUpdateCheck] = {RowKind::toggle, "Install updates automatically", "",
+                       c.update_install ? "While " ROMM_APP " is closed and nothing is being played" : "You'll be told, and you choose when",
+                       c.update_install};
     r[kNotes] = {RowKind::action, "Release notes", "", ""};
     r[kEsde] = {RowKind::toggle, "Artwork for ES-DE", "", "Covers, boxes and logos of the games you download",
                 c.esde_media};
@@ -127,8 +122,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     r[kDiagnostics].enabled = diag_ != 1;
     {
         const Status &s = app.status();
-        r[kAccounts] = {RowKind::action, "Users", s.account,
-                        s.accounts_waiting ? "Close any open emulator to change user" : "Who plays here, and as whom on RomM"};
+        r[kAccounts] = {RowKind::action, "Manage Users", s.account, s.accounts_waiting ? "Close any open emulator to change user" : ""};
     }
     if (!c.known)
         for (int i = kTimes; i <= kEsde; ++i)
@@ -290,15 +284,13 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         app.set_config(flag_json("notify", !c.notify), [](Config &k) { k.notify = !k.notify; });
         break;
     case kUpdateCheck:
-    {
-        const std::string id = step_option(kUpdates, update_choice(c), e.step);
-        const bool check = id != "off", install = id == "install";
-        app.set_config(flag_json("update_check", check) + "," + flag_json("update_install", install), [check, install](Config &k) {
-            k.update_check = check;
-            k.update_install = install;
+        // Checking is always on now (every launch, and daily in the background):
+        // update_check gets set too, so a service from before this doesn't stay off.
+        app.set_config(flag_json("update_check", true) + "," + flag_json("update_install", !c.update_install), [](Config &k) {
+            k.update_check = true;
+            k.update_install = !k.update_install;
         });
         break;
-    }
     case kNotes:
         notes_asked_ = true;
         break;

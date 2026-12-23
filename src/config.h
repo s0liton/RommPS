@@ -29,8 +29,8 @@ typedef struct {
     int exit_delay_sec;
     int sync_states;          /* 0 off, 1 upload, 2 upload and download */
     int notify;
-    int update_check;         /* look for new releases once a day */
-    int update_install;       /* and install them, while nothing is being played */
+    int update_check;         /* unused since 1.5.0: it always looks (kept so older configs still load) */
+    int update_install;       /* install new releases by itself, while nothing is being played */
     int keep_backups;         /* local copies kept per save */
     int server_versions;      /* versions RomM keeps per save, 0 keeps all */
     int download_concurrency; /* library downloads running at once */

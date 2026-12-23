@@ -489,7 +489,7 @@ class App
 
     const Update &update() const { return update_; }
     void refresh_update();
-    void check_update();
+    void check_update(bool quiet = false); // quiet: the launch's own look, which only speaks up for a new version
     void install_update();
     const Notes &notes() const { return notes_; }
     void refresh_notes();
@@ -596,6 +596,8 @@ class App
     float update_timer_ = 0;
     bool update_busy_ = false;
     bool update_asked_ = false; // installed from here, so the Deck's app starts over
+    bool launch_checked_ = false; // looked for a new version since this launch
+    bool quiet_check_ = false;    // the look under way is the launch's: no "up to date" toast
     Notes notes_;
     float notes_timer_ = 0;
     bool notes_busy_ = false;

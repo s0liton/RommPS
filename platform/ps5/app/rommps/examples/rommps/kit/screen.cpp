@@ -1518,6 +1518,7 @@ class RommPS final : public app::Concept
             const std::string where = !s.known       ? "Connecting"
                                       : !s.reachable ? "The background service isn't running"
                                       : old_payload  ? "Updating the background service " + s.version
+                                      : s.accounts_on && !s.account.empty() ? s.account + " has no RomM user linked"
                                                      : "Not paired";
             left -= ui::text(list, fonts.regular, context_.fonts.regular.font->fit(where, 22, 640), left, 90, 22, L.muted,
                              gfx::Align::right);

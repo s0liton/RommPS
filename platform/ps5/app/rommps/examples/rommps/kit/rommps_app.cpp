@@ -531,6 +531,13 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
         refresh_status();
     platforms_wait_ -= dt;
     update_timer_ += dt;
+    // Every launch looks for a new version, once the service is up and new
+    // enough to answer. Quietly: only a new version gets a word in.
+    if (!launch_checked_ && status_.known && status_.reachable && !payload_too_old())
+    {
+        launch_checked_ = true;
+        check_update(true);
+    }
     if (update_.busy() && !update_busy_ && update_timer_ >= 1.0f)
         refresh_update();
     notes_timer_ += dt;
@@ -1765,7 +1772,13 @@ void App::refresh_update()
             return;
         }
 #endif
-        if (was_busy && !u.busy())
+        if (was_busy && !u.busy() && std::exchange(quiet_check_, false))
+        {
+            if (u.available)
+                say(u.self_update ? ROMM_APP " " + u.latest + " is available"
+                                  : ROMM_APP " " + u.latest + " is available " ROMM_UPDATE_IN);
+        }
+        else if (was_busy && !u.busy())
         {
             if (u.state == "error")
                 say("Update: " + (u.error.empty() ? u.message : u.error));
@@ -1780,10 +1793,12 @@ void App::refresh_update()
     });
 }
 
-void App::check_update()
+void App::check_update(bool quiet)
 {
-    api_.post("/api/update/check", "{}", [this](const Response &r) {
-        if (!r.ok())
+    quiet_check_ = quiet;
+    api_.post("/api/update/check", "{}", [this, quiet](const Response &r) {
+        // A 409 at launch is the service's own check already running: same result.
+        if (!r.ok() && !quiet)
             say("Couldn't look for updates: " + r.message());
         update_.state = "checking";
         refresh_update();

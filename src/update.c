@@ -133,7 +133,7 @@ static int installable(void) {
 
 static int installs_itself(void) {
     config_lock();
-    const int on = g_cfg.update_check && g_cfg.update_install;
+    const int on = g_cfg.update_install;
     config_unlock();
     return on && installable() && (strcmp(g_tried, g_latest) != 0 || time(NULL) - g_tried_at >= CHECK_EVERY_SEC);
 }
@@ -262,9 +262,9 @@ static const char *not_now(int by_itself) {
 static int start_install(int by_itself, char *err, int en);
 
 void update_tick(void) {
-    config_lock();
-    int on = g_cfg.update_check;
-    config_unlock();
+    /* Always looks: update_check is a leftover from when "Don't check" was a
+     * choice. All that's left to choose is whether it installs by itself. */
+    const int on = 1;
     time_t now = time(NULL);
     pthread_mutex_lock(&g_lock);
     time_t every = g_state == U_ERROR ? RETRY_AFTER_SEC : CHECK_EVERY_SEC;

@@ -157,8 +157,7 @@ document.title = APP;
 
 <section id="people">
   <div class="card">
-    <h2>Users</h2>
-    <p class="muted" id="pplText"></p>
+    <h2>Manage Users</h2>
     <div id="pplBody"></div>
     <p class="err" id="pplErr"></p>
     <div class="row" style="margin-top:14px"><button id="pplBack">Done</button></div>
@@ -269,7 +268,7 @@ document.title = APP;
   <div class="card">
     <h2>RomM</h2>
     <p id="srvInfo"></p>
-    <div class="row"><button id="moveOpen">Server connection</button><button id="accounts" style="display:none">Users</button><span class="muted" id="accountsInfo"></span></div>
+    <div class="row"><button id="moveOpen">Server connection</button><button id="accounts" style="display:none">Manage Users</button><span class="muted" id="accountsInfo"></span></div>
     <div id="moveBox" style="display:none">
       <label for="moveSrv">Server address</label>
       <div class="row"><input id="moveSrv" autocomplete="off"><button class="primary" id="moveGo">Update</button></div>
@@ -344,12 +343,7 @@ document.title = APP;
   <div class="card">
     <div class="row"><h2 style="margin:0">Updates</h2><button id="updCheck">Check now</button></div>
     <div id="updBody"><p class="muted">Checking</p></div>
-    <label for="updAuto">New versions</label>
-    <select id="updAuto">
-      <option value="install">Install by itself, while nothing is being played</option>
-      <option value="tell">Tell me</option>
-      <option value="off">Don't check</option>
-    </select>
+    <div class="toggle"><input type="checkbox" id="updAuto"><label for="updAuto">Install updates automatically, while nothing is being played</label></div>
     <div class="row" style="margin-top:16px"><button id="notesOpen">Release notes</button></div>
   </div>
   <div class="card" id="ps2Card" style="display:none">
@@ -684,7 +678,7 @@ function pplOptions(list, now) {
 function pplPerson(id) { return ppl.d.accounts.filter(function (p) { return p.id === id; })[0]; }
 function pplOpen() {
   ppl = { open: true };
-  $("pplText").textContent = $("pplErr").textContent = $("pplBody").innerHTML = "";
+  $("pplErr").textContent = $("pplBody").innerHTML = "";
   showTab("people"); pplLoad();
 }
 function pplLoad(err) {
@@ -723,7 +717,6 @@ function pplHead(left, right) { return '<div class="ppl pplHead"><span>' + esc(l
 function pplDraw(err) {
   var d = ppl.d, h = '<div class="pplSec">' + pplHead(HERE + " users", "RomM users");
   $("pplErr").textContent = err || "";
-  $("pplText").textContent = d.accounts.length < 2 ? "Add more in the " + HERE + "'s Settings." : "";
   d.accounts.forEach(function (p) {
     var linking = ppl.link && ppl.link.id === p.id;
     h += '<div class="ppl"><b>' + esc(pplName(p)) + "</b><span>" + (p.romm
@@ -1722,7 +1715,7 @@ function loadSettings() {
     $("states").value = c.states; $("serverVersions").value = c.server_versions; $("notify").checked = c.notify; $("tls").checked = c.tls_verify;
     $("policy").value = c.conflict_policy; $("slot").value = c.slot; $("concurrency").value = c.download_concurrency; $("backups").value = c.keep_backups;
     $("profiles").value = JSON.stringify(c.profiles, null, 2);
-    $("updAuto").value = !c.update_check ? "off" : c.update_install ? "install" : "tell";
+    $("updAuto").checked = !!c.update_install;
     state.cfg = c;
     $("themeSel").innerHTML = THEMES.map(function (t) { return '<option value="' + t.id + '"' + (t.id === c.ui_theme ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("");
   });
@@ -1909,7 +1902,7 @@ function installUpdate() {
   api("POST", "/api/update/install").then(function (u) { renderUpdate(u); watchUpdate(); }).catch(function (e) { toast(e.message, 1); });
 }
 $("updCheck").onclick = function () { api("POST", "/api/update/check").then(function (u) { renderUpdate(u); watchUpdate(); }).catch(function (e) { toast(e.message, 1); }); };
-$("updAuto").onchange = function () { api("POST", "/api/config", { update_check: this.value !== "off", update_install: this.value === "install" }).then(function () { toast("Saved"); }).catch(function (e) { toast(e.message, 1); }); };
+$("updAuto").onchange = function () { api("POST", "/api/config", { update_check: true, update_install: this.checked }).then(function () { toast("Saved"); }).catch(function (e) { toast(e.message, 1); }); };
 
 // The server's address, and its pairing. The one in place stays until RomM
 // approves another, so what's synced is kept.
