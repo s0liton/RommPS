@@ -571,6 +571,11 @@ int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
 int plat_show_app(void) {
     char err[128] = "", *argv[] = {NULL};
     if (!on_home_screen(ROMMPS_ID)) return -1;
+    /* open_title() closes what's in front, and by now that can be someone's game. */
+    if (sceSystemServiceGetAppIdOfRunningBigApp() > 0) {
+        char title[32] = "";
+        return plat_running_title(title, sizeof title) == 1 && !strcmp(title, ROMMPS_ID) ? 0 : -1;
+    }
     if (open_title(ROMMPS_ID, argv, err, sizeof err) == 0) return 0;
     LOGW("RommPS: %s", err);
     return -1;

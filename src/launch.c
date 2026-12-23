@@ -36,6 +36,7 @@ static struct {
     unsigned turn; /* a newer launch, and the older one's thread lets go */
     cJSON *run;    /* argv and cwd, for the app */
 } g_now = {.state = "idle"};
+static int g_back; /* come_back()s waiting for a game to close */
 
 static int within(const char *path, const char *dir) {
     const size_t n = strlen(dir);
@@ -350,6 +351,25 @@ static void come_back(const launch_job *j) {
     }
 }
 
+int launch_other_open(void) {
+    char title[32] = "";
+    const int r = plat_running_title(title, sizeof title);
+    return r <= 0 ? r : !plat_is_app(title) && strncmp(title, "NPXS", 4) != 0;
+}
+
+int launch_busy(void) {
+    pthread_mutex_lock(&g_lock);
+    const int busy = g_back || !strcmp(g_now.state, "saves");
+    pthread_mutex_unlock(&g_lock);
+    return busy;
+}
+
+static void going_back(int n) {
+    pthread_mutex_lock(&g_lock);
+    g_back += n;
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void *launch_thread(void *arg) {
     launch_job *j = arg;
     char file[PATH_MAX_LEN], err[256] = "";
@@ -363,7 +383,10 @@ static void *launch_thread(void *arg) {
     const plat_game g = {.emulator = j->w.emulator, .name = j->w.name, .root = j->w.root, .core = j->w.core,
                          .cores_dir = j->w.cores_dir, .system = j->w.system, .path = file, .title_id = vita};
     cJSON *run = cJSON_CreateObject();
-    const int rc = plat_play(&g, run, err, sizeof err);
+    int rc = -1;
+    /* The saves took a while, and starting a game closes what's open. */
+    if (!plat_info()->app_plays && launch_other_open() == 1) snprintf(err, sizeof err, "something else was opened meanwhile");
+    else rc = plat_play(&g, run, err, sizeof err);
     if (rc < 0) {
         LOGW("launch: %s in %s: %s", j->name, j->w.name, err);
         set_state(j, "failed", err, NULL);
@@ -374,9 +397,13 @@ static void *launch_thread(void *arg) {
             cJSON_Delete(run);
             run = NULL;
         }
-        const int ours = run == NULL;
+        const int back = !run && j->back;
+        if (back) going_back(1); /* ahead of the state, so launch_busy() never blinks */
         set_state(j, run ? "ready" : "started", "", run);
-        if (ours && j->back) come_back(j);
+        if (back) {
+            come_back(j);
+            going_back(-1);
+        }
     }
     free(j);
     return NULL;

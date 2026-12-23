@@ -112,7 +112,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     {
         update.value = "Check for updates";
         update.detail = u.state == "error" ? (u.error.empty() ? u.message : u.error)
-                        : u.state == "pending" ? "Restart the " ROMM_HERE " to finish installing"
+                        : u.state == "pending" ? u.message
                         : u.latest.empty()   ? ""
                                                : "Up to date";
     }

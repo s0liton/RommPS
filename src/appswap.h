@@ -16,11 +16,14 @@
 int appswap_unpack(const char *zip, const char *want, char *err, int en);
 /* The service the unpacked app brings, malloc'd. */
 unsigned char *appswap_service(size_t *len);
-/* The unpacked app over the one in dest. */
-int appswap_folder(const char *dest, char *err, int en);
+/* The unpacked app, of that version, over the one in dest. */
+int appswap_folder(const char *dest, const char *version, char *err, int en);
 /* One file (an AppImage) over another; from is used up. */
 int appswap_file(const char *from, const char *dest, char *err, int en);
-/* At startup: finishes a swap that was cut short, and clears up. */
+/* Finishes a swap that was cut short, or drops it when the app is newer by
+ * now, and clears up. -1 when it's still half done, and why. */
+int appswap_finish(char *err, int en);
+/* The same, at startup. */
 void appswap_resume(void);
 
 #endif

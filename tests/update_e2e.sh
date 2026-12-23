@@ -103,6 +103,8 @@ echo "3. by itself, once it's chosen, and only while the app is closed"
 rm -f "$T/data/launched.elf" "$T/data/app_shown"; echo old > "$APP/eboot.bin"; echo PPSA76677 > "$T/data/foreground"
 start; post /api/config '{"update_install":true}' >/dev/null; check; sleep 5
 [[ "$(cat "$APP/eboot.bin")" == old && "$(upd state)" == idle ]] || fail "with the app open: $(upd state)"
+echo PPSA11111 > "$T/data/foreground"; sleep 4 # nor while anything else is open, one of our games or not
+[[ "$(cat "$APP/eboot.bin")" == old && "$(upd state)" == idle ]] || fail "with something open: $(upd state)"
 rm "$T/data/foreground"
 for _ in $(seq 1 60); do [[ -e "$T/data/launched.elf" ]] && break; sleep 0.25; done
 [[ -e "$T/data/launched.elf" ]] && installed || fail "it didn't install by itself: $(upd state) $(upd error)"
@@ -111,9 +113,15 @@ stop
 
 echo "4. a power cut halfway is made up for"
 mkdir -p "$T/data/app-update/PPSA76677/sce_sys"; echo newer > "$T/data/app-update/PPSA76677/eboot.bin"; echo beside > "$APP/sce_sys/param.json.rommps-new"
-printf '%s\neboot.bin\nsce_sys/param.json\nshaders/glsl/a.spv\n' "$APP" > "$T/data/app-update/ready"
+printf '%s\n10.0.0\neboot.bin\nsce_sys/param.json\nshaders/glsl/a.spv\n' "$APP" > "$T/data/app-update/ready"
 start
 [[ "$(cat "$APP/eboot.bin" "$APP/sce_sys/param.json" "$APP/shaders/glsl/a.spv")" == $'newer\nbeside\nnew' && ! -e "$T/data/app-update" ]] || fail "the swap wasn't finished"
+stop
+# The app was updated some other way in between: the old leftovers go, and nothing is mixed in.
+mkdir -p "$T/data/app-update/PPSA76677"; echo stale > "$T/data/app-update/PPSA76677/eboot.bin"; echo stale > "$APP/sce_sys/param.json.rommps-new"
+printf '%s\n9.9.8\neboot.bin\nsce_sys/param.json\n' "$APP" > "$T/data/app-update/ready"
+start
+[[ "$(cat "$APP/eboot.bin" "$APP/sce_sys/param.json")" == $'newer\nbeside' && ! -e "$T/data/app-update" && -z "$(find "$APP" -name '*.rommps-*')" ]] || fail "an older update went over a newer app"
 
 echo "5. release notes: every release's, drafts and dev builds aside; none are news on a new console"
 get /api/notes "d['fresh']" | grep -q False || fail "news on a new console"
@@ -140,4 +148,8 @@ post /api/update/install >/dev/null
 for _ in $(seq 1 60); do [[ "$(upd state)" =~ ^(pending|error)$ ]] && break; sleep 0.25; done
 [[ "$(upd state)" == pending && "$(upd pending)" == 9.9.9 && "$(upd available)" == False ]] || fail "the AppImage: $(curl -s "$API/api/update")"
 cmp -s "$REL/$N" "$IMG" && [[ -x "$IMG" && "$(ls -A "$T/Applications")" == RommDeck.AppImage && ! -e "$T/data/launched.elf" ]] || fail "it isn't the new one"
+stop; start ROMM_SYNC_APP_DIR="$IMG"; check # the service again, ahead of the app: it knows it's in
+[[ "$(upd state)" == pending && "$(upd available)" == False ]] || fail "forgotten after a restart: $(curl -s "$API/api/update")"
+stop; echo another > "$IMG"; start ROMM_SYNC_APP_DIR="$IMG"; check
+[[ "$(upd available)" == True ]] || fail "another AppImage was taken for it"
 echo OK

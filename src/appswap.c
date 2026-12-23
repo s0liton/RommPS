@@ -27,6 +27,8 @@ static void stage_path(char *out, size_t n, const char *name) {
 
 int appswap_unpack(const char *zip, const char *want, char *err, int en) {
     char stage[PATH_MAX_LEN], p[PATH_MAX_LEN];
+    /* Unpacking over a swap that's half done would leave half of each. */
+    if (appswap_finish(err, en) != 0) return -1;
     stage_path(stage, sizeof stage, NULL);
     remove_tree(stage);
     mkdir_p(stage);
@@ -105,61 +107,101 @@ static int take_name(const char *from, const char *to) {
     return 0;
 }
 
-/* The swap itself, by the list: the app's folder on its first line, then a
- * file a line. Everything is put beside its old self first, which is the part
- * that can run out of space, and only then takes its name. Done twice, it
- * does nothing the second time. */
+/* The next line of l in out; where the one after it starts. */
+static const char *next_line(const char *l, char *out, size_t n) {
+    const size_t len = strcspn(l, "\n");
+    snprintf(out, n, "%.*s", (int)len, l);
+    return l + len + (l[len] == '\n');
+}
+
+/* The update, forgotten: what was put beside the app's files and never took
+ * their names, and the unpacked rest. */
+static void drop_swap(const char *dest, const char *files) {
+    char rel[PATH_MAX_LEN], to[PATH_MAX_LEN], beside[PATH_MAX_LEN + 16], stage[PATH_MAX_LEN];
+    while (*files) {
+        files = next_line(files, rel, sizeof rel);
+        if (!rel[0]) continue;
+        path_join(to, sizeof to, dest, rel);
+        snprintf(beside, sizeof beside, "%s" NEW, to);
+        unlink(beside);
+    }
+    stage_path(stage, sizeof stage, NULL);
+    remove_tree(stage);
+}
+
+/* Whether the app in dest is newer than version: a store, or someone by hand,
+ * got there first. */
+static int newer_there(const char *dest, const char *version) {
+    char p[PATH_MAX_LEN], v[32] = "";
+    size_t len = 0;
+    path_join(p, sizeof p, dest, SERVICE_ELF);
+    unsigned char *elf = (unsigned char *)read_file(p, &len);
+    if (elf) payload_version(elf, len, v, sizeof v);
+    free(elf);
+    return version_valid(v) && version_valid(version) && version_cmp(v, version) > 0;
+}
+
+/* The swap itself, by the list: the app's folder, the new version, then a file
+ * a line. Everything is put beside its old self first, which is the part that
+ * can run out of space, and only then takes its name. Done twice, it does
+ * nothing the second time. 0, -1 when the app is as it was and the update is
+ * forgotten, or -2 when it's for later, the list kept. */
 static int swap_by_list(const char *list, char *err, int en) {
-    char *txt = read_file(list, NULL), stage[PATH_MAX_LEN];
+    char *txt = read_file(list, NULL), stage[PATH_MAX_LEN], dest[PATH_MAX_LEN], version[64];
     if (!txt) {
         snprintf(err, (size_t)en, "can't read the update's list of files");
-        return -1;
+        return -2;
     }
     stage_path(stage, sizeof stage, APP_FOLDER);
-    char *files = strchr(txt, '\n');
-    int rc = files && dir_exists(txt[0] == '/' ? (*files = 0, txt) : "") ? 0 : -1;
-    if (rc) snprintf(err, (size_t)en, "%s's folder is gone", plat_product());
+    const char *files = next_line(next_line(txt, dest, sizeof dest), version, sizeof version);
+    int rc = 0;
+    if (dest[0] != '/' || !dir_exists(dest)) {
+        snprintf(err, (size_t)en, "%s's folder is gone", plat_product());
+        rc = -2; /* its drive may only be unplugged */
+    } else if (newer_there(dest, version)) {
+        snprintf(err, (size_t)en, "%s is newer than %s already", plat_product(), version);
+        rc = -1;
+    }
     for (int pass = 0; pass < 2 && rc == 0; pass++) {
-        for (const char *l = files + 1; *l && rc == 0;) {
-            const size_t n = strcspn(l, "\n");
+        for (const char *l = files; *l && rc == 0;) {
             char rel[PATH_MAX_LEN], from[PATH_MAX_LEN], to[PATH_MAX_LEN], beside[PATH_MAX_LEN + 16];
-            snprintf(rel, sizeof rel, "%.*s", (int)n, l);
-            l += n + (l[n] == '\n');
+            l = next_line(l, rel, sizeof rel);
             if (!rel[0]) continue;
             path_join(from, sizeof from, stage, rel);
-            path_join(to, sizeof to, txt, rel);
+            path_join(to, sizeof to, dest, rel);
             snprintf(beside, sizeof beside, "%s" NEW, to);
             if (pass == 0) {
                 if (!file_exists(from)) continue; /* moved before the power went */
                 mkdir_parent(to);
                 unlink(beside);
                 /* Across drives move_file copies, and a copy cut short is
-                 * still in the stage for next time. */
+                 * still in the stage for next time. A failure here is before
+                 * any file took its name, so the old app is still whole. */
                 if (move_file(from, beside) != 0) rc = -1;
                 else chmod(beside, 0777);
-            } else if (file_exists(beside) && take_name(beside, to) != 0) rc = -1;
+            } else if (file_exists(beside) && take_name(beside, to) != 0) rc = -2;
             if (rc) snprintf(err, (size_t)en, "can't replace %s: %s", rel, strerror(errno));
         }
     }
+    if (rc == -1) drop_swap(dest, files);
     free(txt);
     return rc;
 }
 
-int appswap_folder(const char *dest, char *err, int en) {
+int appswap_folder(const char *dest, const char *version, char *err, int en) {
     char stage[PATH_MAX_LEN], app[PATH_MAX_LEN], list[PATH_MAX_LEN], part[PATH_MAX_LEN];
     stage_path(stage, sizeof stage, NULL);
     stage_path(app, sizeof app, APP_FOLDER);
     stage_path(list, sizeof list, "ready");
     stage_path(part, sizeof part, "ready.part");
     FILE *f = fopen(part, "wb");
-    int ok = f && fprintf(f, "%s\n", dest) > 0 && list_files(app, "", f) == 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    int ok = f && fprintf(f, "%s\n%s\n", dest, version) > 0 && list_files(app, "", f) == 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
     if (f && fclose(f) != 0) ok = 0;
     if (!ok || rename(part, list) != 0) {
         snprintf(err, (size_t)en, "can't write the update's list of files: %s", strerror(errno));
         remove_tree(stage);
         return -1;
     }
-    /* A swap that fails keeps its list: the next start tries again. */
     if (swap_by_list(list, err, en) != 0) return -1;
     remove_tree(stage);
     return 0;
@@ -177,17 +219,23 @@ int appswap_file(const char *from, const char *dest, char *err, int en) {
     return 0;
 }
 
-void appswap_resume(void) {
-    char stage[PATH_MAX_LEN], list[PATH_MAX_LEN], err[256] = "";
+int appswap_finish(char *err, int en) {
+    char stage[PATH_MAX_LEN], list[PATH_MAX_LEN];
     stage_path(stage, sizeof stage, NULL);
     stage_path(list, sizeof list, "ready");
-    if (!dir_exists(stage)) return;
+    if (!dir_exists(stage)) return 0;
     if (file_exists(list)) {
         LOGI("the last update of %s was cut short: finishing it", plat_product());
-        if (swap_by_list(list, err, sizeof err) != 0) {
-            LOGE("update: %s", err);
-            return;
-        }
+        const int rc = swap_by_list(list, err, en);
+        if (rc == -2) return -1;
+        if (rc == -1) LOGW("update: %s. Dropped it", err);
+        err[0] = 0;
     }
     remove_tree(stage);
+    return 0;
+}
+
+void appswap_resume(void) {
+    char err[256] = "";
+    if (appswap_finish(err, sizeof err) != 0) LOGE("update: %s", err);
 }

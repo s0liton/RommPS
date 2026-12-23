@@ -22,5 +22,10 @@ int launch_start(int rom_id, const char *way, int back, char *err, int en);
 /* {"state": "idle", "saves", "ready", "started" or "failed", "rom_id", "error",
  * "name"}. "ready" is for the app to run: "argv" and "cwd", given once. */
 cJSON *launch_status(void);
+/* A game is on its way, or was closed and the app isn't back yet. */
+int launch_busy(void);
+/* What's in front is neither the app nor the system's own (its Settings, the
+ * store): 1 or 0, or -1 when there's something and no telling what. */
+int launch_other_open(void);
 
 #endif

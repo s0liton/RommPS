@@ -84,6 +84,12 @@ curl -s -X POST "$API/api/launch" -d '{"rom_id":731}' | grep -q "no emulator her
 echo "the console didn't open it" > "$T/data/play_fail"; post /api/launch '{"rom_id":711}' >/dev/null; launched failed
 get /api/launch "d['error']" | grep -q "didn't open" || fail "why: $(curl -s "$API/api/launch")"; rm "$T/data/play_fail"
 
+rm -f "$T/data/played.json"; admin slow '{"path":"/api/saves","seconds":2}'
+post /api/launch '{"rom_id":711}' >/dev/null; echo PPSA11111 > "$T/data/foreground"; launched failed
+get /api/launch "d['error']" | grep -q "something else was opened" && [[ ! -e "$T/data/played.json" ]] || fail "it closed what was opened meanwhile: $(curl -s "$API/api/launch")"
+admin slow '{"path":""}'
+rm "$T/data/foreground"; sleep 4
+
 echo "6. the app comes back when the game closes, and not when something else opened"
 post /api/launch '{"rom_id":711,"back":true}' >/dev/null; sleep 0.3; launched started
 echo PPSA99169 > "$T/data/foreground"; sleep 5; [[ ! -e "$T/data/app_shown" ]] || fail "back while the game runs"

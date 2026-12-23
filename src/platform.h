@@ -185,7 +185,7 @@ int plat_can_play(const plat_game *g);
 /* Starts it. 0 on success, with "argv" and "cwd" in run when the app has to
  * (app_plays); -1 with why in err. Host: writes <data>/played.json. */
 int plat_play(const plat_game *g, cJSON *run, char *err, int en);
-/* RommPS, back in front. Host: writes <data>/app_shown. */
+/* RommPS, back in front, unless something else is (-1). Host: writes <data>/app_shown. */
 int plat_show_app(void);
 /* Closes the app if it's the one open: 1 if it was, 0 if not. */
 int plat_close_app(void);

@@ -229,7 +229,8 @@ int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
 }
 
 int plat_show_app(void) {
-    char p[PATH_MAX_LEN];
+    char p[PATH_MAX_LEN], title[32] = "";
+    if (plat_running_title(title, sizeof title) == 1) return plat_is_app(title) ? 0 : -1;
     path_join(p, sizeof p, g_data, "app_shown");
     return write_file_atomic(p, "1", 1);
 }

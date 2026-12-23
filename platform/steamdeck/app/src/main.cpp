@@ -459,13 +459,26 @@ void run_game(const rommps::Launch &game, deck::Kit &kit, SDL_Window *window)
     rommps::launch_over(bad && now_seconds() - began < 5.0);
 }
 
+// The AppImage this runs from, or nothing. $APPIMAGE alone won't do: started
+// from another AppImage (a launcher, a terminal), it's that one's, and the
+// update would go right over it.
+std::string own_appimage()
+{
+    const char *image = getenv("APPIMAGE"), *dir = getenv("APPDIR");
+    char exe[PATH_MAX], root[PATH_MAX];
+    if (!image || image[0] != '/' || !dir || !realpath("/proc/self/exe", exe) || !realpath(dir, root))
+        return "";
+    const size_t n = std::strlen(root);
+    return n > 1 && !std::strncmp(exe, root, n) && exe[n] == '/' ? image : "";
+}
+
 // The AppImage this runs from, for the service to replace when there's a new
 // version (src/update.c). The tarball's app has none, and says that too.
 void tell_appimage()
 {
     const std::string path = rommps::service_dir() + "/appimage", part = path + ".part";
-    const char *image = getenv("APPIMAGE");
-    if (!image || image[0] != '/')
+    const std::string image = own_appimage();
+    if (image.empty())
     {
         unlink(path.c_str());
         return;
@@ -473,7 +486,7 @@ void tell_appimage()
     mkdir(rommps::service_dir().c_str(), 0755); // the first launch can be ahead of the service
     if (std::FILE *f = std::fopen(part.c_str(), "w"))
     {
-        std::fprintf(f, "%s\n", image);
+        std::fprintf(f, "%s\n", image.c_str());
         if (std::fclose(f) == 0)
             std::rename(part.c_str(), path.c_str());
     }
@@ -483,7 +496,7 @@ void tell_appimage()
 // see the app close.
 void start_over(char **argv)
 {
-    const std::string image = getenv("APPIMAGE") ? getenv("APPIMAGE") : "";
+    const std::string image = own_appimage();
     if (image.empty())
         return;
     say("starting over, from the new %s", image.c_str());

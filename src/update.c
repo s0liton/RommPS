@@ -35,6 +35,7 @@
 #include "autostart.h"
 #include "config.h"
 #include "http.h"
+#include "launch.h"
 #include "library.h"
 #include "monocypher-ed25519.h"
 #include "platform.h"
@@ -64,7 +65,8 @@ static ustate g_state;
 static char g_error[256], g_message[128];
 static char g_latest[32], g_published[32], g_page_url[512];
 static char g_elf_url[512], g_manifest_url[512], g_sig_url[512];
-static char g_tried[32]; /* the version that didn't install by itself: not again before tomorrow */
+static char g_tried[32]; /* the version that was last installed by itself, or didn't: not again within a day */
+static time_t g_tried_at;
 static char *g_notes;
 static time_t g_checked_at, g_auto_checked_at;
 static char g_notified[32], g_pending[32];
@@ -133,7 +135,39 @@ static int installs_itself(void) {
     config_lock();
     const int on = g_cfg.update_check && g_cfg.update_install;
     config_unlock();
-    return on && installable() && strcmp(g_tried, g_latest) != 0;
+    return on && installable() && (strcmp(g_tried, g_latest) != 0 || time(NULL) - g_tried_at >= CHECK_EVERY_SEC);
+}
+
+#define PENDING_APPIMAGE "Installed. It's there the next time RommDeck opens."
+
+/* An AppImage that's in place while the old app is still open. Kept in a file:
+ * this service, started again before the app is, would install it all over.
+ * The file's size and time say it's still the one that was put there. */
+static void pending_line(const char *version, const char *place, char *out, size_t n) {
+    snprintf(out, n, "%s\n%s\n%lld %lld\n", version, place, (long long)file_size(place), (long long)file_mtime_ns(place));
+}
+
+static void pending_file(char *out, size_t n) { path_join(out, n, plat_data_dir(), "app-pending"); }
+
+static void pending_keep(const char *version, const char *place) {
+    char p[PATH_MAX_LEN], line[PATH_MAX_LEN + 128];
+    pending_file(p, sizeof p);
+    pending_line(version, place, line, sizeof line);
+    if (write_file_atomic(p, line, strlen(line)) != 0) LOGW("update: can't write %s", p);
+}
+
+static int pending_kept(const char *version) {
+    char p[PATH_MAX_LEN], place[PATH_MAX_LEN], line[PATH_MAX_LEN + 128];
+    pending_file(p, sizeof p);
+    char *txt = read_file(p, NULL);
+    if (!txt) return 0;
+    int same = 0;
+    if (plat_app_place(place, sizeof place) && file_exists(place)) {
+        pending_line(version, place, line, sizeof line);
+        same = !strcmp(txt, line);
+    }
+    free(txt);
+    return same;
 }
 
 static void *check_thread(void *arg) {
@@ -174,6 +208,12 @@ static void *check_thread(void *arg) {
         g_state = U_IDLE;
         g_error[0] = g_message[0] = 0;
         int available = newer_than(g_latest, APP_VERSION);
+        if (available && app && pending_kept(g_latest)) {
+            str_copy(g_pending, sizeof g_pending, g_latest);
+            str_copy(g_message, sizeof g_message, PENDING_APPIMAGE);
+            g_state = U_PENDING;
+            available = 0;
+        }
         LOGI("update check: latest release %s, running %s", g_latest, APP_VERSION);
         if (notify && available && strcmp(g_notified, g_latest) != 0) {
             str_copy(g_notified, sizeof g_notified, g_latest);
@@ -210,7 +250,9 @@ int update_check(int notify) {
  * likes the screen going away while they're looking at it. */
 static const char *not_now(int by_itself) {
     char title[32] = "";
-    if (sync_game_running()) return "Waiting for the game to close";
+    const int other = launch_other_open();
+    if (sync_game_running() || other == 1 || (by_itself && other < 0)) return "Waiting for the game to close";
+    if (launch_busy()) return "Waiting for the game that's starting";
     if (sync_is_running()) return "Waiting for the sync to finish";
     if (library_busy()) return "Waiting for downloads to finish";
     if (by_itself && plat_running_title(title, sizeof title) == 1 && plat_is_app(title)) return "Waiting for the app to close";
@@ -228,7 +270,10 @@ void update_tick(void) {
     time_t every = g_state == U_ERROR ? RETRY_AFTER_SEC : CHECK_EVERY_SEC;
     const int install = on && g_state == U_IDLE && newer_than(g_latest, APP_VERSION) && strcmp(g_pending, g_latest) != 0 &&
                         installs_itself() && !not_now(1);
-    if (install) str_copy(g_tried, sizeof g_tried, g_latest);
+    if (install) {
+        str_copy(g_tried, sizeof g_tried, g_latest);
+        g_tried_at = now;
+    }
     pthread_mutex_unlock(&g_lock);
     if (install) {
         char err[256] = "";
@@ -237,9 +282,6 @@ void update_tick(void) {
     }
     if (!on || now - g_auto_checked_at < every) return;
     g_auto_checked_at = now;
-    pthread_mutex_lock(&g_lock);
-    g_tried[0] = 0;
-    pthread_mutex_unlock(&g_lock);
     update_check(1);
 }
 
@@ -380,14 +422,15 @@ static void *install_thread(void *arg) {
         if (swapped != 0) goto fail;
         LOGI("update: %s is in %s", want, place);
         if (by_itself) plat_notify("%s %s is installed\nYou'll have it the next time it opens", plat_product(), want);
-        set_pending(want, "Installed. It's there the next time RommDeck opens.");
+        pending_keep(want, place);
+        set_pending(want, PENDING_APPIMAGE);
         return NULL;
     }
     if (folder) {
         set_message(U_INSTALLING, "Installing. RommPS closes for a moment");
         sleep(2); /* so the app gets to show that */
         was_open = plat_close_app();
-        if (appswap_folder(place, err, sizeof err) != 0) goto fail;
+        if (appswap_folder(place, want, err, sizeof err) != 0) goto fail;
         LOGI("update: %s is in %s", want, place);
     }
 
