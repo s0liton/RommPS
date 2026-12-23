@@ -556,6 +556,8 @@ class App
     void evict_covers(hui::gfx::Renderer *renderer);
     void send_page(const std::string &key, int page);
     void refresh_platforms();
+    // Lists of this platform's games (and collections) loaded again when next shown.
+    void stale_lists(int platform_id);
     void refresh_queue();
     // A game came or went: every list's pages are asked for again, drawn as
     // they were meanwhile.

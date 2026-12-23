@@ -929,8 +929,32 @@ void App::refresh_platforms()
         std::stable_sort(list.begin(), list.end(), [](const Platform &a, const Platform &b) {
             return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
         });
+        // A platform with more (or fewer) games than last time: its lists
+        // were loaded before, so they'd show the old ones, and a new game's
+        // card stays blank until the app restarts. Asked for again instead.
+        for (const Platform &now : list)
+            for (const Platform &was : platforms_)
+                if (now.id == was.id && now.rom_count != was.rom_count)
+                    stale_lists(now.id);
         platforms_ = std::move(list);
     });
+}
+
+void App::stale_lists(int platform_id)
+{
+    for (auto &[key, entry] : lists_)
+    {
+        if (!entry.list)
+            continue;
+        GameList &l = *entry.list;
+        // Collections can hold any platform's games: those go too.
+        if (l.scope.platform_id != platform_id && !l.scope.in_collection())
+            continue;
+        for (unsigned char &page : l.pages)
+            if (page != 1) // one on its way brings the new total anyway
+                page = 0;
+        l.raw_letters.clear();
+    }
 }
 
 void App::refresh_collections()
@@ -1167,6 +1191,16 @@ void App::send_page(const std::string &key, int page)
             const int total = static_cast<int>(num(j.get(), "total"));
             if (!l.ready() || total != static_cast<int>(l.games.size()))
             {
+                // Games came or went since the other pages were loaded: every
+                // one after them moved, so the pages are asked for again. The
+                // letters moved with them.
+                if (l.ready())
+                {
+                    for (unsigned char &other : l.pages)
+                        if (other != 1)
+                            other = 0;
+                    l.raw_letters.clear();
+                }
                 l.games.resize(static_cast<std::size_t>(total));
                 l.total = total; // until reindex() below takes out what isn't a game
                 l.pages.resize(static_cast<std::size_t>((total + GameList::kPage - 1) / GameList::kPage), 0);
