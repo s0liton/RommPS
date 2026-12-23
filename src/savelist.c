@@ -9,6 +9,7 @@
 #include "bundle.h"
 #include "config.h"
 #include "profiles.h"
+#include "saveswap.h"
 #include "state.h"
 #include "util.h"
 
@@ -180,43 +181,60 @@ static void under(list *l, const char *layout, const char *dir, const char *tail
     if (d) closedir(d);
 }
 
+typedef struct { const char *waiting, *to; char *via; size_t n; } players_arg;
+
+/* What's at path is that player's, waiting for its own account's first turn.
+ * Not once the account has the same put away: then it's of whoever plays,
+ * opened as somebody else's player. */
+static int waits(const players_arg *a, const char *player, const char *path) {
+    const size_t pl = strlen(player);
+    for (const char *t = a->waiting; t && *t; t = strchr(t, ',') ? strchr(t, ',') + 1 : NULL) {
+        char account[24];
+        if (strncmp(t, player, pl) != 0 || t[pl] != '=') continue;
+        snprintf(account, sizeof account, "%.*s", (int)strcspn(t + pl + 1, ","), t + pl + 1);
+        if (saveswap_has(account, path)) return 0;
+        if (strcmp(account, a->to) != 0 && !a->via[0]) str_copy(a->via, a->n, account);
+        return 1;
+    }
+    return 0;
+}
+
 /* A Switch emulator lets whoever plays pick any of its users, so all of their
  * saves are the account's that plays: picked by someone else, a user has none
- * of them. A user the emulator gave to another account is that account's: it
- * went with them, or waits for their first turn. */
+ * of them. */
 static void switch_player(list *l, const char *path, const char *name, const void *arg) {
-    const char *others = arg;
-    if (strlen(name) == 32 && strspn(name, "0123456789abcdefABCDEF") == 32 && !strstr(others, name) && is_dir(path)) add(l, path);
+    if (strlen(name) == 32 && strspn(name, "0123456789abcdefABCDEF") == 32 && is_dir(path) && !waits(arg, name, path)) add(l, path);
 }
 
 /* Xbox 360 players, each a folder named by its XUID with the profile and its
  * saves in it: they go whole, so whoever plays next can't sign in as one of
- * them. Not one the setup says is another account's. All zeros is what's installed for everyone (updates, DLC). */
+ * them. All zeros is what's installed for everyone (updates, DLC). */
 static void x360_player(list *l, const char *path, const char *name, const void *arg) {
-    const char *others = arg;
-    if (strlen(name) == 16 && !strstr(others, name) && strspn(name, "0123456789abcdefABCDEF") == 16 && strspn(name, "0") < 16 && is_dir(path)) add(l, path);
+    if (strlen(name) == 16 && strspn(name, "0123456789abcdefABCDEF") == 16 && strspn(name, "0") < 16 && is_dir(path) && !waits(arg, name, path)) add(l, path);
 }
 
 /* Mariachii's numbered players: whole folders, and player 0's own files. The
  * others wait for the first turn of the account they were given to. */
 static void slot_player(list *l, const char *path, const char *name, const void *arg) {
-    if (strlen(name) == 1 && *name >= '1' && *name < '0' + PLAYER_SLOTS && !strstr(arg, name) && is_dir(path)) add(l, path);
+    if (strlen(name) == 1 && *name >= '1' && *name < '0' + PLAYER_SLOTS && is_dir(path) && !waits(arg, name, path)) add(l, path);
 }
-static void slot_players(list *l, const profile_map *m) {
+static void slot_players(list *l, const profile_map *m, const players_arg *a) {
     char p[PATH_MAX_LEN];
     add(l, m->players_file);
     path_join(p, sizeof p, m->root, "profiles");
-    each(l, p, slot_player, m->others_players);
-    for (int i = 0; !strchr(m->others_players, '0') && profile_slot0[i]; i++) {
+    each(l, p, slot_player, a);
+    for (int i = 0; profile_slot0[i]; i++) {
+        struct stat st;
         path_join(p, sizeof p, m->root, profile_slot0[i]);
-        add(l, p);
+        if (stat(p, &st) == 0 && !waits(a, "0", p)) add(l, p);
     }
 }
 
-static void bundles(list *l, const profile_map *m) {
+static void bundles(list *l, const profile_map *m, const char *to, char *via, size_t n) {
+    const players_arg players = {m->waiting_players, to, via, n};
     char dirs[2048], *save = NULL;
     if (!strcmp(m->save_layout, "nxslot")) {
-        slot_players(l, m);
+        slot_players(l, m, &players);
         return;
     }
     str_copy(dirs, sizeof dirs, m->bundle_dirs[0] ? m->bundle_dirs : profile_bundle_defaults(m->save_layout));
@@ -231,13 +249,13 @@ static void bundles(list *l, const profile_map *m) {
         if (!strcmp(m->save_layout, "switch")) {
             char *user = strstr(base, "/{switch_user}");
             if (user) *user = 0;
-            if (user) each(l, base, switch_player, m->others_players);
+            if (user) each(l, base, switch_player, &players);
             continue;
         }
         if (!strcmp(m->save_layout, "x360")) {
             char *user = strstr(base, "/{xuid}");
             if (user) *user = 0;
-            if (user) each(l, base, x360_player, m->others_players);
+            if (user) each(l, base, x360_player, &players);
             if (m->players_file[0]) add(l, m->players_file);
             continue;
         }
@@ -247,9 +265,10 @@ static void bundles(list *l, const profile_map *m) {
 
 static int by_path(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-int savelist(char ***out) {
+int savelist(char ***out, const char *to, char *via, size_t via_n) {
     list l = {0};
     profile_map *maps = NULL;
+    via[0] = 0;
     config_lock();
     const int n = profiles_expand(g_cfg.profiles, &maps);
     config_unlock();
@@ -261,7 +280,7 @@ int savelist(char ***out) {
         if (!m->save_layout[0]) files_in(&l, m->in_content[0] ? m->rom_dir : m->save_dir, m->save_exts);
         files_in(&l, m->in_content[1] ? m->rom_dir : m->state_dir, m->state_exts);
         if (m->n64_split_dir[0]) files_in(&l, m->n64_split_dir, ".eep,.sra,.fla,.mpk");
-        if (m->save_layout[0]) bundles(&l, m);
+        if (m->save_layout[0]) bundles(&l, m, to, via, via_n);
         if (m->pc_dirs[0]) {
             profile_card_dir(m, dir, sizeof dir);
             if (dir[0]) each(&l, dir, ps2_card, NULL);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A console already paired, and an account nobody has seen there: is it whose
-# RomM user this is? (users_answer in src/users.c)
+# A console paired before accounts were known: whose are the saves here? And
+# accounts that play with the RomM user of another, or of nobody (src/users.c).
 #   make host && tests/users_ask_e2e.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,46 +46,47 @@ JSON
 python3 "$ROOT/tests/mock_romm.py" $MOCK_PORT 2>"$T/mock.log" &
 until_ok "no mock" curl -sf "$MOCK/api/heartbeat" -o /dev/null
 
-echo "1. paired before accounts were known: a new account says no, and whose it is"
+echo "1. paired before accounts were known, with several here: nothing moves until somebody says whose the saves are"
 fresh; start; pair; stop
 grep -q '"account"' "$T/data/config.json" && fail "an account without anyone signed in"
 account "1cca6f82 Ben"; start; seen 1cca6f82
-is "['ask']" True || fail "Ben must be asked"
-[[ "$(status "[o['name'] for o in d['users']['owners']]")" == "['Ana', 'Cid']" ]] || fail "owners: $(status "d['users']")"
-[[ "$(code /api/users/answer '{"account":"1cca6f82","me":false}')" == 409 ]] || fail "nobody said whose it is"
-[[ "$(code /api/users/answer '{"account":"1cca6f82","me":false,"owner":"1cca6f82"}')" == 409 ]] || fail "Ben can't be the other one"
-[[ "$(code /api/users/answer '{"account":"1cca6f83","me":true}')" == 409 ]] || fail "an answer from who isn't there"
-is "['on']" False || fail "a refused answer turned it on"
-post /api/users/answer '{"account":"1cca6f82","me":false,"owner":"1cca6f81"}' >/dev/null
+is "['ask']" True || fail "somebody must be asked"
+sleep 5; has ana && [[ ! -e "$T/data/users" ]] || fail "moved without knowing whose they are"
+[[ "$(code /api/users/owner '{"account":"1cca6f99"}')" == 409 ]] || fail "nobody here"
+[[ "$(code /api/users/link '{"account":"1cca6f82","with":""}')" == 409 ]] || fail "linked before it's known whose the saves are"
+post /api/users/owner '{"account":"1cca6f81"}' >/dev/null
 until_ok "Ben's turn didn't come" is "['account']" Ben
 [[ ! -e "$SAVE" && "$(status "d['paired']")" == False ]] || fail "Ben has what's Ana's"
 is "['ask']" False || fail "asked again"
+[[ "$(code /api/users/owner '{"account":"1cca6f82"}')" == 409 ]] || fail "they're Ana's already"
+echo ben > "$SAVE"
 account "1cca6f81 Ana"
 until_ok "Ana's turn didn't come" is "['account']" Ana
 has ana || fail "Ana's save"
 [[ "$(status "d['username']")" == tester ]] || fail "Ana's pairing"
-stop
 
-echo "2. paired by Ana: Ben is Ana too, Cid isn't"
-fresh; account "1cca6f81 Ana"; start; seen 1cca6f81; pair
-is "['ask']" False || fail "who paired must not be asked"
-account "1cca6f82 Ben"; seen 1cca6f82
-is "['ask']" True || fail "Ben must be asked"
-is ".get('owners')" None || fail "it's known whose it is"
-post /api/users/answer '{"account":"1cca6f82","me":true}' >/dev/null
-is "['ask']" False || fail "asked again"
-[[ "$(status "d['paired']")" == True ]] && is "['on']" False || fail "yes must change nothing"
-[[ "$(code /api/users/answer '{"account":"1cca6f82","me":false}')" == 409 ]] || fail "Ben already said yes"
-stop; start; seen 1cca6f82
-is "['ask']" False || fail "forgotten at a restart"
-account "1cca6f83 Cid"; seen 1cca6f83
-post /api/users/answer '{"account":"1cca6f83","me":false}' >/dev/null
+echo "2. Ben picks Ana's RomM user: her saves are his too, and his own wait for him"
+post /api/users/link '{"account":"1cca6f82","with":"1cca6f81"}' >/dev/null
+[[ "$(code /api/users/link '{"account":"1cca6f83","with":"1cca6f82"}')" == 409 ]] || fail "Ben has no RomM user of his own to share"
+[[ "$(code /api/users/link '{"account":"1cca6f81","with":"1cca6f82"}')" == 409 ]] || fail "Ana is linked"
+account "1cca6f82 Ben"; seen 1cca6f82; sleep 5
+is "['account']" Ana && has ana || fail "Ben must play with Ana's: $(status "d['users']")"
+stop; start; seen 1cca6f82; sleep 5
+is "['account']" Ana && has ana || fail "forgotten at a restart"
+account "1cca6f83 Cid"
 until_ok "Cid's turn didn't come" is "['account']" Cid
-[[ ! -e "$SAVE" ]] || fail "Cid has Ana's save"
+[[ ! -e "$SAVE" ]] || fail "Cid has somebody's save"
 account "1cca6f82 Ben"
 until_ok "Ben must have Ana's" is "['account']" Ana
 has ana || fail "Ben's save is Ana's"
-account "1cca6f81 Ana"; sleep 7
-is "['account']" Ana && has ana || fail "Ana after Ben: nothing changes"
-[[ "$(grep -c "saves changed hands" "$T/daemon.log")" == 4 ]] || fail "$(grep "changed hands" "$T/daemon.log")"
+post /api/users/link '{"account":"1cca6f82","with":""}' >/dev/null
+until_ok "Ben has his own again" is "['account']" Ben
+has ben || fail "his own save: $(cat "$SAVE")"
+stop
+
+echo "3. one account, paired before accounts were known: it's theirs, and nobody is asked"
+fresh; echo "1cca6f81 Ana" > "$T/data/accounts"; start; pair
+account "1cca6f81 Ana"
+until_ok "Ana isn't known" eval 'tr -d " \t" < "$T/data/config.json" | grep -q "\"account\":\"1cca6f81\""'
+is "['ask']" False && is "['on']" False && has ana || fail "one account changes nothing: $(status "d['users']")"
 echo "PASS"

@@ -93,6 +93,7 @@ static int finish_other(const char *token, const char *device_id, const char *ac
         jset_str(u, "username", username);
         jset_str(u, "user_id", user_id);
         jset_str(u, "romm_device_name", "");
+        config_share(account, ""); /* one of their own now */
         rc = config_save();
     }
     config_unlock();
@@ -108,7 +109,7 @@ static int finish_other(const char *token, const char *device_id, const char *ac
 }
 
 /* account: who asked for it. Someone else signed in meanwhile keeps their own
- * pairing. Bound only since (multiple user support turned on): still the same person. */
+ * pairing. Bound only since: still the same person. */
 static int finish_pairing(const char *base, const char *token, const char *device_id, const char *account, int for_other) {
     char was_user[sizeof g_cfg.user_id], auth[300], id[sizeof g_cfg.user_id], other[64] = "";
     /* Who it is comes first: two accounts as one RomM user would mix their saves there. */
@@ -117,7 +118,7 @@ static int finish_pairing(const char *base, const char *token, const char *devic
     cJSON *me = romm_call_raw(base, auth, "GET", "/api/users/me", NULL, &st);
     romm_user_id(st == 200 ? me : NULL, "id", id, sizeof id);
     config_lock();
-    const int several = g_cfg.multi_user;
+    const int several = g_cfg.multi_user || for_other || cJSON_GetArraySize(g_cfg.users) > 0;
     int taken = config_user_taken(id, other, sizeof other);
     if (for_other && !taken && id[0] && g_cfg.token[0] && !strcmp(id, g_cfg.user_id)) {
         taken = 1;
@@ -126,7 +127,7 @@ static int finish_pairing(const char *base, const char *token, const char *devic
     config_unlock();
     if (several && (taken || !id[0])) {
         char why[200];
-        if (taken) snprintf(why, sizeof why, "%s already uses that RomM user on this %s. Sign in to RomM as yourself and approve again.", other[0] ? other : "Another account", plat_here());
+        if (taken) snprintf(why, sizeof why, "That's %s's RomM user on this %s. Sign in to RomM as yourself and approve again.", other[0] ? other : "Another account", plat_here());
         else snprintf(why, sizeof why, "RomM didn't say who approved it. Try again.");
         LOGW("not paired: %s", why);
         set_status("error", why);
@@ -269,22 +270,21 @@ int pair_start(const char *server_url, char *err, int en) {
 int pair_start_for(const char *account, const char *name, char *err, int en) {
     char server[sizeof g_cfg.server_url], identifier[sizeof g_cfg.client_device_identifier] = "";
     config_lock();
-    const int mine = !strcmp(account, g_cfg.account), on = g_cfg.multi_user;
+    const int mine = !strcmp(account, g_cfg.account), on = g_cfg.account[0] != 0;
     str_copy(server, sizeof server, g_cfg.server_url);
     cJSON *u = on && !mine ? config_parked(account, name) : NULL;
-    const int linked = u && jget_str(u, "token", "")[0];
+    const int linked = mine ? config_is_paired() : u && jget_str(u, "token", "")[0];
     if (u) str_copy(identifier, sizeof identifier, jget_str(u, "client_device_identifier", ""));
     config_unlock();
+    if (!on || (!mine && !identifier[0]) || !server[0]) {
+        snprintf(err, (size_t)en, "Choose whose saves are here first");
+        return -1;
+    }
+    if (linked) { /* its records are that RomM user's */
+        snprintf(err, (size_t)en, "Unlink %s first", name[0] ? name : "that account");
+        return -1;
+    }
     if (mine) return pair_start(server, err, en);
-    if (!on || !identifier[0] || !server[0]) {
-        snprintf(err, (size_t)en, "Turn on multiple user support first");
-        return -1;
-    }
-    /* Its records are another device's: only while it plays do both change together. */
-    if (linked) {
-        snprintf(err, (size_t)en, "%s is linked already. Sign in as them to change it", name[0] ? name : "That account");
-        return -1;
-    }
     return start(server, account, 1, identifier, err, en);
 }
 

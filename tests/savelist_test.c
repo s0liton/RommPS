@@ -132,9 +132,9 @@ int profiles_expand(const cJSON *p, profile_map **out) {
         if (!strcmp(e->root, "ps2")) snprintf(m[i].pc_dirs, sizeof m[i].pc_dirs, "%s/memcards", m[i].root);
         if (!strcmp(e->root, "n64")) snprintf(m[i].n64_split_dir, sizeof m[i].n64_split_dir, "%s/saves", m[i].root);
         m[i].users = e->users;
-        if (!strcmp(e->root, "eden")) str_copy(m[i].others_players, sizeof m[i].others_players, "523A6CD39F970CEC2FF527E38E369863");
+        if (!strcmp(e->root, "eden")) str_copy(m[i].waiting_players, sizeof m[i].waiting_players, "523A6CD39F970CEC2FF527E38E369863=1cca6f82");
         if (!strcmp(e->layout, "nxslot")) {
-            str_copy(m[i].others_players, sizeof m[i].others_players, strcmp(e->root, "mari") ? "0" : "2");
+            str_copy(m[i].waiting_players, sizeof m[i].waiting_players, strcmp(e->root, "mari") ? "0=1cca6f82" : "2=1cca6f82");
             in_root(m[i].players_file, sizeof m[i].players_file, m[i].root, "active-player");
         }
         if (!strcmp(e->root, "trinity")) in_root(m[i].players_file, sizeof m[i].players_file, m[i].root, "content/local-players.txt");
@@ -166,7 +166,13 @@ int main(void) {
     }
     state_entry_ensure("saves", "/x/SAVEDATA#ULUS1");
     state_unlock();
-    const int n = savelist(&list);
+    char via[24];
+    /* The account they wait for comes itself, then somebody else does. */
+    int n = savelist(&list, "1cca6f82", via, sizeof via);
+    savelist_free(list, n);
+    if (via[0]) fprintf(stderr, "by way of %s, who's coming\n", via), failures++;
+    n = savelist(&list, "1cca6f83", via, sizeof via);
+    if (strcmp(via, "1cca6f82") != 0) fprintf(stderr, "by way of \"%s\"\n", via), failures++;
     for (size_t i = 0; i < FILES; i++) {
         path_join(p, sizeof p, g_dir, files[i].moves ? files[i].moves : files[i].file);
         int hits = 0;

@@ -46,11 +46,11 @@ class SetupPage
     // RomM signed the console out: a new code to approve, at the address it
     // already has, then back to where the app was.
     void pair_again(App &app);
-    // An account nobody has seen here, on a console linked to somebody's RomM
-    // user: is it theirs? Asked each time RommPS opens until it's answered.
+    // Paired before accounts were known, and several here: whose are the saves?
+    // Asked each time RommPS opens until it's answered.
     void ask_who();
-    // Multiple user support, from Settings or offered after the first setup.
-    void set_up_people(App &app, bool offer);
+    // The Users page, from Settings or after the first setup.
+    void set_up_people(App &app);
     bool editing() const { return editing_; }
     void update(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app, float clock) const;
@@ -66,12 +66,10 @@ class SetupPage
         kPreview,
         kFinish,
         kWho, // an account that isn't linked yet: before the steps, or instead of them
-        // Multiple user support (people_steps.cpp), in this order.
-        kOffer,   // after the first setup: more than one account here
-        kPeople,  // whose the saves are, and who else plays
-        kPlayers, // whose each emulator's players are
-        kReview,  // all of it, before anything changes
-        kLinks    // everyone's RomM user
+        // The Users page (people_steps.cpp).
+        kPeople, // the console's users, and each one's RomM user
+        kPick,   // the RomM user for one of them
+        kPlayers // whose each emulator's players are
     };
     struct System
     {
@@ -154,28 +152,26 @@ class SetupPage
     void update_preview(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_finish(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void update_who(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
-    // What kWho asks: whose the RomM user is, whose the saves are when it's
-    // not theirs, or whether to link the account that's kept apart.
+    // What kWho asks: whose the saves here are, or the RomM user of an account
+    // that has none.
     enum Question
     {
-        kIsItYou,
         kWhose,
         kLink,
         kGettingReady // the other account's saves are being put away
     };
     Question question(const App &app) const;
-    std::vector<Row> who_rows(const App &app) const;
-    void answer_who(App &app, bool me, const std::string &owner);
+    std::vector<Row> who_rows(const App &app, std::vector<std::string> *ids = nullptr) const;
 
-    // Multiple user support (people_steps.cpp).
+    // The Users page (people_steps.cpp).
     struct Person
     {
         std::string id, name, romm; // romm: their RomM user, "" when not linked
-        bool playing = false, same = false; // same: another account of the owner's
+        std::string shares; // the account whose RomM user (and saves) it uses, "" for its own
     };
     struct Player
     {
-        std::string id, name, account; // account: whose it is, as far as the emulator or an earlier setup says
+        std::string id, name, account; // account: whose it is, as far as the emulator says or somebody picked
     };
     struct PlayerSet // an emulator with players of its own
     {
@@ -189,7 +185,11 @@ class SetupPage
     void step_player(PlayerSet &set, const std::string &account, int step);
     const Person *person(const std::string &id) const;
     std::string player_name(const PlayerSet &set, const std::string &account) const;
-    std::string people_body() const; // what /api/users/setup takes
+    std::string players_body() const; // what /api/users/players takes
+    // One account's choices, and what each is: "u<account>" the RomM user that one has,
+    // "n" another, "0" none, "x" unlink.
+    std::vector<Row> romm_rows(const std::string &account, std::vector<std::string> *ids) const;
+    void choose_romm(App &app, const std::string &account, const std::string &id);
     std::vector<Row> people_rows(const App &app, std::vector<std::string> *ids = nullptr) const;
     void update_people(App &app, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback);
     void draw_people(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const App &app, float clock) const;
@@ -301,21 +301,22 @@ class SetupPage
     std::string fs_error_;
     RowList pick_rows_;
 
-    // Multiple user support
+    // The Users page
     std::vector<Person> people_;
     std::vector<PlayerSet> player_sets_;
-    std::string owner_;       // the account the saves here now belong to
-    bool owner_known_ = false; // the service says who: not for picking
-    bool people_loaded_ = false, people_on_ = false;
-    bool showing_code_ = false; // kLinks: somebody's code to approve
+    std::string me_;       // the account whose saves are in place
+    bool all_ = true;      // it can give everyone their player, not only itself
+    bool people_loaded_ = false, people_loading_ = false;
+    bool unlink_armed_ = false; // Unlink pressed once
+    std::string pick_for_; // kPick: whose RomM user
+    bool showing_code_ = false; // somebody's code to approve
     std::string link_for_, link_key_; // whose, and what the service calls them in the pairing
     std::string set_up_as_;   // who was signed in when it was opened
 
     // Before the steps
     bool asking_ = false; // kWho over a console that's set up (ask_who)
-    bool whose_ = false;  // it isn't theirs: whose is it?
     bool linking_ = false; // the code is for one more account, not for the console
-    bool later_ = false;  // Not now: their saves stay here
+    bool later_ = false;  // None: their saves stay here
 
     // 4
     Preview preview_;

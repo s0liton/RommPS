@@ -37,7 +37,7 @@ class SettingsPage
         server_asked_ = false;
         return asked;
     }
-    // True once after Multiple user support was chosen: the screen opens its setup.
+    // True once after Users was chosen: the screen opens that page.
     bool take_people_request()
     {
         const bool asked = people_asked_;

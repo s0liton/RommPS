@@ -23,6 +23,8 @@ document.title = APP;
 <!--INCLUDE:ui/themes/classic.css-->
 <!--INCLUDE:ui/themes/acrylic.css-->
 <!--INCLUDE:ui/style.css-->
+.ppl { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; }
+.ppl > * { width: 48%; margin: 0; } .ppl > span:last-child { text-align: right; } .pplHead { opacity: .7; }
 </style>
 </head>
 <body>
@@ -47,6 +49,7 @@ document.title = APP;
     <div class="wz" id="wz1">
       <h2 id="wzTitle">Connect to RomM</h2>
       <p class="muted" id="wzSub">RomM 5.2.0 or newer.</p>
+      <p><button id="wzUsers" style="display:none">Pick a RomM user already on this <span class="here-name">console</span></button></p>
       <div id="wzAddress">
       <label for="srv">Server address</label>
       <input id="srv" placeholder="https://romm.example.com or 192.168.1.10:8080" autocomplete="off">
@@ -148,21 +151,20 @@ document.title = APP;
 
 <section id="people">
   <div class="card">
-    <h2 id="pplTitle"></h2>
+    <h2>Users</h2>
     <p class="muted" id="pplText"></p>
     <div id="pplBody"></div>
     <p class="err" id="pplErr"></p>
-    <div class="row" style="margin-top:14px"><button class="primary" id="pplNext"></button><button id="pplBack"></button></div>
+    <div class="row" style="margin-top:14px"><button id="pplBack">Done</button></div>
   </div>
 </section>
 
 <section id="home" class="active">
   <div class="notice" id="updNotice" style="display:none"></div>
   <div class="card" id="whoCard" style="display:none">
-    <h2 id="whoTitle"></h2>
-    <p class="muted" id="whoText"></p>
-    <div id="whoOwner"><label for="whoOwnerSel">Whose saves are here now, if it's someone else</label><select id="whoOwnerSel"></select></div>
-    <div class="row" style="margin-top:14px"><button class="primary" id="whoMe">Yes, that's me</button><button id="whoNot">No, I'm someone else</button></div>
+    <h2>Whose saves are on this <span class="here-name">console</span>?</h2>
+    <select id="whoSel"></select>
+    <div class="row" style="margin-top:14px"><button class="primary" id="whoGo">Save</button></div>
   </div>
   <div class="card" id="raMoveCard" style="display:none">
     <h2 class="warn" style="margin-top:0">RetroArch 2.0 has new game folders</h2>
@@ -268,9 +270,9 @@ document.title = APP;
       <p class="err" id="moveErr"></p>
     </div>
     <div id="accountsBox" style="display:none">
-      <h3>Multiple user support</h3>
+      <h3>Users</h3>
       <p class="muted" id="accountsInfo"></p>
-      <div class="row"><button id="accounts"></button><button class="danger" id="accountsOff">Turn off</button></div>
+      <div class="row"><button id="accounts">Users</button></div>
     </div>
     <h3>Client certificate (mTLS)</h3>
     <div class="certBox" id="setCert"></div>
@@ -425,7 +427,7 @@ function stat(v, label, cls) { return '<div class="stat"><b class="' + (cls || "
 // Tabs
 function showTab(name) {
   var ready = state.status && state.status.paired && state.status.setup_complete;
-  if (!ready && name !== "log") name = "pair";
+  if (!ready && name !== "log" && !(name === "people" && ppl.open)) name = "pair";
   each("section", function (s) { s.classList.toggle("active", s.id === name); });
   each(".tab", function (t) { t.classList.toggle("active", t.dataset.tab === name); });
   $("tabs").style.display = ready ? "" : "none";
@@ -469,7 +471,7 @@ function renderStatus(s) {
       pairAgain(s)
     : '<span class="warn">&#9679;</span> Not paired';
   if (!s.paired || !s.setup_complete) {
-    if (!document.querySelector("#pair.active") && !document.querySelector("#log.active")) showTab("pair");
+    if (!document.querySelector("#people.active") && !document.querySelector("#pair.active") && !document.querySelector("#log.active")) showTab("pair");
     wizardFromStatus(s);
     return;
   }
@@ -584,210 +586,154 @@ function renderQr(url) {
   try { var q = qrcode(0, "M"); q.addData(url); q.make(); $("pairQr").innerHTML = q.createSvgTag(6, 2); }
   catch (e) { $("pairQr").style.display = "none"; }
 }
-// Multiple user support: whose are in place, and who can turn it off.
+// Who plays now. Someone with no RomM user on a console that's set up gets
+// the page for one, never the address: it's one server for everyone here.
 function renderAccounts(s) {
-  var u = s.users || {}, who = u.account || "this account", extra = u.on && s.setup_complete && !s.paired;
+  var u = s.users || {}, who = u.account || "This account", extra = u.on && s.setup_complete && !s.paired;
   $("accountsBox").style.display = u.supported ? "" : "none";
-  $("accounts").textContent = u.on ? "Change" : "Set up"; $("accounts").disabled = !!u.on && !u.first;
-  $("accountsOff").style.display = u.on && u.first ? "" : "none";
+  $("accountsInfo").textContent = u.waiting ? "Close any open emulator to change user." : who + " is playing.";
   pplFollow(s.pairing || {});
-  $("accountsInfo").textContent = !u.on ? "Everyone who signs in gets their own saves and RomM user. The saves here now stay with " + who + "."
-    : u.waiting ? "Close any open emulator to change from " + who + "'s saves."
-    : "These are " + who + "'s saves." + (u.first ? "" : " Only the account that turned this on can change it.");
-  $("wzTitle").textContent = extra ? "Pair " + who + " with RomM" : "Connect to RomM";
-  $("wzSub").textContent = extra ? "This account has its own saves here. Link its own RomM user to sync them." : "RomM 5.2.0 or newer.";
-  // One RomM server for everyone here: no address to type.
+  $("wzTitle").textContent = extra ? who + "'s RomM user" : "Connect to RomM";
+  $("wzSub").textContent = extra ? "Sign in to RomM as that user." : "RomM 5.2.0 or newer.";
+  $("wzUsers").style.display = extra ? "" : "none";
   if (extra) $("srv").value = s.server_url || "";
   $("wzAddress").style.display = extra ? "none" : "";
-  renderWho(s, u);
+  renderWho(u);
   // Someone else plays now: the page starts over with their RomM user.
   var now = u.on ? u.account : "";
   if (renderAccounts.was && now && renderAccounts.was !== now) location.reload();
   renderAccounts.was = now;
 }
-// An account nobody has seen here is signed in: is this RomM user theirs?
-function renderWho(s, u) {
-  $("whoCard").style.display = u.ask ? "" : "none";
-  if (!u.ask) return;
-  var name = u.account || "An account", user = s.username || "a RomM user", owners = u.owners || [];
-  $("whoTitle").textContent = "Is " + user + " you?";
-  $("whoText").textContent = name + " is signed in on this " + HERE + " for the first time, and it's linked to " + user + " on RomM. Someone else gets their own saves and RomM user.";
-  $("whoOwner").style.display = owners.length > 1 ? "" : "none";
-  var ids = owners.map(function (o) { return o.id; }).join();
-  if ($("whoOwnerSel").dataset.ids !== ids) {
-    $("whoOwnerSel").dataset.ids = ids;
-    $("whoOwnerSel").innerHTML = owners.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name || "Account " + o.id) + "</option>"; }).join("");
-  }
+// Paired before accounts were known, and several here: whose are the saves?
+function renderWho(u) {
+  if (!u.ask) { $("whoCard").style.display = "none"; renderWho.on = false; return; }
+  if (renderWho.on) return;
+  renderWho.on = true;
+  api("GET", "/api/users/people").then(function (d) {
+    $("whoSel").innerHTML = pplOptions(d.accounts.map(function (p) { return [p.id, pplName(p)]; }), u.id);
+    $("whoCard").style.display = "";
+  }).catch(function () { renderWho.on = false; });
 }
-function answerWho(me) {
-  var u = state.status.users, owner = u.owners && u.owners.length > 1 ? $("whoOwnerSel").value : "";
-  api("POST", "/api/users/answer", { account: u.id, me: me, owner: owner }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
-}
-$("whoMe").onclick = function () { answerWho(true); };
-$("whoNot").onclick = function () { answerWho(false); };
-// Multiple user support, set up in one go: whose the saves are and who else
-// plays, whose each emulator's players are, a last look, everyone's RomM user.
-var ppl = { step: 0 };
+$("whoGo").onclick = function () {
+  api("POST", "/api/users/owner", { account: $("whoSel").value }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
+};
+// The Users page: the console's users on the left, each one's RomM user on the
+// right. RomM won't tell a paired device who its users are, so the list has
+// those somebody here has linked, and a new one approves a code.
+var ppl = {};
 function pplName(p) { return p.name || "Account " + p.id; }
-function pplOwner() { return ppl.d.accounts.filter(function (p) { return p.id === ppl.owner; })[0]; }
-function pplPersons() { return ppl.d.accounts.filter(function (p) { return p.id === ppl.owner || !p.same; }); }
-function pplPlayer(e, account) {
-  return e.players.filter(function (p) { return p.id === ppl.picks[e.id][account]; })[0];
-}
 function pplPlayerName(p) { return p.name || "Player " + p.id; }
 function pplOptions(list, now) {
   return list.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (o[0] === (now || "") ? " selected" : "") + ">" + esc(o[1]) + "</option>"; }).join("");
 }
+function pplPerson(id) { return ppl.d.accounts.filter(function (p) { return p.id === id; })[0]; }
 function pplOpen() {
-  ppl = { step: 1 };
-  pplDraw(); showTab("people"); pplLoad();
+  ppl = { open: true };
+  $("pplText").textContent = $("pplErr").textContent = $("pplBody").innerHTML = "";
+  showTab("people"); pplLoad();
 }
-function pplLoad() {
+function pplLoad(err) {
+  var now = ppl;
   return api("GET", "/api/users/people").then(function (d) {
-    var again = !!ppl.d, was = ppl.d;
+    if (ppl !== now) return;
     d.emulators = d.emulators.filter(function (e) { return e.players.length; });
-    if (again) d.accounts.forEach(function (p) { was.accounts.forEach(function (w) { if (w.id === p.id) p.same = w.same; }); });
     ppl.d = d;
-    if (!again) {
-      // The one the RomM user here was paired by: the service takes no other.
-      var first = d.accounts.filter(function (p) { return p.first; })[0] || d.accounts.filter(function (p) { return p.romm; })[0];
-      ppl.known = !!first;
-      first = first || d.accounts.filter(function (p) { return p.playing; })[0] || d.accounts[0];
-      ppl.owner = first ? first.id : "";
-      pplSuggest();
-    }
-    pplDraw();
-  }).catch(function (e) { $("pplErr").textContent = e.message; });
+    pplSuggest(); pplDraw(err);
+  }).catch(function (e) { if (ppl === now) $("pplErr").textContent = e.message; });
 }
-// Whose the emulator (or an earlier setup) says a player is, then one with the
-// same name, then the only one there is, for the owner. The rest is asked.
+// Whose the emulator says a player is, or somebody picked before. Where nobody
+// has, one with the same name, and the only one there is for who's playing.
 function pplSuggest() {
   ppl.picks = {};
   ppl.d.emulators.forEach(function (e) {
     var picks = ppl.picks[e.id] = {}, taken = {};
     function pick(account, p) { if (!picks[account] && !taken[p.id]) { picks[account] = p.id; taken[p.id] = 1; } }
     function same(a, b) { return a && b && a.toLowerCase() === b.toLowerCase(); }
-    e.players.forEach(function (p) { ppl.d.accounts.forEach(function (a) { if (p.account === a.id) pick(a.id, p); }); });
-    ppl.d.accounts.forEach(function (a) { e.players.forEach(function (p) { if (same(p.name, a.name) || same(p.name, a.romm)) pick(a.id, p); }); });
-    if (e.players.length === 1) pick(ppl.owner, e.players[0]);
+    e.players.forEach(function (p) { if (pplPerson(p.account)) pick(p.account, p); });
+    if (Object.keys(picks).length) return;
+    ppl.d.accounts.forEach(function (a) { if (!a.shares) e.players.forEach(function (p) { if (same(p.name, a.name) || same(p.name, a.romm)) pick(a.id, p); }); });
+    if (e.players.length === 1 && ppl.d.me) pick(ppl.d.me, e.players[0]);
   });
 }
-function pplDraw() {
-  var d = ppl.d, n = ppl.step, h = "", next = "Continue", back = n === 1 ? "Cancel" : "Back", own = d && pplOwner(), owner = own ? pplName(own) : "";
-  $("pplErr").textContent = "";
-  $("pplTitle").textContent = ["", "Who plays on this " + HERE + "?", "Whose player is it?", "Is this right?", "Everyone's RomM user"][n];
-  $("pplText").textContent = ["", "Each person gets their own saves and their own user on your RomM server.",
-    "These emulators have players of their own. Pick the one each person uses, so nobody opens someone else's saves.",
-    "Nothing has changed yet. Saves only change hands when someone else signs in.",
-    "Each person approves a code signed in to RomM as themselves. It can wait: their saves stay on this " + HERE + " until then."][n];
-  if (!d) next = "";
-  else if (n === 1 && d.accounts.length < 2) {
-    $("pplText").textContent = "There's only one account on this " + HERE + ". Create another in its own Settings, under Users and Accounts, then come back.";
-    next = "Look again";
-  } else if (n === 1) {
-    h = '<label for="pplOwner">The saves here now belong to</label><select id="pplOwner"' + (ppl.known ? " disabled" : "") + ">" +
-      pplOptions(d.accounts.map(function (p) { return [p.id, pplName(p) + (p.romm ? " (" + p.romm + " on RomM)" : "")]; }), ppl.owner) + "</select>";
+function pplHead(left, right) { return '<div class="ppl pplHead"><span>' + esc(left) + "</span><span>" + esc(right) + "</span></div>"; }
+function pplDraw(err) {
+  var d = ppl.d, h = pplHead(HERE + " users", "RomM users"), known = d.accounts.filter(function (p) { return p.romm && !p.shares; });
+  $("pplErr").textContent = err || "";
+  $("pplText").textContent = d.accounts.length < 2 ? "Add more in the " + HERE + "'s Settings." : "";
+  d.accounts.forEach(function (p) {
+    h += '<div class="ppl"><b>' + esc(pplName(p)) + "</b>" + (p.romm && !p.shares
+      ? "<span>" + esc(p.romm) + ' <button class="danger" data-unlink="' + esc(p.id) + '">Unlink</button></span>'
+      : '<select data-person="' + esc(p.id) + '" aria-label="' + esc(pplName(p)) + '">' + pplOptions([["", "None"]].concat(
+        known.map(function (k) { return [k.id, k.romm]; }), [["new", "Another RomM user"]]), ppl.link && ppl.link.id === p.id ? "new" : p.shares) + "</select>") + "</div>";
+    if (ppl.link && ppl.link.id === p.id)
+      h += "<p>Sign in to RomM as that user, open " + esc(ppl.link.url) + " and enter <b>" + esc(ppl.link.code) + '</b> <button data-cancel="1">Cancel</button></p>';
+  });
+  d.emulators.forEach(function (e) {
+    h += '<div style="height:18px"></div>' + pplHead(HERE + " users", e.name + " players");
     d.accounts.forEach(function (p) {
-      if (p.id === ppl.owner) return;
-      h += '<label for="ppl-' + esc(p.id) + '">' + esc(pplName(p)) + '</label><select id="ppl-' + esc(p.id) + '" data-person="' + esc(p.id) + '"' + (p.romm ? " disabled" : "") + ">" +
-        pplOptions([["", p.romm ? "Someone else (" + p.romm + " on RomM)" : "Someone else, with their own saves"], ["same", "Also " + owner + ", with the same saves"]], p.same ? "same" : "") + "</select>";
-    });
-  } else if (n === 2) {
-    d.emulators.forEach(function (e) {
-      h += "<h3>" + esc(e.name) + "</h3>";
-      pplPersons().forEach(function (p) {
-        var mine = pplPlayer(e, p.id), id = "ppl-" + e.id + "-" + p.id;
-        var free = e.players.filter(function (x) {
-          return !pplPersons().some(function (o) { return o.id !== p.id && ppl.picks[e.id][o.id] === x.id; });
-        });
-        h += '<label for="' + esc(id) + '">' + esc(pplName(p)) + '</label><select id="' + esc(id) + '" data-emu="' + esc(e.id) + '" data-account="' + esc(p.id) + '">' +
-          pplOptions([["", "No player yet"]].concat(free.map(function (x) { return [x.id, pplPlayerName(x)]; })), mine && mine.id) + "</select>";
+      if (p.shares || !(d.all || p.id === d.me)) return;
+      var mine = ppl.picks[e.id][p.id], free = e.players.filter(function (x) {
+        // One that's put away with its account is nobody else's to have.
+        if (x.id.indexOf("@") >= 0 && x.account !== p.id) return false;
+        return !d.accounts.some(function (o) { return o.id !== p.id && !o.shares && ppl.picks[e.id][o.id] === x.id; });
       });
+      h += '<div class="ppl"><b>' + esc(pplName(p)) + '</b><select data-emu="' + esc(e.id) + '" data-account="' + esc(p.id) + '" aria-label="' + esc(pplName(p) + ", " + e.name) + '">' +
+        pplOptions([["", "None"]].concat(free.map(function (x) { return [x.id, pplPlayerName(x)]; })), mine) + "</select></div>";
     });
-  } else if (n === 3) {
-    d.accounts.forEach(function (p) {
-      var shares = p.same && p.id !== ppl.owner, players = shares ? [] : d.emulators.map(function (e) {
-        var x = pplPlayer(e, p.id); return x ? e.name + ": " + pplPlayerName(x) : "";
-      }).filter(Boolean);
-      h += "<p><b>" + esc(pplName(p)) + "</b><br>" + esc(p.id === ppl.owner ? "Keeps the saves here now" : shares ? "Shares the saves of " + owner : "Their own saves") +
-        (shares ? "" : '<br><span class="muted">' + esc(players.join(", ") || "No player in any emulator yet") + "</span>") + "</p>";
-    });
-    var left = d.emulators.map(function (e) {
-      var names = e.players.filter(function (x) { return !pplPersons().some(function (p) { return ppl.picks[e.id][p.id] === x.id; }); }).map(pplPlayerName);
-      return names.length ? e.name + ": " + names.join(", ") : "";
-    }).filter(Boolean);
-    if (left.length) h += '<p class="warn"><b>Players nobody picked</b><br>They stay with ' + esc(owner) + ". " + esc(left.join("; ")) + "</p>";
-    next = d.on ? "Save" : "Set it up";
-  } else {
-    pplPersons().forEach(function (p) {
-      h += "<p><b>" + esc(pplName(p)) + "</b><br>" + (p.romm ? "Linked to " + esc(p.romm)
-        : ppl.link && ppl.link.id === p.id ? "Open " + esc(ppl.link.url) + " signed in to RomM as " + esc(pplName(p)) + ", not as anyone else, and enter <b>" + esc(ppl.link.code) + '</b> <button data-cancel="1">Not now</button>'
-        : '<button data-link="' + esc(p.id) + '"' + (ppl.link ? " disabled" : "") + ">Link RomM user</button>") + "</p>";
-    });
-    next = "Done"; back = "";
-  }
+  });
+  if (d.emulators.length) h += '<div class="row" style="margin-top:14px"><button class="primary" data-save="1">Save players</button></div>';
   $("pplBody").innerHTML = h;
-  $("pplNext").textContent = next; $("pplNext").style.display = next ? "" : "none";
-  $("pplBack").textContent = back; $("pplBack").style.display = back ? "" : "none";
 }
 $("pplBody").onchange = function (ev) {
-  var t = ev.target;
-  if (t.id === "pplOwner") { ppl.owner = t.value; ppl.d.accounts.forEach(function (p) { p.same = false; }); pplSuggest(); }
-  else if (t.dataset.person) ppl.d.accounts.forEach(function (p) {
-    if (p.id !== t.dataset.person) return;
-    p.same = t.value === "same";
-    // Somebody again: a player given to another since isn't theirs.
-    if (!p.same) ppl.d.emulators.forEach(function (e) {
-      if (pplPersons().some(function (o) { return o.id !== p.id && ppl.picks[e.id][o.id] && ppl.picks[e.id][o.id] === ppl.picks[e.id][p.id]; })) ppl.picks[e.id][p.id] = "";
-    });
-  });
-  else if (t.dataset.emu) ppl.picks[t.dataset.emu][t.dataset.account] = t.value;
-  pplDraw();
-};
-$("pplBody").onclick = function (ev) {
-  var b = ev.target.closest("button"); if (!b) return;
-  if (b.dataset.cancel) { ppl.link = null; api("POST", "/api/pair/cancel").then(poll, poll); pplDraw(); return; }
-  var p = ppl.d.accounts.filter(function (x) { return x.id === b.dataset.link; })[0], now = ppl;
-  if (!p) return;
-  b.disabled = true;
+  var t = ev.target, now = ppl, p;
+  if (t.dataset.emu) { ppl.picks[t.dataset.emu][t.dataset.account] = t.value; pplDraw(); return; }
+  if (!t.dataset.person) return;
+  p = pplPerson(t.dataset.person);
+  if (ppl.link) { ppl.link = null; api("POST", "/api/pair/cancel").then(poll, poll); }
+  t.disabled = true;
+  if (t.value !== "new") {
+    api("POST", "/api/users/link", { account: p.id, with: t.value }).then(function () { pplLoad(); poll(); }, function (e) { pplLoad(e.message); });
+    return;
+  }
   api("POST", "/api/users/pair", { account: p.id, name: p.name }).then(function (r) {
     if (ppl !== now) return;
     ppl.link = { id: p.id, key: r.account, code: r.user_code, url: r.verification_url };
     pplDraw(); poll();
-  }).catch(function (e) { pplDraw(); $("pplErr").textContent = e.message; });
+  }).catch(function (e) { pplDraw(e.message); });
+};
+$("pplBody").onclick = function (ev) {
+  var b = ev.target.closest("button"), p, players = {}; if (!b) return;
+  if (b.dataset.cancel) { ppl.link = null; api("POST", "/api/pair/cancel").then(poll, poll); pplDraw(); return; }
+  if (b.dataset.unlink) {
+    p = pplPerson(b.dataset.unlink);
+    if (!confirm("Unlink " + p.romm + " from " + pplName(p) + "? " + (p.id === ppl.d.me ? "The saves in the emulators stay."
+      : "This deletes " + pplName(p) + "'s saves from the " + HERE + ", even ones RomM doesn't have."))) return;
+    b.disabled = true;
+    api("POST", "/api/users/unlink", { account: p.id }).then(function () { pplLoad(); poll(); }, function (e) { pplLoad(e.message); });
+    return;
+  }
+  if (!b.dataset.save) return;
+  ppl.d.emulators.forEach(function (e) {
+    players[e.id] = {};
+    ppl.d.accounts.forEach(function (a) { if (ppl.picks[e.id][a.id] && !a.shares && (ppl.d.all || a.id === ppl.d.me)) players[e.id][a.id] = ppl.picks[e.id][a.id]; });
+  });
+  b.disabled = true;
+  api("POST", "/api/users/players", { players: players }).then(function () { toast("Saved"); pplLoad(); }, function (e) { b.disabled = false; $("pplErr").textContent = e.message; });
 };
 // The code was approved, refused, or given up elsewhere.
 function pplFollow(p) {
   if (!ppl.link || (p.status === "pending" && p.account === ppl.link.key && p.user_code === ppl.link.code)) return;
   var err = p.status === "error" && p.account === ppl.link.key ? p.message : "";
   ppl.link = null;
-  pplLoad().then(function () { $("pplErr").textContent = err; });
+  pplLoad(err);
 }
-$("pplNext").onclick = function () {
-  var d = ppl.d, b = this;
-  if (ppl.step === 1 && d.accounts.length < 2) { ppl.d = null; pplLoad(); return; }
-  if (ppl.step === 4) { showTab("settings"); ppl = { step: 0 }; return; }
-  if (ppl.step < 3) { ppl.step = ppl.step === 1 && !d.emulators.length ? 3 : ppl.step + 1; pplDraw(); return; }
-  var players = {};
-  d.emulators.forEach(function (e) {
-    players[e.id] = {};
-    pplPersons().forEach(function (p) { if (ppl.picks[e.id][p.id]) players[e.id][p.id] = ppl.picks[e.id][p.id]; });
-  });
-  b.disabled = true;
-  api("POST", "/api/users/setup", {
-    owner: ppl.owner, players: players,
-    same: d.accounts.filter(function (p) { return p.same && p.id !== ppl.owner; }).map(function (p) { return p.id; })
-  }).then(function () { ppl.step = 4; pplLoad(); poll(); }, function (e) { $("pplErr").textContent = e.message; }).then(function () { b.disabled = false; });
-};
 $("pplBack").onclick = function () {
-  if (ppl.step === 1) { showTab("settings"); ppl = { step: 0 }; return; }
-  ppl.step = ppl.step === 3 && !ppl.d.emulators.length ? 1 : ppl.step - 1; pplDraw();
+  if (ppl.link) api("POST", "/api/pair/cancel").then(poll, poll);
+  ppl = {};
+  showTab(state.status && !state.status.paired ? "pair" : "settings");
 };
+$("wzUsers").onclick = pplOpen;
 $("accounts").onclick = pplOpen;
-$("accountsOff").onclick = function () {
-  if (!confirm("Turn off multiple user support? Everyone shares the saves here now again. The others' are kept.")) return;
-  api("POST", "/api/users", { on: false }).then(function () { poll(); }, function (e) { toast(e.message, 1); poll(); });
-};
 function wizardFromStatus(s) {
   var p = s.pairing || {};
   // Another server asked for while paired: steps 1 and 2 as when unpaired,
@@ -1249,9 +1195,8 @@ $("wzFinish").onclick = function () {
     save_sync: $("wzSaveSync").checked, conflict_policy: $("wzPolicy").value, sync_on_change: $("wzChange").checked, sync_on_game_exit: $("wzExit").checked,
     sync_on_game_start: $("wzStart").checked, notify: $("wzNotify").checked, sync_interval_min: +$("wzInterval").value
   }).then(function () { $("wzFinish").disabled = false; toast($("wzSaveSync").checked ? "All set. Let the first sync finish before you play" : "All set"); state.status.setup_complete = true; showTab("home"); poll();
-      // More than one account here: do they want their own saves now?
       var u = state.status.users || {};
-      if (u.supported && !u.on && u.people > 1 && confirm("This " + HERE + " has " + u.people + " accounts. Give each its own saves and RomM user now? It's also in Settings.")) pplOpen(); })
+      if (u.supported && u.people > 1) pplOpen(); })
     .catch(function (e) { $("wzFinish").disabled = false; $("pairErr").textContent = e.message; });
 };
 // Settings' Emulators: just that step, from what's set up now, without pausing sync.

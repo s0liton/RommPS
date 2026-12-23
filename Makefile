@@ -170,7 +170,7 @@ build/host/saveswap_test: tests/saveswap_test.c src/saveswap.c src/saveswap.h sr
 
 # Which files change hands, for every kind of save.
 unit: build/host/savelist_test
-build/host/savelist_test: tests/savelist_test.c src/savelist.c src/savelist.h src/profiles.h src/state.c src/util.c
+build/host/savelist_test: tests/savelist_test.c src/savelist.c src/savelist.h src/saveswap.c src/saveswap.h src/profiles.h src/state.c src/util.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(filter-out -O2,$(COMMON_CFLAGS)) -g -fsanitize=address,undefined -o $@ $(filter %.c,$^) third_party/cJSON.c third_party/md5.c -lpthread
 	$@

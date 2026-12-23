@@ -16,6 +16,7 @@
 #include "events.h"
 #include "library.h"
 #include "platform.h"
+#include "saveswap.h"
 #include "state.h"
 #include "switchid.h"
 #include "sync.h"
@@ -770,11 +771,19 @@ static int yuzu_user(const char *path, char *out, size_t n) {
     return found;
 }
 
-/* Another account (its id in decimal) of the first one's owner, whose turn it is. */
+/* Another account (its id in decimal) that plays with the saves of whose turn it is. */
 static int same_owner(const char *decimal) {
     char id[24];
     snprintf(id, sizeof id, "%08lx", strtoul(decimal, NULL, 10));
-    return !strcmp(g_cfg.account, g_cfg.first_account) && ext_in_list(id, g_cfg.same_accounts);
+    return !strcmp(config_plays_as(id), g_cfg.account);
+}
+
+/* That player is here only until account's first turn. An account that plays
+ * with someone else's saves has no player of its own to wait for. */
+static void add_waiting(profile_map *m, const char *player, const char *account) {
+    const size_t at = strlen(m->waiting_players);
+    if (!strcmp(account, g_cfg.account) || strcmp(config_plays_as(account), account) != 0) return;
+    snprintf(m->waiting_players + at, sizeof m->waiting_players - at, "%s%s=%s", at ? "," : "", player, account);
 }
 
 /* The players the setup matched: this account's own (mine), and the others',
@@ -786,8 +795,9 @@ static void picked_players(profile_map *m, char *mine, size_t n) {
     if (own[0]) str_copy(mine, n, own);
     cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
         const size_t at = strlen(m->others_players);
-        if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, g_cfg.account) != 0 && strcmp(u->valuestring, mine) != 0)
-            snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+        if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, g_cfg.account) || !strcmp(u->valuestring, mine)) continue;
+        snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+        if (!config_player_had(m->profile_id, u->string)) add_waiting(m, u->valuestring, u->string);
     }
 }
 /* The setup says whose that player is, whatever the emulator does. */
@@ -822,8 +832,9 @@ static void slot_user_for(profile_map *m) {
     if (g_cfg.multi_user)
         cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
             const size_t at = strlen(m->others_players);
-            if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, g_cfg.account) != 0 && !config_player_had(m->profile_id, u->string))
-                snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+            if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, g_cfg.account) || config_player_had(m->profile_id, u->string)) continue;
+            snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+            add_waiting(m, u->valuestring, u->string);
         }
     if (own[0]) {
         if (!strstr(m->others_players, own) && (!strcmp(own, "0") || slot_there(m, own))) str_copy(m->switch_user, sizeof m->switch_user, own);
@@ -838,7 +849,7 @@ static void slot_user_for(profile_map *m) {
     }
     if (!m->switch_user[0]) {
         m->sync_saves = m->base_sync_saves = 0;
-        snprintf(m->off_note, sizeof m->off_note, "No player of yours in %s: make one there, then pick it in Multiple user support.", m->profile_name);
+        snprintf(m->off_note, sizeof m->off_note, "No player of yours in %s: make one there, then pick it in Settings, Users.", m->profile_name);
         str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
         return;
     }
@@ -907,9 +918,13 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
                 str_copy(m->players_file, sizeof m->players_file, path);
                 cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(list, "users")) {
                     const size_t at = strlen(m->others_players);
-                    if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, key) != 0 && strcmp(u->valuestring, m->switch_user) != 0 &&
-                        !same_owner(u->string) && !player_picked(m, u->valuestring))
-                        snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+                    if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, key) || !strcmp(u->valuestring, m->switch_user) ||
+                        same_owner(u->string) || player_picked(m, u->valuestring))
+                        continue;
+                    snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+                    char owner[24];
+                    snprintf(owner, sizeof owner, "%08lx", strtoul(u->string, NULL, 10));
+                    if (!saveswap_left(owner)) add_waiting(m, u->valuestring, owner);
                 }
             }
             /* ProsperoEden's: "first" is the user made the first time it ran,

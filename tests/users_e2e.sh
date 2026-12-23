@@ -72,26 +72,22 @@ until_ok "no mock" curl -sf "$MOCK/api/heartbeat" -o /dev/null
 echo "1cca6f81 Ana" > "$T/data/account"
 start
 
-echo "1. off until asked for: an account that comes and goes changes nothing"
-sleep 6
+echo "1. not set up yet: an account that comes and goes changes nothing, and who pairs is known from then on"
+account "1cca6f82 Ben"; sleep 7
+has "$ZELDA" ana-1 || fail "the saves moved with no RomM here"
+[[ ! -e "$T/data/users" ]] || fail "a users folder with no RomM here"
+account "1cca6f81 Ana"; sleep 4
 post /api/pair/start "{\"server_url\":\"$MOCK\"}" >/dev/null
 until_ok "Ana didn't pair" eval '[[ "$(status "d[\"paired\"]")" == True ]]'
 post /api/setup/finish '{"conflict_policy":"ask"}' >/dev/null
 until_ok "Ana's save didn't go up" romm_has 1 "=ana-1"
-# Who paired is known from then on, so somebody new can be asked; nothing else is.
 python3 - "$T/data" <<'PY' || fail "the files of a console with one user"
 import json,sys
 c,s=(json.load(open(sys.argv[1]+f)) for f in ("/config.json","/state.json"))
 sys.exit(not (c["account"]=="1cca6f81" and c["first_account"]=="" and not c["multi_user"] and "users" not in c and "account" not in s and "users" not in s))
 PY
-account "1cca6f82 Ben"; sleep 7
-has "$ZELDA" ana-1 || fail "the saves moved though it's off"
-[[ ! -e "$T/data/users" ]] || fail "a users folder though it's off"
-account "1cca6f81 Ana"; sleep 4
 
-echo "2. Ana turns it on; Ben signs in: her last save goes up, hers are put away, his start empty"
-post /api/users '{"on":true}' >/dev/null
-[[ "$(who)" == Ana && "$(status "d['users']['on']")" == True ]] || fail "not on: $(status "d['users']")"
+echo "2. Ben signs in, a new account, and nobody set anything up: Ana's last save goes up, hers are put away, his start empty"
 echo "ana-2" > "$ZELDA"
 account "1cca6f82 Ben"
 until_ok "Ben's turn didn't come" is_who Ben
@@ -113,7 +109,6 @@ echo "ben-1" > "$ZELDA"
 post /api/sync >/dev/null || true
 sleep 6
 romm 1 | grep -q ben && fail "Ben's save went to Ana's RomM"
-[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/api/users" -d '{"on":false}')" == 409 ]] || fail "only the first account may turn it off"
 
 echo "3b. a pairing Ben left waiting for approval is never Ana's"
 admin next_user '{"user":2,"hold":true}'
@@ -132,7 +127,7 @@ echo "3c. Ben approves it signed in to RomM as Ana: refused, and he stays unpair
 admin next_user '{"user":1}'
 post /api/pair/start "{\"server_url\":\"$MOCK\"}" >/dev/null
 until_ok "paired as Ana" eval '[[ "$(status "d[\"pairing\"][\"status\"]")" == error ]]'
-[[ "$(status "d['pairing']['message']")" == "Ana already uses that RomM user"* && "$(status "d['paired']")" == False ]] || fail "$(status "d['pairing']")"
+[[ "$(status "d['pairing']['message']")" == "That's Ana's RomM user"* && "$(status "d['paired']")" == False ]] || fail "$(status "d['pairing']")"
 
 echo "4. Ben pairs as himself: his save goes to his RomM user"
 [[ "$(curl -s -X POST "$API/api/pair/start" -d '{"server_url":"http://localhost:'$MOCK_PORT'"}')" == *"use the same server"* ]] || fail "another server while Ana is paired"
@@ -178,10 +173,11 @@ until_ok "Ben's turn didn't come" is_who Ben
 has "$ES/$BEN/0100/a.bin" ben-switch || fail "Ben's Switch save: $(cat "$ES/$BEN/0100/a.bin")"
 has "$XS/$XB/415607E1/00000001/s.bin" ben-360 || fail "Ben's Xbox 360 save"
 [[ "$(head -1 "$XS/local-players.txt")" == "${XB,,}" ]] || fail "Ben's Xbox 360 player isn't signed in"
-grep -rq ana-as-ben "$T/data/users/kept" || fail "what Ana saved as Ben is gone"
-rm -r "$T/data/users/kept"
+[[ ! -e "$T/data/users/kept" ]] || fail "something was set aside: $(find "$T/data/users/kept" -type f)"
 account "1cca6f81 Ana"
 until_ok "Ana's turn didn't come" is_who Ana
+has "$ES/$BEN/0100/a.bin" ana-as-ben || fail "what Ana saved as Ben's player went"
+rm -r "$ES/$BEN"
 until_ok "busy" idle
 
 echo "5c. whose saves these are isn't certain: nothing syncs, whatever changed, until it is"
@@ -244,6 +240,19 @@ for d in 3.1 3.4 3.8 5.9 6.2; do
 done
 romm 1 | grep -q ben && fail "Ben's save went to Ana's RomM"
 romm 2 | grep -q ana && fail "Ana's save went to Ben's RomM"
+[[ ! -e "$T/data/users/kept" ]] || fail "something was set aside: $(find "$T/data/users/kept" -type f)"
+
+echo "8b. the emulator gave Dan a player and Cid comes first: Cid doesn't get it, Dan does"
+DAN=71E3D1A2B3C4D5E6F708192A3B4C5D6E
+account "1cca6f81 Ana"; until_ok "Ana's turn didn't come" is_who Ana; until_ok "busy" idle
+sed -i "s/\"483028866\"/\"483028868\":\"$DAN\",&/" "$T/eden/config/prosperoeden.json"
+mkdir -p "$ES/$DAN/0100"; echo dan-switch > "$ES/$DAN/0100/a.bin"
+account "1cca6f83 Cid"; until_ok "Cid's turn didn't come" is_who Cid; until_ok "busy" idle
+[[ -z "$(ls "$ES")" ]] || fail "Cid could play with $(ls "$ES")"
+account "1cca6f84 Dan"; until_ok "Dan's turn didn't come" is_who Dan
+[[ "$(ls "$ES")" == "$DAN" ]] && has "$ES/$DAN/0100/a.bin" dan-switch || fail "Dan's player: $(ls "$ES")"
+account "1cca6f81 Ana"; until_ok "Ana's turn didn't come" is_who Ana
+[[ "$(ls "$ES")" == "$ANA" ]] && has "$ZELDA" ana-2 || fail "Ana after them: $(ls "$ES")"
 [[ ! -e "$T/data/users/kept" ]] || fail "something was set aside: $(find "$T/data/users/kept" -type f)"
 
 echo "9. no token of anybody's in what the clients get"

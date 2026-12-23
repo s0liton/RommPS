@@ -251,14 +251,14 @@ void SetupPage::pair_again(App &app)
 void SetupPage::ask_who()
 {
     editing_ = asking_ = true;
-    repairing_ = changing_ = whose_ = later_ = false;
+    repairing_ = changing_ = later_ = false;
     error_.clear();
     go(kWho);
 }
 
 void SetupPage::enter()
 {
-    asking_ = whose_ = later_ = false;
+    asking_ = later_ = false;
     editing_ = false;
     repairing_ = false;
     changing_ = false;
@@ -292,6 +292,12 @@ void SetupPage::go(Step step)
         preview_ = Preview{};
         backed_up_ = false;
         error_.clear();
+        break;
+    case kWho:
+        people_loaded_ = false;
+        break;
+    case kPick:
+        unlink_armed_ = false;
         break;
     case kFinish:
         finish_known_ = false;
@@ -1759,9 +1765,8 @@ void SetupPage::update_finish(App &app, const hui::InputFrame &pad, float dt, hu
             }
             a->say(save_sync_ ? "All set. Let the first sync finish before you play" : "All set");
             a->refresh_config();
-            // More than one account here: do they want their own saves now?
-            if (a->status().accounts_supported && !a->status().accounts_on && a->status().people > 1)
-                set_up_people(*a, true);
+            if (a->status().accounts_supported && a->status().people > 1)
+                set_up_people(*a);
             a->refresh_now();
         });
         break;
@@ -1790,60 +1795,34 @@ SetupPage::Question SetupPage::question(const App &app) const
     const Status &s = app.status();
     if (s.accounts_waiting || (asking_ && !s.accounts_ask))
         return kGettingReady;
-    if (asking_)
-        return whose_ ? kWhose : kIsItYou;
-    return kLink;
+    return asking_ ? kWhose : kLink;
 }
 
-std::vector<Row> SetupPage::who_rows(const App &app) const
+std::vector<Row> SetupPage::who_rows(const App &app, std::vector<std::string> *ids) const
 {
-    const Status &s = app.status();
     std::vector<Row> rows;
-    switch (question(app))
-    {
-    case kIsItYou:
-        rows.push_back({RowKind::action, "Yes, that's me", "", "Nothing changes: this account uses the saves and RomM user already here"});
-        rows.push_back({RowKind::action, "No, I'm someone else", "", "You get your own saves and your own RomM user"});
-        rows.push_back({RowKind::action, "Not now", "", "You'll be asked again the next time " ROMM_APP " opens"});
-        break;
-    case kWhose:
-        for (const auto &[id, name] : s.owners)
-            rows.push_back({RowKind::action, name.empty() ? "Account " + id : name});
-        break;
-    case kLink:
-        rows.push_back({RowKind::action, "Link my RomM user", "", "On " + s.server});
-        if (!later_)
-            rows.push_back({RowKind::action, "Not now", "", "Your saves stay on this " ROMM_HERE " and don't sync"});
-        break;
-    case kGettingReady:
-        break;
-    }
-    for (Row &r : rows)
-        r.enabled = !busy_;
+    const Question asked = question(app);
+    if (asked == kLink)
+        return romm_rows(app.status().account_id, ids);
+    if (asked == kWhose)
+        for (const Person &one : people_)
+        {
+            rows.push_back({RowKind::action, one.name.empty() ? "Account " + one.id : one.name});
+            rows.back().enabled = !busy_;
+            if (ids)
+                ids->push_back(one.id);
+        }
     return rows;
-}
-
-void SetupPage::answer_who(App &app, bool me, const std::string &owner)
-{
-    Json body(cJSON_CreateObject(), cJSON_Delete);
-    cJSON_AddStringToObject(body.get(), "account", app.status().account_id.c_str());
-    cJSON_AddBoolToObject(body.get(), "me", me);
-    cJSON_AddStringToObject(body.get(), "owner", owner.c_str());
-    busy_ = true;
-    error_.clear();
-    App *a = &app;
-    app.post("/api/users/answer", print(body.get()), [this, a](const Response &r) {
-        busy_ = false;
-        if (!r.ok())
-            error_ = r.message();
-        a->refresh_now();
-    });
 }
 
 void SetupPage::update_who(App &app, const hui::InputFrame &pad, float dt, hui::ui::Feedback &feedback)
 {
+    retry_in_ -= dt;
+    if (!people_loaded_ && !people_loading_ && retry_in_ <= 0)
+        load_people(app);
     const Question asked = question(app);
-    const std::vector<Row> rows = who_rows(app);
+    std::vector<std::string> ids;
+    const std::vector<Row> rows = who_rows(app, &ids);
     const hui::InputFrame input = rows_.touch(pad, rows);
     const RowEvent e = rows_.handle(rows, input, feedback);
     rows_.update(dt, static_cast<int>(rows.size()), kRows.h);
@@ -1852,43 +1831,35 @@ void SetupPage::update_who(App &app, const hui::InputFrame &pad, float dt, hui::
     if (input.is_pressed(Action::back) && asked == kWhose)
     {
         feedback.play(Cue::back);
-        whose_ = false;
-        rows_.set_focus(0);
-        return;
-    }
-    if (input.is_pressed(Action::back) && asked == kIsItYou)
-    {
-        feedback.play(Cue::back);
         editing_ = asking_ = false;
         return;
     }
-    if (!e.activated || e.row < 0)
+    if (!e.activated || e.row < 0 || e.row >= static_cast<int>(ids.size()))
         return;
-    const Status &s = app.status();
-    if (asked == kIsItYou && e.row == 0)
-        answer_who(app, true, "");
-    else if (asked == kIsItYou && e.row == 1 && s.owners.size() > 1)
-    {
-        whose_ = true;
-        rows_.set_focus(0);
-    }
-    else if (asked == kIsItYou && e.row == 1)
-        answer_who(app, false, "");
-    else if (asked == kIsItYou)
-        editing_ = asking_ = false;
-    else if (asked == kWhose && e.row < static_cast<int>(s.owners.size()))
-        answer_who(app, false, s.owners[static_cast<std::size_t>(e.row)].first);
-    else if (asked == kLink && e.row == 0)
+    const std::string id = ids[static_cast<std::size_t>(e.row)];
+    error_.clear();
+    App *a = &app;
+    if (asked == kWhose)
     {
         busy_ = true;
-        error_.clear();
-        app.pair_start(s.server, app.config().tls_verify);
+        Json body(cJSON_CreateObject(), cJSON_Delete);
+        cJSON_AddStringToObject(body.get(), "account", id.c_str());
+        app.post("/api/users/owner", print(body.get()), [this, a](const Response &r) {
+            busy_ = false;
+            if (!r.ok())
+                error_ = r.message();
+            a->refresh_now();
+        });
     }
-    else if (asked == kLink)
-    {
+    else if (id == "0")
         later_ = true;
-        rows_.set_focus(0);
+    else if (id == "n")
+    {
+        busy_ = true;
+        app.pair_start(app.status().server, app.config().tls_verify);
     }
+    else
+        choose_romm(app, app.status().account_id, id);
 }
 
 // ------------------------------------------------------------------ drawing
@@ -1908,15 +1879,15 @@ std::vector<hui::ui::Hint> SetupPage::hints() const
     case kApprove:
         return {{Button::circle, repairing_ || linking_ ? "Not now" : "Use another server"}};
     case kWho:
-        if (whose_ || asking_)
-            return {{Button::cross, "Choose"}, {Button::circle, whose_ ? "Back" : "Not now"}};
+        if (asking_)
+            return {{Button::cross, "Choose"}, {Button::circle, "Not now"}};
         return {{Button::cross, "Choose"}};
-    case kOffer:
-        return {{Button::cross, "Choose"}, {Button::circle, "Not now"}};
-    case kLinks:
+    case kPeople:
+    case kPick:
+    case kPlayers:
         if (showing_code_)
-            return {{Button::circle, "Not now"}};
-        return {{Button::cross, "Choose"}, {Button::circle, "Done"}};
+            return {{Button::circle, "Cancel"}};
+        return {{Button::cross, "Choose"}, {Button::circle, step_ == kPeople ? "Done" : "Back"}};
     case kEmulators:
         if (picking_)
             return {{Button::cross, "Choose"}, {Button::circle, "Back"}};
@@ -1944,7 +1915,7 @@ void SetupPage::draw_heading(hui::gfx::DrawList &list, const hui::ui::Fonts &fon
     const float x = kMargin + 30.0f * (1.0f - in);
     char label[32];
     if (people_step())
-        std::snprintf(label, sizeof label, "MULTIPLE USERS");
+        std::snprintf(label, sizeof label, "SETTINGS");
     else if (step_ == kWho || (linking_ && step_ == kApprove))
         std::snprintf(label, sizeof label, "WHO IS PLAYING");
     else if (editing_)
@@ -2026,8 +1997,8 @@ void SetupPage::draw_approve(hui::gfx::DrawList &list, const hui::ui::Fonts &fon
     const Status &s = app.status();
     const Person *whose = showing_code_ ? person(link_for_) : nullptr;
     const std::string name = !whose ? "" : whose->name.empty() ? "Account " + whose->id : whose->name;
-    draw_heading(list, fonts, look, whose ? ("Link " + name).c_str() : "Approve this " ROMM_HERE " in RomM",
-                 whose ? "Open the address below signed in to RomM as " + name + ", not as anyone else, and enter the code."
+    draw_heading(list, fonts, look, whose ? ("RomM user for " + name).c_str() : "Approve this " ROMM_HERE " in RomM",
+                 whose ? "Sign in to RomM as that user and enter the code."
                        : "On your phone or computer, open the address below, sign in to RomM and enter the code.");
     const float in = tween::stagger(step_age_, 2, 0.08f, 0.6f);
     list.push_opacity(in);
@@ -2162,26 +2133,18 @@ void SetupPage::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, cons
     else if (step_ == kWho)
     {
         const Status &s = app.status();
-        const std::string name = s.account.empty() ? "this account" : s.account;
-        const std::string trouble = error_.empty() ? "" : error_ + ". ";
+        const std::string name = s.account.empty() ? "This account" : s.account;
         switch (question(app))
         {
-        case kIsItYou:
-            draw_heading(list, fonts, look, ("Is " + (s.user.empty() ? "this RomM user" : s.user) + " you?").c_str(),
-                         trouble + ROMM_APP " is linked to " + (s.user.empty() ? "a RomM user" : s.user + " on RomM") +
-                             ", and " + name + " hasn't used it before.");
-            break;
         case kWhose:
-            draw_heading(list, fonts, look, "Whose saves are here now?",
-                         trouble + "They stay with that account, and " + name + " starts with their own.");
+            draw_heading(list, fonts, look, "Whose saves are on this " ROMM_HERE "?", error_);
             break;
         case kLink:
-            draw_heading(list, fonts, look, later_ ? "Your saves stay on this " ROMM_HERE : ("Welcome, " + name).c_str(),
-                         trouble + (later_ ? "You can close " ROMM_APP " and play. They sync once your RomM user is linked."
-                                           : "Link your own RomM user to browse your library and sync your saves."));
+            draw_heading(list, fonts, look, (name + "'s RomM user").c_str(),
+                         !error_.empty() ? error_ : later_ ? "Your saves stay on this " ROMM_HERE "." : "");
             break;
         case kGettingReady:
-            draw_heading(list, fonts, look, "Getting your saves ready", "The other account's saves are being put away. Close any open emulator.");
+            draw_heading(list, fonts, look, "Changing user", "Close any open emulator.");
             break;
         }
         rows = who_rows(app);

@@ -243,6 +243,19 @@ int saveswap_has(const char *account, const char *path) {
     return !saveswap_away(a, sizeof a, account, path) && there(a);
 }
 
+int saveswap_left(const char *account) {
+    char p[PATH_MAX_LEN];
+    items_path(p, sizeof p, account);
+    return file_exists(p);
+}
+
+void saveswap_forget(const char *account) {
+    char p[PATH_MAX_LEN];
+    if (!account[0] || strspn(account, "0123456789abcdefABCDEF") != strlen(account)) return; /* a folder of ours, never "kept" or ".." */
+    users_path(p, sizeof p, account);
+    remove_tree(p);
+}
+
 int saveswap_set_here(const char *account) {
     char p[PATH_MAX_LEN];
     users_path(p, sizeof p, "here");

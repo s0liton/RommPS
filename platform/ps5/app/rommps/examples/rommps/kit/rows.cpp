@@ -192,6 +192,12 @@ void RowList::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const 
             for (char &ch : caps)
                 ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
             ui::text(list, fonts.semibold, caps, bounds.x + 32, y + kRowHeight - 20, 18, look.muted);
+            // A second title, over what the rows say on the right.
+            caps = plain_text(row.value.c_str());
+            for (char &ch : caps)
+                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            if (!caps.empty())
+                ui::text(list, fonts.semibold, caps, bounds.x + bounds.w - 32, y + kRowHeight - 20, 18, look.muted, hui::gfx::Align::right);
             continue;
         }
         touch::zone(list, {bounds.x, y, bounds.w, kRowHeight}, this, i);

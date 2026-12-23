@@ -1181,30 +1181,18 @@ static void route(request *r) {
         else send_ok(fd);
         return;
     }
-    if (is_post && !strcmp(r->path, "/api/users")) { /* {"on": true} */
-        cJSON *j = body_json(r);
-        const int rc = users_enable(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "on")), err, sizeof err);
-        cJSON_Delete(j);
-        if (rc) send_error(fd, 409, err);
-        else send_ok(fd);
-        return;
-    }
-    if (is_post && !strcmp(r->path, "/api/users/answer")) { /* {"account": "<id>", "me": false, "owner": "<id>"} */
-        cJSON *j = body_json(r);
-        const int rc = users_answer(jget_str(j, "account", ""), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "me")),
-                                    jget_str(j, "owner", ""), err, sizeof err);
-        cJSON_Delete(j);
-        if (rc) send_error(fd, 409, err);
-        else send_ok(fd);
-        return;
-    }
     if (is_get && !strcmp(r->path, "/api/users/people")) {
         send_json(fd, 200, users_people());
         return;
     }
-    if (is_post && !strcmp(r->path, "/api/users/setup")) { /* users_setup() */
+    if (is_post && (!strcmp(r->path, "/api/users/owner") || !strcmp(r->path, "/api/users/link") || !strcmp(r->path, "/api/users/unlink") ||
+                    !strcmp(r->path, "/api/users/players"))) { /* {"account", "with", "players"} (users.h) */
         cJSON *j = body_json(r);
-        const int rc = users_setup(j, err, sizeof err);
+        const char *what = r->path + strlen("/api/users/"), *account = jget_str(j, "account", "");
+        const int rc = !strcmp(what, "owner")    ? users_owner(account, err, sizeof err)
+                       : !strcmp(what, "link")   ? users_link(account, jget_str(j, "with", ""), err, sizeof err)
+                       : !strcmp(what, "unlink") ? users_unlink(account, err, sizeof err)
+                                                 : users_players(cJSON_GetObjectItemCaseSensitive(j, "players"), err, sizeof err);
         cJSON_Delete(j);
         if (rc) send_error(fd, 409, err);
         else send_ok(fd);

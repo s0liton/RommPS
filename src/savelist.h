@@ -4,9 +4,14 @@
 #ifndef ROMM_SAVELIST_H
 #define ROMM_SAVELIST_H
 
-/* Paths of files, and of folders to take whole. How many; -1 out of memory.
+#include <stddef.h>
+
+/* Paths of files, and of folders to take whole, for a change of hands to that
+ * account. How many; -1 out of memory. A player who waits here for its own
+ * account isn't in it. When that's neither who leaves nor to, via is one such
+ * account ("" for none): the saves go by way of it, or to would find them.
  * Not under config_lock or state_lock. savelist_free() them. */
-int savelist(char ***out);
+int savelist(char ***out, const char *to, char *via, size_t n);
 void savelist_free(char **list, int n);
 
 #endif

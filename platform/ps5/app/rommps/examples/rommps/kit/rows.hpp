@@ -35,7 +35,7 @@ struct Row
 {
     RowKind kind = RowKind::action;
     std::string label;
-    std::string value;  // a choice's option, an action's or info's right-hand text
+    std::string value;  // a choice's option, an action's, info's or header's right-hand text
     std::string detail; // a second, smaller line
     bool on = false;    // a toggle's state
     bool enabled = true;

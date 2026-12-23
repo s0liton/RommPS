@@ -38,6 +38,12 @@ int saveswap_away(char *out, size_t n, const char *account, const char *path);
 /* account has that file or folder put away. */
 int saveswap_has(const char *account, const char *path);
 
+/* account has played here and left, its saves with it. */
+int saveswap_left(const char *account);
+
+/* Deletes all that account has put away. Not while it plays, or in a swap. */
+void saveswap_forget(const char *account);
+
 /* Tests: called before each step that touches the disk; non-zero makes that
  * step fail. */
 extern int (*saveswap_test_step)(void);

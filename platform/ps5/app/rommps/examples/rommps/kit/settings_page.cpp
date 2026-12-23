@@ -144,13 +144,8 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     r[kDiagnostics].enabled = diag_ != 1;
     {
         const Status &s = app.status();
-        const std::string who = s.account.empty() ? "this account" : s.account;
-        r[kAccounts] = {RowKind::action, "Multiple user support", s.accounts_on ? "On" : "Off",
-                        !s.accounts_on      ? "Everyone who signs in to this " ROMM_HERE " gets their own saves and RomM user"
-                        : s.accounts_waiting ? "Close any open emulator to change from " + who + "'s saves"
-                        : s.accounts_first   ? "These are " + who + "'s saves"
-                                             : "These are " + who + "'s saves. Only the account that turned this on can change it"};
-        r[kAccounts].enabled = !s.accounts_on || s.accounts_first;
+        r[kAccounts] = {RowKind::action, "Users", s.account,
+                        s.accounts_waiting ? "Close any open emulator to change user" : "Who plays here, and as whom on RomM"};
     }
     if (armed_ == kSetup || armed_ == kForget)
         r[static_cast<std::size_t>(armed_)].value = "Press again to confirm";

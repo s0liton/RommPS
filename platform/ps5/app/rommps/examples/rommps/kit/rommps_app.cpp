@@ -790,16 +790,11 @@ void App::refresh_status()
         const cJSON *users = cJSON_GetObjectItemCaseSensitive(j.get(), "users");
         status_.accounts_supported = flag(users, "supported");
         status_.accounts_on = flag(users, "on");
-        status_.accounts_first = flag(users, "first");
         status_.accounts_waiting = flag(users, "waiting");
         status_.account = plain(str(users, "account"));
         status_.account_id = str(users, "id");
         status_.accounts_ask = flag(users, "ask");
         status_.people = static_cast<int>(num(users, "people"));
-        status_.owners.clear();
-        const cJSON *owner;
-        cJSON_ArrayForEach(owner, cJSON_GetObjectItemCaseSensitive(users, "owners"))
-            status_.owners.emplace_back(str(owner, "id"), plain(str(owner, "name")));
         status_.uptime = num(j.get(), "uptime");
         const cJSON *sync = cJSON_GetObjectItemCaseSensitive(j.get(), "sync");
         status_.syncing = flag(sync, "running");
@@ -1552,16 +1547,6 @@ void App::set_config(const std::string &fields, const std::function<void(Config 
             say("Couldn't save that: " + r.message());
             refresh_config();
         }
-    });
-}
-
-void App::set_accounts(bool on)
-{
-    status_.accounts_on = on; // shown at once; the status says how it went
-    api_.post("/api/users", on ? "{\"on\":true}" : "{\"on\":false}", [this](const Response &r) {
-        if (!r.ok())
-            say(r.message());
-        refresh_status();
     });
 }
 

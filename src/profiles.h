@@ -302,6 +302,9 @@ typedef struct {
      * other accounts' (comma-separated), and the file that says who's picked (for
      * an Xbox 360 emulator: who's signed in). */
     char others_players[600], players_file[PATH_MAX_LEN];
+    /* The players here that wait for the first turn of the account they were
+     * given to: "<player>=<account>", comma-separated. */
+    char waiting_players[900];
     char own_dir[PATH_MAX_LEN]; /* nxslot: that player's folder */
     char req_key[64], req_value[64], req_default[64], req_hint[200];
 } profile_map;
