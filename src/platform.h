@@ -5,6 +5,8 @@
 
 #include <stddef.h>
 
+#include "cJSON.h"
+
 /* What the shared code needs to know about the console it runs on. */
 typedef struct {
     const char *name;     /* "ps5", "ps4" or "host" */
@@ -84,6 +86,9 @@ typedef struct {
      * it shows artwork from (downloaded_media), up to max of them. Returns
      * how many. NULL: no ES-DE on this machine. */
     int (*esde_dirs)(char (*roms)[1024], char (*media)[1024], int max);
+    /* The app runs the emulators, not this service: a systemd unit has no
+     * screen to put them on (plat_play fills in what to run). */
+    int app_plays;
 } plat_info_t;
 
 const plat_info_t *plat_info(void);
@@ -158,6 +163,26 @@ int plat_uninstall_app(const char *title_id, char *err, size_t en);
  * stops this one when it starts (plat_init). -1 with errno set on failure.
  * Host: writes <data>/launched.elf. */
 int plat_launch_elf(const void *elf, size_t len);
+
+/* A game to start (launch.h). */
+typedef struct {
+    const char *emulator, *name; /* the profile's id and its name */
+    const char *root;
+    const char *core, *cores_dir; /* RetroArch's core ("snes9x"), "" for other emulators */
+    const char *system;           /* ES-DE's name for it ("snes") */
+    const char *path;
+    const char *title_id;         /* a PS Vita game's */
+} plat_game;
+
+/* Whether this emulator can be handed a game here; NULL: whether any can. */
+int plat_can_play(const plat_game *g);
+/* Starts it. 0 on success, with "argv" and "cwd" in run when the app has to
+ * (app_plays); -1 with why in err. Host: writes <data>/played.json. */
+int plat_play(const plat_game *g, cJSON *run, char *err, int en);
+/* RommPS, back in front. Host: writes <data>/app_shown. */
+int plat_show_app(void);
+/* Whether a running title is RommPS. */
+int plat_is_app(const char *title_id);
 
 /* A folder shown inside an app's sandbox while the app runs: "from" (a real
  * folder) mounted on "into" (relative to the sandbox: "app0/games" is what

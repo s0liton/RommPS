@@ -33,7 +33,7 @@ tools/deck-build.sh make steamdeck VERSION="$VERSION"
 ROMMPS_PAYLOAD_VERSION="$VERSION" tools/deck-build.sh bash -c 'cmake -S platform/steamdeck/app -B build/steamdeck/app -G Ninja \
     && cmake --build build/steamdeck/app'
 
-for t in steamdeck steamdeck_emus steamdeck_x360_vita steamdeck_saves2 steamdeck_duckstation; do
+for t in steamdeck steamdeck_emus steamdeck_x360_vita steamdeck_saves2 steamdeck_duckstation steamdeck_play; do
     step "Test: $t"
     tools/deck-build.sh "tests/$t.sh" || { echo "::error::tests/$t.sh failed"; exit 1; }
 done

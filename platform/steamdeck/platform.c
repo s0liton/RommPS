@@ -105,6 +105,7 @@ static plat_info_t INFO = {
     .here = "Deck",
     .peers = "devices",
     .esde_dirs = esde_dirs,
+    .app_plays = 1,
 };
 
 const plat_info_t *plat_info(void) { return &INFO; }

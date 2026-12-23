@@ -57,6 +57,8 @@ int sync_app_closed(const char *app_title);
 typedef struct {
     int saves, states, conflicts, failed;
 } sync_game_result;
+/* The same just before it's started from the app, without a word about it. */
+void sync_before_game(int rom_id);
 /* problem: what's wrong with the game's file (game_file_problem), said in
  * the notification instead of how its saves went; NULL when nothing is. */
 int sync_game(int rom_id, const char *name, const char *system, const char *problem, sync_game_result *out);

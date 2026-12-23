@@ -104,6 +104,13 @@ const char *detect_esde_name(const cJSON *entry) {
     return any;
 }
 
+const char *detect_esde_for(const char *slugs) {
+    const size_t l = strcspn(slugs, ",");
+    for (size_t i = 0; l && i < sizeof DB_MAP / sizeof DB_MAP[0]; i++)
+        if (!strncmp(DB_MAP[i].slugs, slugs, l) && (!DB_MAP[i].slugs[l] || DB_MAP[i].slugs[l] == ',')) return DB_MAP[i].esde;
+    return NULL;
+}
+
 const char *detect_db_name(const cJSON *entry) {
     const char *db = jget_str(entry, "db", NULL);
     if (db) return db;

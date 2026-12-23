@@ -193,6 +193,40 @@ int plat_launch_elf(const void *elf, size_t len) {
     return write_file_atomic(p, elf, len);
 }
 
+/* RetroArch and nothing else, as on the PS5. */
+int plat_can_play(const plat_game *g) { return !g || g->core[0]; }
+
+int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
+    (void)run;
+    char p[PATH_MAX_LEN];
+    path_join(p, sizeof p, g_data, "play_fail");
+    char *why = read_file(p, NULL);
+    if (why) {
+        snprintf(err, (size_t)en, "%s", why);
+        free(why);
+        return -1;
+    }
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "emulator", g->emulator);
+    cJSON_AddStringToObject(j, "core", g->core);
+    cJSON_AddStringToObject(j, "system", g->system);
+    cJSON_AddStringToObject(j, "path", g->path);
+    char *txt = cJSON_PrintUnformatted(j);
+    path_join(p, sizeof p, g_data, "played.json");
+    const int rc = txt ? write_file_atomic(p, txt, strlen(txt)) : -1;
+    free(txt);
+    cJSON_Delete(j);
+    return rc;
+}
+
+int plat_show_app(void) {
+    char p[PATH_MAX_LEN];
+    path_join(p, sizeof p, g_data, "app_shown");
+    return write_file_atomic(p, "1", 1);
+}
+
+int plat_is_app(const char *title_id) { return !strcmp(title_id, "PPSA76677"); }
+
 int plat_is_mount(const char *path) { (void)path; return 0; }
 
 void plat_mounts_set(const plat_mount *mounts, int n) {

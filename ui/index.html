@@ -1308,6 +1308,7 @@ function loadCollections() {
 }
 // What the open list holds: { platform_id } or { collection_kind, collection_id }.
 function openScope(scope, title, info, bios) {
+  api("GET", "/api/installed?limit=5000&play=1").then(function (l) { var had = JSON.stringify(state.play || {}); playMark(l); if (JSON.stringify(state.play) !== had && !state.loading) renderRoms(); }).catch(function () {});
   state.scope = scope;
   $("platCard").style.display = "none"; $("romCard").style.display = "";
   $("platTitle").textContent = title;
@@ -1366,11 +1367,28 @@ function loadFavorites() {
     state.favId = f.collection; state.favCount = f.ids.length;
   }).catch(function () { state.fav = {}; state.favId = ""; });
 }
+// Playing one here: where the service can start games itself (RetroArch's on a PS5).
+function playButton(g) { return (state.play || {})[g.id] ? '<button class="primary" data-play="' + g.id + '" data-name="' + esc(g.name || "") + '">Play</button> ' : ""; }
+function playMark(list) { state.play = {}; list.forEach(function (g) { if (g.play) state.play[g.id] = 1; }); }
+function play(b) {
+  var name = b.dataset.name, tries = 0;
+  b.disabled = true;
+  function over(message) { b.disabled = false; toast(message, 1); }
+  function look() {
+    api("GET", "/api/launch").then(function (l) {
+      if (l.state === "saves" && ++tries < 60) { setTimeout(look, 700); return; }
+      if (l.state === "failed") { over("Couldn't start " + name + ": " + l.error); return; }
+      b.disabled = false; toast(name + " is starting on the " + HERE);
+    }).catch(function (e) { over(e.message); });
+  }
+  api("POST", "/api/launch", { rom_id: +b.dataset.play }).then(function () { toast("Getting the saves for " + name + " first"); look(); })
+    .catch(function (e) { over(e.message); });
+}
 function romButton(g) {
   if (!platformOf(g).profile) return "";
   var j = romJob(g);
   if (j) return "<button disabled>" + jobLabel(j) + "</button>";
-  if (g.installed) return '<button class="icon" data-hist="' + g.id + '" title="History" aria-label="History">' + CLOCK_ICON + '</button> <button class="danger" data-del="' + g.id + '">Remove</button>';
+  if (g.installed) return playButton(g) + '<button class="icon" data-hist="' + g.id + '" title="History" aria-label="History">' + CLOCK_ICON + '</button> <button class="danger" data-del="' + g.id + '">Remove</button>';
   if (g.archived) return '<button data-archived="' + g.id + '">Archived</button>';
   return '<button class="primary" data-dl="' + g.id + '" data-name="' + esc(g.name || "") + '" data-cover="' + esc(g.cover || "") + '">Download</button>';
 }
@@ -1486,6 +1504,7 @@ $("roms").onclick = function (ev) {
   if (b.dataset.dl) api("POST", "/api/download", { rom_id: +b.dataset.dl, name: b.dataset.name || "", cover: b.dataset.cover || "" }).then(function () { b.disabled = true; b.textContent = "Queued"; pollLibraryDownloads(); }).catch(function (e) {
     if (/archived/i.test(e.message)) notice("Can't download", e.message); else toast(e.message, 1);
   });
+  if (b.dataset.play) play(b);
   if (b.dataset.archived) notice("Can't download", ARCHIVED);
   if (b.dataset.fav) {
     var id = +b.dataset.fav, on = !state.fav[id];
@@ -1628,7 +1647,7 @@ function installedRow(g) {
   return '<div class="dl-item installed-item"><div class="row">' + cover +
     '<div style="flex:1"><div class="t"><b>' + esc(g.name) + "</b></div>" +
     '<div class="meta">' + fmtSize(g.size) + " · played " + ago(g.played) + "</div></div>" +
-    '<button class="small" data-del="' + g.id + '">Delete</button></div></div>';
+    playButton(g) + '<button class="small" data-del="' + g.id + '">Delete</button></div></div>';
 }
 function loadInstalled() {
   // Platform names: fetched once, before the list if they aren't cached yet;
@@ -1637,15 +1656,17 @@ function loadInstalled() {
     api("GET", "/api/platforms").then(function (p) { state.platforms = p; }).catch(function () {});
   return Promise.all([plats, api("GET", "/api/status")]).then(function (r) {
     state.instSig = r[1].installed_sig;
-    return api("GET", "/api/installed?limit=5000");
+    return api("GET", "/api/installed?limit=5000&play=1");
   }).then(function (list) {
     state.installed = list;
     $("instCount").textContent = list.length ? (list.length + (list.length === 1 ? " game" : " games")) : "";
+    playMark(list);
     $("instList").innerHTML = byConsole(list) ||
       '<p class="muted">Nothing on this ' + esc(HERE) + " yet. Games you download from your library land here.</p>";
   }).catch(function (e) { $("instList").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
 }
 $("instList").onclick = function (ev) {
+  if (ev.target.closest("[data-play]")) { play(ev.target.closest("[data-play]")); return; }
   var b = ev.target.closest("[data-del]"); if (!b) return;
   var g = (state.installed || []).filter(function (x) { return x.id == +b.dataset.del; })[0];
   if (!g || !confirm("Remove " + g.name + " from this " + HERE + "? Its saves are kept.")) return;

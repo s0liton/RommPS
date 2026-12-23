@@ -211,6 +211,15 @@ void plat_app_version(char *out, size_t n) {
 
 /* Not used (can_relaunch is 0): GoldHEN's network loader (9090) crashes on
  * ELFs in 2.4b18.x, so a new version starts with the next jailbreak. */
+int plat_can_play(const plat_game *g) { return (void)g, 0; }
+int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
+    (void)g, (void)run;
+    snprintf(err, (size_t)en, "games can't be started from here on the PS4");
+    return -1;
+}
+int plat_show_app(void) { return -1; }
+int plat_is_app(const char *title_id) { return !strcmp(title_id, "ROMM00002"); }
+
 int plat_launch_elf(const void *elf, size_t len) {
     (void)elf;
     (void)len;

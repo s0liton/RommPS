@@ -416,6 +416,24 @@ class App
         const auto found = discs_here_.find(rom_id);
         return found == discs_here_.end() ? nullptr : &found->second;
     }
+    // The emulators (and RetroArch's cores) that can be started with a game
+    // here, the best first, as the last check_on_console found them.
+    struct Way
+    {
+        std::string id, name;
+    };
+    const std::vector<Way> &ways(int rom_id) const
+    {
+        static const std::vector<Way> none;
+        const auto found = ways_.find(rom_id);
+        return found == ways_.end() ? none : found->second;
+    }
+    bool ways_known(int rom_id) const { return ways_.count(rom_id) > 0; }
+    // Starts a game: its saves come first, then the emulator. with: one of its
+    // ways, "" for the best.
+    void play(int rom_id, const std::string &name, const std::string &with);
+    // The game on its way, "" when there's none.
+    const std::string &starting() const { return starting_; }
     // Whether a disc of a game is on its way, alone or with the whole game.
     bool disc_downloading(int rom_id, int disc) const;
     // A game's details; asks for them the first time.
@@ -540,6 +558,10 @@ class App
     std::vector<Game> installed_;
     std::unordered_set<int> on_console_; // installed_'s ids
     std::unordered_map<int, std::vector<int>> discs_here_; // check_on_console's discs
+    std::unordered_map<int, std::vector<Way>> ways_;       // and its ways to play
+    void watch_play();
+    std::string starting_, starting_in_;
+    double starting_at_ = 0, starting_asked_ = 0;
     bool installed_known_ = false;
     double installed_sig_ = -1; // the payload's, from /api/status: changes when a game comes or goes
     std::unordered_map<int, Details> details_;

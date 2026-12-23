@@ -26,6 +26,7 @@
 #include "events.h"
 #include "http.h"
 #include "favorites.h"
+#include "launch.h"
 #include "library.h"
 #include "memcard.h"
 #include "pair.h"
@@ -1696,6 +1697,7 @@ static void route(request *r) {
         cJSON_AddBoolToObject(j, "installed", library_on_console(id));
         cJSON *discs = library_discs_here(id);
         if (discs) cJSON_AddItemToObject(j, "discs", discs);
+        cJSON_AddItemToObject(j, "play", launch_ways(id));
         send_json(fd, 200, j);
         return;
     }
@@ -1721,7 +1723,9 @@ static void route(request *r) {
     }
     if (is_get && !strcmp(r->path, "/api/installed")) {
         int limit = qint(r, "limit", 20);
-        send_json(fd, 200, library_installed(limit < 1 ? 20 : limit > 5000 ? 5000 : limit));
+        cJSON *games = library_installed(limit < 1 ? 20 : limit > 5000 ? 5000 : limit);
+        if (qint(r, "play", 0)) launch_mark(games);
+        send_json(fd, 200, games);
         return;
     }
     if (is_post && !strcmp(r->path, "/api/download")) {
@@ -1764,6 +1768,19 @@ static void route(request *r) {
         const int rc = library_install_rom((int)jget_num(j, "rom_id", 0), err, sizeof err);
         cJSON_Delete(j);
         if (rc) send_error(fd, 400, err);
+        else send_ok(fd);
+        return;
+    }
+    if (is_get && !strcmp(r->path, "/api/launch")) {
+        send_json(fd, 200, launch_status());
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/launch")) { /* {"rom_id", "with": a way of on_console's "play", "back"} */
+        cJSON *j = body_json(r);
+        const int rc = launch_start((int)jget_num(j, "rom_id", 0), jget_str(j, "with", ""),
+                                    cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "back")), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
         else send_ok(fd);
         return;
     }

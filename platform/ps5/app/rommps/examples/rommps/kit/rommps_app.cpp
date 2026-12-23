@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rommps_app.hpp"
+#include "launch.hpp"
 
 #include "ui/fonts.hpp"
 
@@ -478,6 +479,7 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
 {
     clock_ += dt;
     api_.poll();
+    watch_play();
     slow_api_.poll();
     for (Api &a : covers_api_)
         a.poll();
@@ -1315,6 +1317,14 @@ void App::check_on_console(int rom_id)
         }
         else
             discs_here_.erase(rom_id);
+        if (const cJSON *play = cJSON_GetObjectItemCaseSensitive(j.get(), "play"); cJSON_IsArray(play))
+        {
+            std::vector<Way> &ways = ways_[rom_id];
+            const cJSON *w;
+            ways.clear();
+            cJSON_ArrayForEach(w, play)
+                ways.push_back({str(w, "id"), str(w, "name")});
+        }
         if (!installed_known_)
             return;
         const bool here = flag(j.get(), "installed");
@@ -1553,6 +1563,94 @@ void App::install(int rom_id, const std::string &name)
     api_.post("/api/install", body, [this, name](const Response &r) {
         say(r.ok() ? "Installing " + name + ". The console's downloads show it." : "Couldn't install: " + r.message());
         refresh_lists();
+    });
+}
+
+namespace
+{
+Launch g_launch; // main() and the screen are on one thread
+bool g_launch_over = false, g_launch_failed = false;
+} // namespace
+
+bool take_launch(Launch &out)
+{
+    if (g_launch.argv.empty())
+        return false;
+    out = std::move(g_launch);
+    g_launch = {};
+    return true;
+}
+
+void launch_over(bool failed)
+{
+    g_launch_over = true;
+    g_launch_failed = failed;
+}
+
+void App::play(int rom_id, const std::string &name, const std::string &with)
+{
+    if (!starting_.empty())
+        return;
+    starting_ = name;
+    starting_at_ = starting_asked_ = clock_;
+    std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
+    cJSON_AddNumberToObject(body.get(), "rom_id", rom_id);
+    cJSON_AddStringToObject(body.get(), "with", with.c_str());
+    cJSON_AddTrueToObject(body.get(), "back");
+    char *json = cJSON_PrintUnformatted(body.get());
+    api_.post("/api/launch", json ? json : "{}", [this, name](const Response &r) {
+        if (r.ok())
+            return;
+        starting_.clear();
+        say("Couldn't start " + name + ": " + r.message());
+    });
+    cJSON_free(json);
+}
+
+// The service gets the saves first, for up to 25 seconds. On the consoles it
+// then closes this app to make room, so most of the time there's no after.
+void App::watch_play()
+{
+    if (g_launch_over)
+    {
+        g_launch_over = false;
+        if (g_launch_failed)
+            say(starting_in_ + " closed right after it started");
+        starting_.clear();
+        starting_in_.clear();
+        refresh_status();
+        refresh_lists();
+    }
+    if (starting_.empty() || !starting_in_.empty() || clock_ - starting_asked_ < 0.4)
+        return;
+    starting_asked_ = clock_;
+    if (clock_ - starting_at_ > 60)
+    {
+        say("Couldn't start " + starting_);
+        starting_.clear();
+        return;
+    }
+    api_.get("/api/launch", [this](const Response &r) {
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
+        if (starting_.empty() || !r.ok() || !j)
+            return;
+        const std::string state = str(j.get(), "state");
+        if (state == "failed")
+        {
+            say("Couldn't start " + starting_ + ": " + str(j.get(), "error"));
+            starting_.clear();
+        }
+        else if (state == "ready")
+        {
+            const cJSON *a;
+            Launch l;
+            cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(j.get(), "argv"))
+                if (cJSON_IsString(a))
+                    l.argv.push_back(a->valuestring);
+            l.cwd = str(j.get(), "cwd");
+            l.emulator = starting_in_ = str(j.get(), "name");
+            g_launch = std::move(l);
+        }
     });
 }
 

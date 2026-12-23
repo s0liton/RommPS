@@ -36,6 +36,8 @@ const cJSON *detect_catalog_entry(const char *id);
 /* The libretro database a RetroArch platform entry plays ("Sony - PlayStation
  * 2"): its own "db", else the first that takes one of its RomM slugs. NULL if
  * none does. */
+/* The same by an emulator map's slugs ("psx,ps1"), NULL for a system RetroArch has no core for. */
+const char *detect_esde_for(const char *slugs);
 const char *detect_db_name(const cJSON *entry);
 /* The system's ES-DE name ("psx", "gc", "dreamcast"): RetroArch 3.0+'s folder. */
 const char *detect_esde_name(const cJSON *entry);

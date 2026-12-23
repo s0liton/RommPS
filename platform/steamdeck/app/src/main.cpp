@@ -11,6 +11,7 @@
 #include "deck_life.hpp"
 #include "deck_prelude.h"
 #include "deck_touch.hpp"
+#include "launch.hpp"
 
 #include "app/concept.hpp"
 #include "gfx/draw_list.hpp"
@@ -21,6 +22,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <cstdarg>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace ps5ui
@@ -404,6 +406,55 @@ void come_forward(SDL_Window *window)
     SDL_RaiseWindow(window);
 }
 
+// A game: its emulator runs as this app's child, so Steam sees one game from
+// start to end, and the app sits still meanwhile. No drawing, no sound, and
+// what the gamepad does is none of its business.
+void run_game(const rommps::Launch &game, deck::Kit &kit, SDL_Window *window)
+{
+    std::vector<char *> argv;
+    for (const std::string &a : game.argv)
+        argv.push_back(const_cast<char *>(a.c_str()));
+    argv.push_back(nullptr);
+    say("starting %s: %s", game.emulator.c_str(), game.argv.back().c_str());
+    const double began = now_seconds();
+    const pid_t pid = fork();
+    if (pid == 0)
+    {
+        // AppImages believe an APPDIR that's already set, and it's ours.
+        for (const char *name : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"})
+            unsetenv(name);
+        if (chdir(game.cwd.c_str()) != 0 && chdir("/") != 0)
+            _exit(127);
+        for (int fd = 3; fd < 1024; ++fd)
+            close(fd);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    int status = 0;
+    if (pid > 0)
+    {
+        kit.set_background(true);
+        SDL_Event e;
+        while (waitpid(pid, &status, WNOHANG) == 0)
+        {
+            deck::knocked(); // still here, for a second copy that asks
+            for (bool got = SDL_WaitEventTimeout(&e, 200); got; got = SDL_PollEvent(&e))
+            {
+                if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                    deck::leave(kit, "closed while a game ran");
+                kit.event(e);
+            }
+        }
+        SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
+        kit.input(); // whatever was pressed on the way out
+        kit.set_background(false);
+        SDL_RaiseWindow(window);
+    }
+    const bool bad = pid < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    say("%s closed after %d seconds%s", game.emulator.c_str(), static_cast<int>(now_seconds() - began), bad ? ", with an error" : "");
+    rommps::launch_over(bad && now_seconds() - began < 5.0);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -549,6 +600,12 @@ int main(int argc, char **argv)
         options_held = (input.held & hui::action_bit(hui::Action::menu)) ? options_held + dt : 0.0f;
         if (options_held >= 1.0f)
             deck::leave(kit, "the menu button was held");
+        if (rommps::Launch game; rommps::take_launch(game))
+        {
+            run_game(game, kit, window);
+            last = SDL_GetTicksNS();
+            continue;
+        }
         telemetry.push(dt * 1000.0f);
         screen->update(input, dt, feedback);
         if (context.settings_changed)

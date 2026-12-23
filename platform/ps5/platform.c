@@ -52,6 +52,13 @@ int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 /* libSceSystemService: websrv sys.c / hbldr.c, etaHEN Discord_RPC.c */
 int sceSystemServiceGetAppIdOfRunningBigApp(void);
 int sceSystemServiceGetAppTitleId(int app_id, char *title_id);
+typedef struct {
+    uint32_t structsize, user_id, app_opt;
+    uint64_t crash_report;
+    uint32_t check_flag;
+} app_launch_ctx_t;
+int sceSystemServiceKillApp(int app_id, int how, int reason, int core_dump);
+int sceSystemServiceLaunchApp(const char *title_id, char **argv, app_launch_ctx_t *ctx);
 
 /* libSceUserService. GetInitialUser fails in a payload (0x80940004); the
  * foreground one works (12-22, firmware 12.70), and is -1 while one account
@@ -464,6 +471,109 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
     LOGI("%s: handed to the console's installer as %s", path, info.content_id[0] ? info.content_id : "a package");
     return 0;
 }
+
+/* What's in front closes first: only a new process gets arguments, and the
+ * console runs one big app at a time anyway. */
+static int open_title(const char *title_id, char **argv, char *err, int en) {
+    app_launch_ctx_t ctx;
+    int32_t user = -1;
+    memset(&ctx, 0, sizeof ctx);
+    if (sceUserServiceGetForegroundUser(&user) || user <= 0) {
+        snprintf(err, (size_t)en, "nobody is signed in on the console");
+        return -1;
+    }
+    ctx.user_id = (uint32_t)user;
+    int app = sceSystemServiceGetAppIdOfRunningBigApp(), rc;
+    if (app > 0) {
+        if ((rc = sceSystemServiceKillApp(app, -1, 0, 0))) LOGW("%s: what's open didn't close (0x%08x)", title_id, (unsigned)rc);
+        for (int i = 0; i < 50 && sceSystemServiceGetAppIdOfRunningBigApp() > 0; i++) usleep(100 * 1000);
+    }
+    rc = sceSystemServiceLaunchApp(title_id, argv, &ctx);
+    if (rc < 0) {
+        snprintf(err, (size_t)en, "the console didn't open it (0x%08x)", (unsigned)rc);
+        return -1;
+    }
+    return 0;
+}
+
+/* RetroArch's folder in /data/homebrew is its title id. */
+static const char *retroarch_title(const plat_game *g) {
+    const char *id = path_basename(g->root);
+    return g->core[0] && strlen(id) == 9 && console_valid_title_id(id) ? id : NULL;
+}
+
+/* A RetroArch older than --rom would open its menu and leave everyone
+ * wondering. Its program is searched once, and again when it changes. */
+static int takes_games(const char *root) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct {
+        char path[PATH_MAX_LEN];
+        int64_t size;
+        time_t mtime;
+        int takes;
+    } known;
+    static const char MARK[] = "--exit-after-game";
+    char p[PATH_MAX_LEN];
+    struct stat st;
+    path_join(p, sizeof p, root, "eboot.bin");
+    if (stat(p, &st) != 0) return 0;
+    pthread_mutex_lock(&lock);
+    if (strcmp(known.path, p) != 0 || known.size != (int64_t)st.st_size || known.mtime != st.st_mtime) {
+        enum { CHUNK = 1 << 20, KEEP = sizeof MARK };
+        char *buf = malloc(CHUNK + KEEP);
+        FILE *f = buf ? fopen(p, "rb") : NULL;
+        size_t kept = 0, got;
+        known.takes = 0;
+        while (f && !known.takes && (got = fread(buf + kept, 1, CHUNK, f)) > 0) {
+            const size_t have = kept + got;
+            /* The SDK has no memmem, so by hand it is. */
+            for (const char *p2 = buf, *end = buf + have; !known.takes && (p2 = memchr(p2, '-', (size_t)(end - p2))); p2++)
+                known.takes = (size_t)(end - p2) >= sizeof MARK - 1 && !memcmp(p2, MARK, sizeof MARK - 1);
+            kept = have < KEEP ? have : KEEP;
+            memmove(buf, buf + have - kept, kept);
+        }
+        if (f) {
+            fclose(f);
+            str_copy(known.path, sizeof known.path, p);
+            known.size = (int64_t)st.st_size;
+            known.mtime = st.st_mtime;
+            LOGI("RetroArch at %s %s", root, known.takes ? "can be handed a game" : "is too old to be handed a game");
+        }
+        free(buf);
+    }
+    const int takes = known.takes;
+    pthread_mutex_unlock(&lock);
+    return takes;
+}
+
+int plat_can_play(const plat_game *g) { return !g || (retroarch_title(g) && takes_games(g->root)); }
+
+int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
+    (void)run;
+    const char *title = retroarch_title(g), *path = g->path;
+    char content[PATH_MAX_LEN];
+    if (!title) {
+        snprintf(err, (size_t)en, "only RetroArch can be handed a game on this console");
+        return -1;
+    }
+    /* Its own games by their place in content/, which is how it lists them
+     * itself (and names a save folder after). Anything else by its full path. */
+    path_join(content, sizeof content, g->root, "content");
+    const size_t l = strlen(content);
+    if (!strncmp(path, content, l) && path[l] == '/') path += l + 1;
+    char *argv[] = {"--rom", (char *)path, "--core", (char *)g->core, "--exit-after-game", NULL};
+    return open_title(title, argv, err, en);
+}
+
+int plat_show_app(void) {
+    char err[128] = "", *argv[] = {NULL};
+    if (!on_home_screen(ROMMPS_ID)) return -1;
+    if (open_title(ROMMPS_ID, argv, err, sizeof err) == 0) return 0;
+    LOGW("RommPS: %s", err);
+    return -1;
+}
+
+int plat_is_app(const char *title_id) { return !strcmp(title_id, ROMMPS_ID); }
 
 /* etaHEN's loader runs whatever arrives on port 9021, loopback included
  * (checked on 12.70 with etaHEN). */

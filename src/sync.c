@@ -5517,6 +5517,17 @@ int sync_game(int rom_id, const char *name, const char *system, const char *prob
     return 0;
 }
 
+void sync_before_game(int rom_id) {
+    config_lock();
+    const int ready = g_cfg.setup_complete && g_cfg.save_sync;
+    config_unlock();
+    if (!config_is_paired() || !ready) return;
+    sync_result r;
+    run_and_record("game about to start", rom_id, &r);
+    LOGI("saves before the game: %d up, %d down, %d conflicts%s%s", r.uploaded, r.downloaded, r.conflicts,
+         r.error[0] ? ", " : "", r.error);
+}
+
 void sync_request(const char *reason) {
     pthread_mutex_lock(&g_req_lock);
     if (!g_req_reason[0]) str_copy(g_req_reason, sizeof g_req_reason, reason);
