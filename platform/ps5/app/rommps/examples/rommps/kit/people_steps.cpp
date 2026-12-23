@@ -426,7 +426,8 @@ void SetupPage::draw_people(hui::gfx::DrawList &list, const hui::ui::Fonts &font
     draw_heading(list, fonts, look, title.c_str(),
                  !error_.empty() ? error_
                  : step_ == kPeople && people_loaded_ && people_.size() < 2 ? "Add more in the " ROMM_HERE "'s Settings."
-                 : step_ == kPlayers ? "Each person gets their own account in every emulator. Nobody shares one."
+                 : step_ == kPlayers ? "Link each " ROMM_HERE " user to their own profile in these emulators, which support more than one. "
+                                       "Without a RomM user, saves are still swapped for them, just not synced."
                                                                             : "");
     const float in = tween::stagger(step_age_, 2, 0.08f, 0.6f);
     list.push_opacity(in);

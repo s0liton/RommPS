@@ -581,8 +581,11 @@ void LibraryPage::update_platforms(App &app, const hui::InputFrame &pad, hui::ui
     case Direction::up:
     case Direction::down:
     {
-        const int next = ntiles ? on_row(row + (input.nav == Direction::down ? 1 : -1)) : -1;
-        if (next >= 0)
+        int next = ntiles ? on_row(row + (input.nav == Direction::down ? 1 : -1)) : -1;
+        // Off the top or the bottom: round to the other end, same column.
+        if (next < 0 && ntiles && !repeat)
+            next = on_row(input.nav == Direction::down ? 0 : at.row[static_cast<std::size_t>(ntiles - 1)]);
+        if (next >= 0 && next != tile_)
         {
             tile_ = next;
             feedback.play(Cue::focus);
@@ -1039,7 +1042,10 @@ void LibraryPage::move_in_grid(App &app, const hui::InputFrame &pad, hui::ui::Fe
             int next = letter_ + step;
             while (next >= 0 && next < kSlots && slots[static_cast<std::size_t>(next)] < 0)
                 next += step;
-            if (next >= 0 && next < kSlots)
+            if ((next < 0 || next >= kSlots) && !repeat)
+                for (next = step > 0 ? 0 : kSlots - 1; next >= 0 && next < kSlots && slots[static_cast<std::size_t>(next)] < 0;)
+                    next += step;
+            if (next >= 0 && next < kSlots && next != letter_)
             {
                 letter_ = next;
                 feedback.play(Cue::focus, 1.0f, 0.0f, 0.6f);
@@ -1099,6 +1105,13 @@ void LibraryPage::move_in_grid(App &app, const hui::InputFrame &pad, hui::ui::Fe
             index_ -= cols;
             feedback.play(Cue::focus);
         }
+        else if (!repeat && total > cols)
+        {
+            // Off the top: the same column on the last row, or the last game
+            // when that row's too short to have one.
+            index_ = std::min((total - 1) / cols * cols + index_ % cols, total - 1);
+            feedback.play(Cue::focus);
+        }
         else if (!repeat)
             refuse(feedback);
         break;
@@ -1111,6 +1124,11 @@ void LibraryPage::move_in_grid(App &app, const hui::InputFrame &pad, hui::ui::Fe
         else if (index_ / cols < (total - 1) / cols)
         {
             index_ = total - 1;
+            feedback.play(Cue::focus);
+        }
+        else if (!repeat && total > cols)
+        {
+            index_ %= cols; // off the bottom: the same column on the first row
             feedback.play(Cue::focus);
         }
         else if (!repeat)

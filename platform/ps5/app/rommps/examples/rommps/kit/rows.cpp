@@ -107,7 +107,11 @@ RowEvent RowList::handle(const std::vector<Row> &rows, const hui::InputFrame &in
         int next = focus_ + step;
         while (next >= 0 && next < count && rows[static_cast<std::size_t>(next)].kind == RowKind::header)
             next += step;
-        if (next >= 0 && next < count)
+        // Off either end: round to the other one, past any headers there.
+        if ((next < 0 || next >= count) && !input.nav_repeat)
+            for (next = step > 0 ? 0 : count - 1; next >= 0 && next < count && rows[static_cast<std::size_t>(next)].kind == RowKind::header;)
+                next += step;
+        if (next >= 0 && next < count && next != focus_)
         {
             focus_ = next;
             feedback.play(Cue::focus);

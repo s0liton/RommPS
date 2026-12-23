@@ -724,6 +724,8 @@ function pplDraw(err) {
       h += "<p>Sign in to RomM as that user, open " + esc(ppl.link.url) + " and enter <b>" + esc(ppl.link.code) + '</b> <button data-cancel="1">Cancel</button></p>';
   });
   h += "</div>";
+  if (d.emulators.length) h += '<h2 style="margin-top:30px">Accounts in emulators</h2><p class="muted">Link each ' + esc(HERE) +
+    ' user to their own profile in these emulators, which support more than one. Without a RomM user, saves are still swapped for them, just not synced.</p>';
   d.emulators.forEach(function (e) {
     h += '<div class="pplSec"><h3>' + esc(e.name) + " <small>" + esc(e.system || "") + "</small></h3>";
     d.accounts.forEach(function (p) {
@@ -738,8 +740,7 @@ function pplDraw(err) {
     });
     h += "</div>";
   });
-  if (d.emulators.length) h += '<p class="muted" style="margin-top:14px">Each person gets their own account in every emulator. Nobody shares one.</p>' +
-    '<div class="row"><button class="primary" data-save="1">Save emulator accounts</button></div>';
+  if (d.emulators.length) h += '<div class="row" style="margin-top:14px"><button class="primary" data-save="1">Save emulator accounts</button></div>';
   $("pplBody").innerHTML = h;
 }
 $("pplBody").onchange = function (ev) {

@@ -85,6 +85,21 @@ class RowList
     hui::ui::Pulse nudge_;
 };
 
+// One step up or down a list of count, wrapping round at either end. Only a
+// fresh press wraps: a held direction stops at the end, or holding Down would
+// spin you round the list forever, which nobody wants. -1 when there's nowhere to go.
+inline int wrap_step(int at, int step, int count, bool repeat)
+{
+    if (count <= 0)
+        return -1;
+    const int next = at + step;
+    if (next >= 0 && next < count)
+        return next;
+    if (repeat || count == 1)
+        return -1;
+    return step > 0 ? 0 : count - 1;
+}
+
 // The options the payload's settings take, as Settings and the setup show them.
 struct Named
 {

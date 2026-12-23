@@ -217,6 +217,13 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
             on_credits_ = false;
             feedback.play(hui::audio::Cue::focus);
         }
+        else if (input.nav == hui::Direction::down && !input.nav_repeat)
+        {
+            // The very end: round to the top, like every other list.
+            on_credits_ = false;
+            list_.set_focus(0);
+            feedback.play(hui::audio::Cue::focus);
+        }
         else if (input.is_pressed(hui::Action::confirm))
         {
             call_.start();

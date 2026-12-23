@@ -789,9 +789,9 @@ class RommPS final : public app::Concept
                 addons_top_ = std::max(addons_top_ - 1, 0);
             if (input.nav == Direction::up || input.nav == Direction::down)
             {
-                const int next = std::clamp(addons_top_ + (input.nav == Direction::down ? 1 : -1), 0,
-                                            std::max(0, n - kAddonRows));
-                if (next != addons_top_)
+                const int next = rommps::wrap_step(addons_top_, input.nav == Direction::down ? 1 : -1, std::max(0, n - kAddonRows) + 1,
+                                           input.nav_repeat);
+                if (next >= 0 && next != addons_top_)
                 {
                     addons_top_ = next;
                     feedback.play(audio::Cue::focus, 1.0f, 0.35f);
@@ -840,8 +840,8 @@ class RommPS final : public app::Concept
             summary_target_ = std::clamp(summary_target_ + held * 160.0f * dt, 0.0f, summary_max_);
         if ((input.nav == Direction::up || input.nav == Direction::down) && !(scrolling || (input.nav_repeat && summary_max_ > 0.0f)))
         {
-            const int next = std::clamp(action_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
-            if (next != action_)
+            const int next = rommps::wrap_step(action_, input.nav == Direction::down ? 1 : -1, count, input.nav_repeat);
+            if (next >= 0 && next != action_)
             {
                 action_ = next;
                 feedback.play(audio::Cue::focus, 1.0f, 0.35f);
@@ -1301,8 +1301,8 @@ class RommPS final : public app::Concept
         input = touch_list(input, &queue_row_, queue_scroll_, queue_free_, count, feedback);
         if ((input.nav == Direction::up || input.nav == Direction::down) && count > 0)
         {
-            const int next = std::clamp(queue_row_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
-            if (next != queue_row_)
+            const int next = rommps::wrap_step(queue_row_, input.nav == Direction::down ? 1 : -1, count, input.nav_repeat);
+            if (next >= 0 && next != queue_row_)
             {
                 queue_row_ = next;
                 feedback.play(audio::Cue::focus);
@@ -1394,8 +1394,8 @@ class RommPS final : public app::Concept
         }
         if ((input.nav == Direction::up || input.nav == Direction::down) && count > 0)
         {
-            const int next = std::clamp(installed_row_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
-            if (next != installed_row_)
+            const int next = rommps::wrap_step(installed_row_, input.nav == Direction::down ? 1 : -1, count, input.nav_repeat);
+            if (next >= 0 && next != installed_row_)
             {
                 installed_row_ = next;
                 feedback.play(audio::Cue::focus);
