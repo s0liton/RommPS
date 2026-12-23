@@ -153,6 +153,12 @@ int plat_app_alive(const char *title_id) {
     return c.found;
 }
 
+/* One user, whoever is signed in. */
+int plat_account(char *id, size_t n, char *name, size_t nn) {
+    (void)id, (void)n, (void)name, (void)nn;
+    return -1;
+}
+
 int plat_running_title(char *title_id, size_t n) {
     struct appid_ctx c;
 

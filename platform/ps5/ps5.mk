@@ -29,7 +29,7 @@ $(PS5_ELF): $(SRCS) $(PS5_PLAT) platform/console/console.h platform/ps5/ps5.h $(
 	@mkdir -p $(dir $@)
 	$(PS5_CC) $(COMMON_CFLAGS) -Ibuild/ps5/gen -Iplatform/console -DROMM_EMBED_CA $$($(PS5_PKGCONF) --cflags libcurl) -DCURL_STATICLIB \
 		-o $@ $(SRCS) $(PS5_PLAT) \
-		$$($(PS5_PKGCONF) --static --libs libcurl) -pthread -lSceSystemService -lSceAppInstUtil
+		$$($(PS5_PKGCONF) --static --libs libcurl) -pthread -lSceSystemService -lSceAppInstUtil -lSceUserService
 
 deploy: $(PS5_ELF)
 	nc -w 1 $(PS5_HOST) $(PS5_PORT) < $(PS5_ELF)

@@ -152,6 +152,10 @@ static void *app_main(void *arg) {
     config_load();
     if (g_cfg.profiles_custom && detect_refresh_profiles(g_cfg.profiles) > 0) config_save();
     state_load();
+    /* A power cut can fall between saving the config and the records. */
+    state_lock();
+    if (state_set_user(g_cfg.account)) state_save();
+    state_unlock();
     /* PS2: consoles syncing shared cards keep them, now one per game is the default. */
     memcard_keep_shared();
     /* RetroArch 2.0 keeps games in new folders. */

@@ -52,6 +52,13 @@ int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceSystemServiceGetAppIdOfRunningBigApp(void);
 int sceSystemServiceGetAppTitleId(int app_id, char *title_id);
 
+/* libSceUserService. GetInitialUser fails in a payload (0x80940004); the
+ * foreground one works (12-22, firmware 12.70), and is -1 while one account
+ * gives way to another. An id is the account's folder in /user/home. */
+int sceUserServiceInitialize(const void *params);
+int sceUserServiceGetForegroundUser(int32_t *user_id);
+int sceUserServiceGetUserName(int32_t user_id, char *name, size_t n);
+
 /* libSceAppInstUtil: ftpsrv install-ps5.c */
 int sceAppInstUtilInitialize(void);
 int sceAppInstUtilAppUnInstall(const char *);
@@ -294,6 +301,22 @@ int plat_app_alive(const char *title_id) {
     if (!title_id || strlen(title_id) != 9) return -1;
     if (console_for_each_proc(alive_cb, &c) < 0) return -1;
     return c.found;
+}
+
+int plat_account(char *id, size_t n, char *name, size_t nn) {
+    static int ready;
+    int32_t user = -1;
+    char buf[64] = "";
+    if (!ready) {
+        (void)sceUserServiceInitialize(NULL); /* fails when it already is */
+        ready = 1;
+    }
+    if (sceUserServiceGetForegroundUser(&user)) return -1;
+    if (user == -1) return 0;
+    snprintf(id, n, "%08x", (unsigned)user);
+    if (sceUserServiceGetUserName(user, buf, 32)) buf[0] = 0;
+    snprintf(name, nn, "%s", buf);
+    return 1;
 }
 
 int plat_running_title(char *title_id, size_t n) {

@@ -91,6 +91,22 @@ int plat_app_alive(const char *title_id) {
     return found;
 }
 
+/* Tests write the account in front to <data>/account: "<id> <name>", or an
+ * empty file for nobody. */
+int plat_account(char *id, size_t n, char *name, size_t nn) {
+    char p[PATH_MAX_LEN];
+    path_join(p, sizeof p, g_data, "account");
+    char *txt = read_file(p, NULL);
+    if (!txt) return -1;
+    txt[strcspn(txt, "\r\n")] = 0;
+    char *sp = strchr(txt, ' ');
+    if (sp) *sp = 0;
+    str_copy(id, n, txt);
+    str_copy(name, nn, sp ? sp + 1 : "");
+    free(txt);
+    return id[0] != 0;
+}
+
 const char *plat_data_dir(void) { return g_data; }
 
 int plat_fs_places(char (*places)[PATH_MAX_LEN], int max) {

@@ -27,6 +27,14 @@ int state_save(void);
 void state_lock(void);
 void state_unlock(void);
 
+/* The sync records are the active user's (config.h, account). This puts the
+ * ones before away under "users" and brings that account's back; games,
+ * firmware and covers are everyone's and stay. The first account named takes
+ * the records there are. Already that account's: nothing happens, so it's also
+ * how a start after a power cut between saving the config and this catches
+ * up. 1 if they changed hands. Take state_lock around it, and save. */
+int state_set_user(const char *account);
+
 cJSON *state_section(const char *name);           /* object, created on demand */
 cJSON *state_entry(const char *section, const char *key); /* NULL if missing */
 cJSON *state_entry_ensure(const char *section, const char *key);

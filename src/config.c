@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <pthread.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,6 +92,61 @@ static void set_device_name(const char *name) {
     }
 }
 
+/* What a user keeps in the config, by its key in config.json. */
+static const struct { const char *key; size_t off, size; } user_keys[] = {
+#define USER_KEY(k) {#k, offsetof(config_t, k), sizeof g_cfg.k}
+    USER_KEY(account), USER_KEY(account_name), USER_KEY(token), USER_KEY(device_id), USER_KEY(username),
+    USER_KEY(user_id), USER_KEY(client_device_identifier), USER_KEY(romm_device_name),
+#undef USER_KEY
+};
+#define USER_KEYS (sizeof user_keys / sizeof user_keys[0])
+
+void config_bind_account(const char *account, const char *name) {
+    str_copy(g_cfg.account, sizeof g_cfg.account, account);
+    str_copy_utf8(g_cfg.account_name, sizeof g_cfg.account_name, name);
+}
+
+int config_switch_account(const char *account, const char *name) {
+    if (!account[0] || !g_cfg.account[0] || !strcmp(account, g_cfg.account)) return 0;
+    cJSON *was = cJSON_CreateObject(), *u, *mine = NULL;
+    if (!g_cfg.users) g_cfg.users = cJSON_CreateArray();
+    if (!was || !g_cfg.users) {
+        cJSON_Delete(was);
+        return 0;
+    }
+    for (size_t i = 0; i < USER_KEYS; i++) {
+        if (!cJSON_AddStringToObject(was, user_keys[i].key, (char *)&g_cfg + user_keys[i].off)) {
+            cJSON_Delete(was); /* out of memory: a pairing half put away would be lost */
+            return 0;
+        }
+    }
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) mine = u;
+    }
+    if (mine) cJSON_DetachItemViaPointer(g_cfg.users, mine);
+    cJSON_AddItemToArray(g_cfg.users, was);
+    for (size_t i = 0; i < USER_KEYS; i++) {
+        char *dst = (char *)&g_cfg + user_keys[i].off;
+        dst[0] = 0;
+        get_str(mine, user_keys[i].key, dst, user_keys[i].size);
+    }
+    cJSON_Delete(mine);
+    config_bind_account(account, name);
+    /* RomM takes one identifier for one device: each user's is their own. */
+    if (!g_cfg.client_device_identifier[0]) random_uuid(g_cfg.client_device_identifier);
+    return 1;
+}
+
+int config_others_paired(void) {
+    const cJSON *u;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *t = cJSON_GetObjectItemCaseSensitive(u, "token");
+        if (cJSON_IsString(t) && t->valuestring[0]) return 1;
+    }
+    return 0;
+}
+
 void config_apply_json(const cJSON *j) {
     char pol[16] = "";
     get_str(j, "server_url", g_cfg.server_url, sizeof g_cfg.server_url);
@@ -172,6 +228,10 @@ int config_load(void) {
             get_str(j, "romm_device_name", g_cfg.romm_device_name, sizeof g_cfg.romm_device_name);
             get_str(j, "client_device_identifier", g_cfg.client_device_identifier,
                     sizeof g_cfg.client_device_identifier);
+            get_str(j, "account", g_cfg.account, sizeof g_cfg.account);
+            get_str(j, "account_name", g_cfg.account_name, sizeof g_cfg.account_name);
+            const cJSON *users = cJSON_GetObjectItemCaseSensitive(j, "users");
+            if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
             /* Installs paired before the wizard existed are already set up. */
             const cJSON *sc = cJSON_GetObjectItemCaseSensitive(j, "setup_complete");
             g_cfg.setup_complete = sc ? cJSON_IsTrue(sc) : (g_cfg.token[0] && g_cfg.device_id[0]);
@@ -205,6 +265,12 @@ cJSON *config_to_json(int include_secrets) {
     cJSON_AddStringToObject(j, "user_id", g_cfg.user_id);
     cJSON_AddStringToObject(j, "client_device_identifier", g_cfg.client_device_identifier);
     if (include_secrets) cJSON_AddStringToObject(j, "token", g_cfg.token);
+    /* Only once accounts matter: a console with one user keeps the file it had. */
+    if (g_cfg.account[0]) {
+        cJSON_AddStringToObject(j, "account", g_cfg.account);
+        cJSON_AddStringToObject(j, "account_name", g_cfg.account_name);
+    }
+    if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));
     cJSON_AddBoolToObject(j, "tls_verify", g_cfg.tls_verify);
     cJSON_AddStringToObject(j, "client_cert", g_cfg.client_cert);
     if (include_secrets) cJSON_AddStringToObject(j, "client_cert_password", g_cfg.client_cert_password);

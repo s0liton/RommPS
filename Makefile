@@ -154,6 +154,13 @@ build/host/state_test: tests/state_test.c src/state.c src/state.h src/util.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(filter-out -O2,$(COMMON_CFLAGS)) -g -fsanitize=address,undefined -o $@ $(filter %.c,$^) third_party/cJSON.c third_party/md5.c -lpthread
 
+# Several users on one console: pairings and sync records change hands whole.
+unit: build/host/users_test
+build/host/users_test: tests/users_test.c src/config.c src/config.h src/state.c src/state.h src/util.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(filter-out -O2,$(COMMON_CFLAGS)) -g -fsanitize=address,undefined -o $@ $(filter %.c,$^) third_party/cJSON.c third_party/md5.c -lpthread
+	$@
+
 # gopher64's N64 save names, on made-up ROMs: header names, byte orders, zips.
 unit: build/host/n64_test
 build/host/n64_test: tests/n64_test.c src/n64.c src/n64.h src/zip.c src/zip.h src/util.c

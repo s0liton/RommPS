@@ -810,6 +810,12 @@ static int take_known(const char *comm, void *ctx) {
 }
 
 /* No foreground app to ask for: an emulator that runs is the game. */
+/* One user, whoever is signed in. */
+int plat_account(char *id, size_t n, char *name, size_t nn) {
+    (void)id, (void)n, (void)name, (void)nn;
+    return -1;
+}
+
 int plat_running_title(char *title_id, size_t n) {
     title_id[0] = 0;
     found_ctx c = {title_id, n};

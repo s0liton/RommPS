@@ -486,7 +486,7 @@ static size_t redactions(redaction *r, size_t max) {
     size_t n = 0;
     config_lock();
     const struct { const char *v; const char *to; } src[] = {
-        {g_cfg.token, "<token>"}, {g_cfg.server_url, "<server>"}, {g_cfg.username, "<user>"},
+        {g_cfg.token, "<token>"}, {g_cfg.server_url, "<server>"}, {g_cfg.username, "<user>"}, {g_cfg.account_name, "<user>"},
         {g_cfg.device_name, "<device>"}, {g_cfg.device_id, "<device-id>"},
         {g_cfg.client_device_identifier, "<device-id>"}, {g_cfg.client_cert_password, "<password>"}};
     for (size_t i = 0; i < sizeof src / sizeof src[0] && n < max; i++)
@@ -494,6 +494,17 @@ static size_t redactions(redaction *r, size_t max) {
             str_copy(r[n].from, sizeof r[n].from, src[i].v);
             r[n++].to = src[i].to;
         }
+    const cJSON *u;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        static const char *const keys[][2] = {{"token", "<token>"}, {"username", "<user>"}, {"account_name", "<user>"}, {"account", "<account>"},
+                                              {"device_id", "<device-id>"}, {"client_device_identifier", "<device-id>"}};
+        for (size_t i = 0; i < sizeof keys / sizeof keys[0] && n < max; i++) {
+            const cJSON *v = cJSON_GetObjectItemCaseSensitive(u, keys[i][0]);
+            if (!cJSON_IsString(v) || strlen(v->valuestring) < 3) continue;
+            str_copy(r[n].from, sizeof r[n].from, v->valuestring);
+            r[n++].to = keys[i][1];
+        }
+    }
     /* The server's host alone, as it shows in errors. */
     const char *h = strstr(g_cfg.server_url, "://");
     if (h && n < max) {
@@ -700,9 +711,11 @@ static void emulator_logs(const char *dir, const redaction *r, size_t nr, zip_me
 
 /* Builds the bundle at zip_path. 0 on success. */
 static int diagnostics_bundle(const char *zip_path) {
-    enum { kMax = 48 };
-    redaction r[10];
-    size_t nr = redactions(r, 10);
+    /* The active user's, and six of everyone else's: 16 accounts at most. */
+    enum { kMax = 48, kRedactions = 10 + 16 * 6 };
+    redaction *r = malloc(kRedactions * sizeof *r);
+    if (!r) return -1;
+    size_t nr = redactions(r, kRedactions);
     char dir[PATH_MAX_LEN], path[PATH_MAX_LEN];
     path_join(dir, sizeof dir, plat_data_dir(), "diagnostics.tmp");
     remove_tree(dir);
@@ -710,7 +723,10 @@ static int diagnostics_bundle(const char *zip_path) {
     zip_member mem[kMax];
     char (*paths)[PATH_MAX_LEN] = malloc(kMax * sizeof *paths); /* console threads have small stacks */
     int n = 0;
-    if (!paths) return -1;
+    if (!paths) {
+        free(r);
+        return -1;
+    }
 
     char *txt = diagnostics_text();
     bundle_add(dir, "report.txt", txt, r, nr, mem, paths, &n, kMax);
@@ -742,6 +758,7 @@ static int diagnostics_bundle(const char *zip_path) {
     int rc = zip_write(zip_path, mem, n);
     remove_tree(dir);
     free(paths);
+    free(r);
     LOGI("diagnostic bundle %s: %d files%s", zip_path, n, rc ? ", failed" : "");
     return rc;
 }

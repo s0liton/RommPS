@@ -113,6 +113,11 @@ int plat_running_title(char *title_id, size_t n);
  * one does, 0 if none, -1 if unknown. */
 int plat_app_alive(const char *title_id);
 
+/* The console account in front: its id, the same as long as the account
+ * exists, and its name. 1 if there's one, 0 while there's none (signing in, or
+ * one account giving way to another), -1 where accounts aren't told apart. */
+int plat_account(char *id, size_t n, char *name, size_t nn);
+
 /* Where config, state and logs are kept. */
 const char *plat_data_dir(void);
 
