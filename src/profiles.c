@@ -798,6 +798,12 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
                 mine = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(list, "users"), key);
                 if (cJSON_IsString(mine)) str_copy(m->switch_user, sizeof m->switch_user, mine->valuestring);
                 m->own_player = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(list, "users"));
+                str_copy(m->players_file, sizeof m->players_file, path);
+                cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(list, "users")) {
+                    const size_t at = strlen(m->others_players);
+                    if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, key) != 0 && strcmp(u->valuestring, m->switch_user) != 0)
+                        snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+                }
             }
             /* ProsperoEden's: "first" is the user made the first time it ran,
              * the one that's been playing. "current" follows whichever PS5
@@ -955,7 +961,7 @@ static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const ch
  * emulator nobody can be told apart in keeps syncing the first account's
  * alone: another's RomM user must never get them. */
 static void for_account(profile_map *m) {
-    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder"};
+    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder", "switch"};
     char dirs[sizeof m->bundle_dirs], *save = NULL;
     m->users = USERS_FIRST;
     for (size_t i = 0; i < sizeof moved / sizeof *moved; i++)
@@ -969,7 +975,7 @@ static void for_account(profile_map *m) {
     } else if (!strcmp(m->save_layout, "folder") && strstr(m->bundle_dirs, "{game_id}")) {
         m->users = USERS_FIRST; /* a Wine prefix a game, the game in it */
     }
-    if (m->own_player || m->console_games) m->users = USERS_OWN;
+    if (m->console_games) m->users = USERS_OWN;
     if (!g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account) || m->users != USERS_FIRST) return;
     m->sync_saves = m->base_sync_saves = m->sync_states = 0;
     snprintf(m->off_note, sizeof m->off_note, "%s keeps one player's saves for everyone: only the first account's sync.", m->profile_name);

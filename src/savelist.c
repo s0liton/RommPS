@@ -180,6 +180,15 @@ static void under(list *l, const char *layout, const char *dir, const char *tail
     if (d) closedir(d);
 }
 
+/* A Switch emulator lets whoever plays pick any of its users, so all of their
+ * saves are the account's that plays: picked by someone else, a user has none
+ * of them. A user the emulator gave to another account is that account's: it
+ * went with them, or waits for their first turn. */
+static void switch_player(list *l, const char *path, const char *name, const void *arg) {
+    const char *others = arg;
+    if (strlen(name) == 32 && strspn(name, "0123456789abcdefABCDEF") == 32 && !strstr(others, name) && is_dir(path)) add(l, path);
+}
+
 static void bundles(list *l, const profile_map *m) {
     char dirs[2048], *save = NULL;
     str_copy(dirs, sizeof dirs, m->bundle_dirs[0] ? m->bundle_dirs : profile_bundle_defaults(m->save_layout));
@@ -191,6 +200,12 @@ static void bundles(list *l, const profile_map *m) {
         }
         const char *vars[] = {"save_root", m->save_dir, "bios", m->bios_dir, "root", m->root, NULL};
         str_template(base, sizeof base, t, vars);
+        if (!strcmp(m->save_layout, "switch")) {
+            char *user = strstr(base, "/{switch_user}");
+            if (user) *user = 0;
+            if (user) each(l, base, switch_player, m->others_players);
+            continue;
+        }
         bundle_base(l, m->save_layout, base);
     }
 }

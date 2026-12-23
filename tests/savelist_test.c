@@ -59,8 +59,12 @@ static const struct { const char *file, *moves; } files[] = {
     {"ps1/states/SCUS-94194.resume", "ps1/states/SCUS-94194.resume"},
     {"saturn/backup.bin", "saturn/backup.bin"},
     {"saturn/bios.bin", NULL},
-    {"eden/save/0000/USER1/0100/a.bin", NULL},   /* its own players */
-    {"eden/save/0000/USER1/0100/b.srm", NULL},   /* even one that was synced */
+    /* A Switch emulator's users: all of them the account's that plays, but one the emulator gave another account. */
+    {"eden/save/0000/3FB0B04ECECE1774C2652E5F590614C9/0100/a.bin", "eden/save/0000/3FB0B04ECECE1774C2652E5F590614C9"},
+    {"eden/save/0000/458ACB00000000000000000000000000/0100/b.srm", "eden/save/0000/458ACB00000000000000000000000000"},
+    {"eden/save/0000/523A6CD39F970CEC2FF527E38E369863/0100/c.bin", NULL},
+    {"eden/save/0000/notes/a.bin", NULL},
+    {"trinity/content/E03/a.bin", NULL}, /* nobody knows whose: the first account's alone sync */
     {"elsewhere/Zelda.srm", "elsewhere/Zelda.srm"}, /* a game's own settings put it there */
 };
 #define FILES (sizeof files / sizeof files[0])
@@ -79,7 +83,8 @@ static const emu emus[] = {
     {"n64", "", "none", "", ".srm", "", "", "", USERS_MOVE},
     {"ps1", "", "saves", "states", ".mcd", ".state*", "", "", USERS_MOVE},
     {"saturn", "", "", "", "", "", "", "backup.bin", USERS_MOVE},
-    {"eden", "switch", "save", "", ".srm", "", "{root}/save/0000/USER1", "", USERS_OWN},
+    {"eden", "switch", "save", "", ".srm", "", "{root}/save/0000/{switch_user}", "", USERS_MOVE},
+    {"trinity", "x360", "content", "", ".bin", "", "{root}/content", "", USERS_FIRST},
 };
 #define EMUS (sizeof emus / sizeof emus[0])
 
@@ -103,6 +108,7 @@ int profiles_expand(const cJSON *p, profile_map **out) {
         if (!strcmp(e->root, "ps2")) snprintf(m[i].pc_dirs, sizeof m[i].pc_dirs, "%s/memcards", m[i].root);
         if (!strcmp(e->root, "n64")) snprintf(m[i].n64_split_dir, sizeof m[i].n64_split_dir, "%s/saves", m[i].root);
         m[i].users = e->users;
+        if (!strcmp(e->root, "eden")) str_copy(m[i].others_players, sizeof m[i].others_players, "523A6CD39F970CEC2FF527E38E369863");
     }
     *out = m;
     return (int)EMUS;
@@ -123,7 +129,7 @@ int main(void) {
     }
     state_load();
     state_lock();
-    const char *synced[] = {"elsewhere/Zelda.srm", "eden/save/0000/USER1/0100/b.srm", "ra/saves/Gone.srm"};
+    const char *synced[] = {"elsewhere/Zelda.srm", "eden/save/0000/458ACB00000000000000000000000000/0100/b.srm", "ra/saves/Gone.srm"};
     for (int i = 0; i < 3; i++) {
         path_join(p, sizeof p, g_dir, synced[i]);
         state_entry_ensure("saves", p);

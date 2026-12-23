@@ -1,10 +1,12 @@
 #include "users.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "config.h"
+#include "detect.h"
 #include "pair.h"
 #include "platform.h"
 #include "profiles.h"
@@ -24,6 +26,24 @@ static char g_seen[24], g_name[64]; /* who's in front, "" for nobody */
 static int g_supported;
 static volatile int g_waiting; /* the saves in place aren't those of who's in front */
 
+/* An emulator can be more than one app (ProsperoEden and its Switch home
+ * screen): the k-th of m's, NULL after the last. */
+static const char *app_of(const profile_map *m, int k) {
+    if (!k) return m->app_title;
+    const cJSON *t = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(detect_catalog_entry(m->profile_id), "title_ids"), k);
+    return cJSON_IsString(t) ? t->valuestring : NULL;
+}
+static int app_alive(const profile_map *m) {
+    const char *t;
+    for (int k = 0; (t = app_of(m, k)); k++) if (t[0] && plat_app_alive(t) == 1) return 1;
+    return 0;
+}
+static int is_app(const profile_map *m, const char *title) {
+    const char *t;
+    for (int k = 0; (t = app_of(m, k)); k++) if (t[0] && !strcmp(t, title)) return 1;
+    return 0;
+}
+
 /* No emulator has its saves open: none of their processes runs. */
 static int emulators_closed(const char *title) {
     if (title[0] || sync_game_running()) return 0;
@@ -32,7 +52,7 @@ static int emulators_closed(const char *title) {
     const int n = profiles_expand(g_cfg.profiles, &maps);
     config_unlock();
     int closed = 1;
-    for (int i = 0; i < n && closed; i++) closed = !maps[i].app_title[0] || plat_app_alive(maps[i].app_title) != 1;
+    for (int i = 0; i < n && closed; i++) closed = !app_alive(&maps[i]);
     profiles_free(maps);
     return closed;
 }
@@ -43,7 +63,7 @@ static int is_emulator(const char *title) {
     const int n = profiles_expand(g_cfg.profiles, &maps);
     config_unlock();
     int is = 0;
-    for (int i = 0; i < n && !is; i++) is = maps[i].app_title[0] && !strcmp(maps[i].app_title, title);
+    for (int i = 0; i < n && !is; i++) is = is_app(&maps[i], title);
     profiles_free(maps);
     return is;
 }
@@ -89,6 +109,45 @@ static int hand_over(const char *to, const char *to_name) {
     return rc;
 }
 
+/* An emulator with users of its own lets anyone pick anyone's. Someone else's
+ * has none of its owner's saves here (savelist.c), and what's played as them
+ * syncs to nobody: whoever plays is told. */
+#define PICKED_SEC 20 /* as it opens, the file may still say who played last */
+
+static void watch_player(const char *title, const char *name) {
+    static char open_title[64], file[PATH_MAX_LEN], others[600], told[40];
+    static time_t since;
+    if (strcmp(title, open_title) != 0) {
+        str_copy(open_title, sizeof open_title, title);
+        since = time(NULL);
+        file[0] = others[0] = told[0] = 0;
+        profile_map *maps = NULL;
+        config_lock();
+        const int n = title[0] ? profiles_expand(g_cfg.profiles, &maps) : 0;
+        config_unlock();
+        for (int i = 0; i < n; i++) {
+            if (!maps[i].others_players[0] || !is_app(&maps[i], title)) continue;
+            str_copy(file, sizeof file, maps[i].players_file);
+            str_copy(others, sizeof others, maps[i].others_players);
+            break;
+        }
+        profiles_free(maps);
+    }
+    if (!file[0] || time(NULL) - since < PICKED_SEC) return;
+    char *txt = read_file(file, NULL);
+    cJSON *j = txt ? cJSON_Parse(txt) : NULL;
+    free(txt);
+    const char *now = jget_str(cJSON_GetObjectItemCaseSensitive(j, "profiles"), "current", "");
+    if (strlen(now) != 32 || !strstr(others, now)) {
+        if (j) told[0] = 0;
+    } else if (strcmp(told, now) != 0) {
+        str_copy(told, sizeof told, now);
+        LOGI("%s plays as another account's user (%s)", name, now);
+        plat_notify("%s: that player belongs to another account\nTheir saves aren't here, and what you save won't sync. Pick your own player.", plat_product());
+    }
+    cJSON_Delete(j);
+}
+
 void users_init(void) {
     char active[24];
     active_account(active, sizeof active);
@@ -123,6 +182,7 @@ void users_tick(const char *title) {
         leaving[0] = 0;
         told_open[0] = 0;
         told_failed = 0;
+        watch_player(on && rc > 0 ? title : "", name);
         return;
     }
     g_waiting = 1;

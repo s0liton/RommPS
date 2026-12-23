@@ -27,7 +27,7 @@ has() { [[ "$(cat "$1" 2>/dev/null)" == "$2" ]]; }
 romm_has() { romm "$1" | grep -qF -- "$2"; }
 start() {
   ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/none" ROMM_SYNC_FS_ROOTS="$T" \
-    ROMM_SYNC_APP_INSTALLED=1 "$ROOT/build/host/romm-sync" >>"$T/daemon.log" 2>&1 &
+    ROMM_SYNC_CATALOG="$ROOT/platform/ps5/emulators.json" ROMM_SYNC_APP_INSTALLED=1 "$ROOT/build/host/romm-sync" >>"$T/daemon.log" 2>&1 &
   DAEMON=$!
   until_ok "the service didn't start" curl -sf "$API/api/status" -o /dev/null
 }
@@ -43,8 +43,16 @@ cat > "$T/data/config.json" <<JSON
    "platforms":[{"romm":["snes"],"dir":"snes","emulator":"snes9x","core_name":"Snes9x"},
                 {"romm":["psp"],"dir":"psp","emulator":"ppsspp","core_name":"PPSSPP","save_layout":"psp"}]},
   {"id":"xemu","name":"XPSemu","enabled":true,"root":"$T/xemu","rom_dir":"{root}/games",
-   "platforms":[{"romm":["xbox"],"emulator":"xemu","save_layout":"xbox"}]}]}
+   "platforms":[{"romm":["xbox"],"emulator":"xemu","save_layout":"xbox"}]},
+  {"id":"prosperoeden","name":"ProsperoEden","enabled":true,"root":"$T/eden","rom_dir":"{root}/roms",
+   "platforms":[{"romm":["switch"],"emulator":"prosperoeden","save_layout":"switch","switch_users":"{root}/config/prosperoeden.json",
+     "bundle_dirs":"{root}/user/nand/user/save/0000000000000000/{switch_user}"}]}]}
 JSON
+# A Switch emulator with a user for each account: 1cca6f81 and 1cca6f82 in decimal
+ANA=3FB0B04ECECE1774C2652E5F590614C9 BEN=523A6CD39F970CEC2FF527E38E369863 ES="$T/eden/user/nand/user/save/0000000000000000"
+picked() { printf '{"profiles":{"current":"%s","first":"%s","users":{"483028865":"%s","483028866":"%s"}}}' "$1" $ANA $ANA $BEN > "$T/eden/config/prosperoeden.json"; }
+mkdir -p "$ES/$ANA/0100" "$ES/$BEN/0100" "$T/eden/roms" "$T/eden/config"; picked $ANA
+echo ana-switch > "$ES/$ANA/0100/a.bin"; echo ben-switch > "$ES/$BEN/0100/a.bin"
 echo "ROM" > "$RA/roms/snes/Chrono Trigger (USA).sfc"
 echo "ana-1" > "$ZELDA"
 echo "ana-homebrew" > "$SV/Not On RomM.srm"
@@ -81,6 +89,8 @@ left="$(cd "$RA" && find saves states -type f | sort)"
 [[ "$left" == "saves/Snes9x/dc_boot.bin" ]] || fail "what's left in the emulator's folders: $left"
 [[ ! -d "$RA/saves/PPSSPP/PSP/SAVEDATA/ULUS10336DATA00" ]] || fail "her PSP save's folder is still there"
 has "$RA/roms/snes/Chrono Trigger (USA).sfc" ROM || fail "the game is everyone's"
+[[ ! -e "$ES/$ANA" ]] || fail "Ben could play with Ana's Switch saves"
+has "$ES/$BEN/0100/a.bin" ben-switch || fail "Ben's Switch saves must be his at his first turn"
 
 echo "3. Ben plays unpaired: his saves stay here, and never reach anybody's RomM"
 echo "ben-1" > "$ZELDA"
@@ -127,6 +137,25 @@ has "$RA/saves/PPSSPP/PSP/SAVEDATA/ULUS10336DATA00/DATA.BIN" ana-psp || fail "he
 until_ok "busy" idle
 [[ "$(status "d['username']")" == tester && "$(status "d['sync']['history'][-1].get('conflicts')")" == 0 ]] || fail "Ana's sync: $(status "d['sync']['history'][-1]")"
 [[ "$(romm 1 | tail -1)" == *=ana-2 ]] || fail "Ana's RomM: $(romm 1)"
+
+has "$ES/$ANA/0100/a.bin" ana-switch || fail "her Switch saves"
+[[ ! -e "$ES/$BEN" ]] || fail "Ana could play with Ben's Switch saves"
+
+echo "5b. Ana picks Ben's user in the emulator (its second app): she's told once, and Ben's own saves are what he gets back"
+echo "PPSA99186" > "$T/data/foreground"; picked $BEN; mkdir -p "$ES/$BEN/0100"; echo ana-as-ben > "$ES/$BEN/0100/a.bin"
+sleep 15   # not at once: as it opens, the file can still say who played last
+until_ok "Ana wasn't told" grep -q "that player belongs to another account" "$T/daemon.log"
+sleep 7
+[[ "$(grep -c "that player belongs to another account" "$T/daemon.log")" == 1 ]] || fail "told more than once"
+rm "$T/data/foreground"; picked $ANA; until_ok "busy" idle
+account "1cca6f82 Ben"
+until_ok "Ben's turn didn't come" is_who Ben
+has "$ES/$BEN/0100/a.bin" ben-switch || fail "Ben's Switch save: $(cat "$ES/$BEN/0100/a.bin")"
+grep -rq ana-as-ben "$T/data/users/kept" || fail "what Ana saved as Ben is gone"
+rm -r "$T/data/users/kept"
+account "1cca6f81 Ana"
+until_ok "Ana's turn didn't come" is_who Ana
+until_ok "busy" idle
 
 echo "6. an emulator open keeps its saves: they change hands once it closes"
 echo "PPSA00000" > "$T/data/foreground"
