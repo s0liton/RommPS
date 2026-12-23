@@ -27,6 +27,7 @@
 #include <cctype>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 // The payload's own rules (src/version.c, built in by ps5/CMakeLists.txt), so
 // RommPS and RomM Sync agree on which copy is newer: -1, 0 or 1, and "1.4.3"
@@ -532,6 +533,9 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
     update_timer_ += dt;
     if (update_.busy() && !update_busy_ && update_timer_ >= 1.0f)
         refresh_update();
+    notes_timer_ += dt;
+    if (!notes_busy_ && ((status_.notes_fresh && !notes_.known) || notes_.loading) && notes_timer_ >= 1.0f)
+        refresh_notes();
     queue_timer_ += dt;
     if (status_.paired && !queue_busy_ &&
         queue_timer_ >= (active_queue_ ? kQueueEvery : kQueueIdleEvery))
@@ -780,6 +784,7 @@ void App::refresh_status()
         status_.port = static_cast<int>(num(j.get(), "web_port", 8780));
         status_.paired = flag(j.get(), "paired");
         status_.setup_complete = flag(j.get(), "setup_complete");
+        status_.notes_fresh = flag(j.get(), "notes_fresh");
         status_.server = str(j.get(), "server_url");
         status_.user = plain(str(j.get(), "username"));
         status_.server_trouble = plain(str(j.get(), "server_trouble"));
@@ -1570,6 +1575,7 @@ namespace
 {
 Launch g_launch; // main() and the screen are on one thread
 bool g_launch_over = false, g_launch_failed = false;
+bool g_restart = false;
 } // namespace
 
 bool take_launch(Launch &out)
@@ -1579,6 +1585,11 @@ bool take_launch(Launch &out)
     out = std::move(g_launch);
     g_launch = {};
     return true;
+}
+
+bool take_restart()
+{
+    return std::exchange(g_restart, false);
 }
 
 void launch_over(bool failed)
@@ -1681,6 +1692,7 @@ void App::refresh_config()
         c.save_sync = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(j.get(), "save_sync")); // older payloads: on
         c.notify = flag(j.get(), "notify");
         c.update_check = flag(j.get(), "update_check");
+        c.update_install = flag(j.get(), "update_install");
         c.states = str(j.get(), "states", "off");
         c.conflict_policy = str(j.get(), "conflict_policy", "ask");
         c.ps2_cards = str(j.get(), "ps2_cards", "per_game");
@@ -1746,6 +1758,13 @@ void App::refresh_update()
         u.done = num(j.get(), "done");
         u.total = num(j.get(), "total");
         update_ = u;
+#if defined(ROMMPS_DECK)
+        if (u.state == "pending" && std::exchange(update_asked_, false))
+        {
+            g_restart = true;
+            return;
+        }
+#endif
         if (was_busy && !u.busy())
         {
             if (u.state == "error")
@@ -1773,11 +1792,41 @@ void App::check_update()
 
 void App::install_update()
 {
+    update_asked_ = true;
     api_.post("/api/update/install", "{}", [this](const Response &r) {
         if (!r.ok())
             say("Couldn't install the update: " + r.message());
         refresh_update();
     });
+}
+
+void App::refresh_notes()
+{
+    notes_timer_ = 0;
+    notes_busy_ = true;
+    api_.get("/api/notes", [this](const Response &r) {
+        notes_busy_ = false;
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.ok() ? r.json() : nullptr, cJSON_Delete);
+        if (!j)
+            return;
+        Notes n;
+        n.known = true;
+        n.loading = flag(j.get(), "loading");
+        n.error = str(j.get(), "error");
+        n.current = str(j.get(), "current");
+        const cJSON *e;
+        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j.get(), "releases"))
+            n.releases.push_back({str(e, "version"), str(e, "date"), str(e, "notes")});
+        notes_ = std::move(n);
+    });
+}
+
+void App::notes_seen()
+{
+    if (!status_.notes_fresh)
+        return;
+    status_.notes_fresh = false;
+    api_.post("/api/notes/seen", "{}", [](const Response &) {});
 }
 
 void App::pair_start(const std::string &server_url, bool tls_verify)

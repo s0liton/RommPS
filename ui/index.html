@@ -342,7 +342,13 @@ document.title = APP;
   <div class="card">
     <div class="row"><h2 style="margin:0">Updates</h2><button id="updCheck">Check now</button></div>
     <div id="updBody"><p class="muted">Checking</p></div>
-    <div class="toggle"><input type="checkbox" id="updAuto"><label for="updAuto">Check for updates once a day</label></div>
+    <label for="updAuto">New versions</label>
+    <select id="updAuto">
+      <option value="install">Install by itself, while nothing is being played</option>
+      <option value="tell">Tell me</option>
+      <option value="off">Don't check</option>
+    </select>
+    <div class="row" style="margin-top:16px"><button id="notesOpen">Release notes</button></div>
   </div>
   <div class="card" id="ps2Card" style="display:none">
     <h2>PlayStation 2 memory cards</h2>
@@ -556,6 +562,8 @@ function poll(timer) {
     if (key === poll.last) return;
     poll.last = key;
     renderStatus(s);
+    // The PS4 has no other screen of ours; elsewhere the app shows what's new.
+    if (s.notes_fresh && s.platform === "ps4" && !poll.told) { poll.told = true; showNotes(true); }
   }).catch(function () { poll.last = null; $("conn").innerHTML = '<span class="err">&#9679;</span> Can\'t reach ' + esc(APP); });
   if (document.querySelector("#downloads.active")) loadDownloads();
   if (document.querySelector("#library.active") && $("romCard").style.display !== "none") pollLibraryDownloads();
@@ -1691,7 +1699,7 @@ function loadSettings() {
     $("states").value = c.states; $("serverVersions").value = c.server_versions; $("notify").checked = c.notify; $("tls").checked = c.tls_verify;
     $("policy").value = c.conflict_policy; $("slot").value = c.slot; $("concurrency").value = c.download_concurrency; $("backups").value = c.keep_backups;
     $("profiles").value = JSON.stringify(c.profiles, null, 2);
-    $("updAuto").checked = c.update_check;
+    $("updAuto").value = !c.update_check ? "off" : c.update_install ? "install" : "tell";
     state.cfg = c;
     $("themeSel").innerHTML = THEMES.map(function (t) { return '<option value="' + t.id + '"' + (t.id === c.ui_theme ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("");
   });
@@ -1805,7 +1813,7 @@ function renderUpdate(u) {
   state.update = u;
   var busy = updBusy(u), h = "<p>This is version <b>" + esc(u.current) + "</b>." + (u.checked_at ? ' <small class="muted">Checked ' + ago(u.checked_at) + "</small>" : "") + "</p>";
   $("updCheck").disabled = busy;
-  if (u.pending) h += '<p class="ok">Version ' + esc(u.pending) + " is installed and starts with the next jailbreak.</p>";
+  if (u.pending) h += '<p class="ok">Version ' + esc(u.pending) + " is installed. " + (u.app ? "It's there the next time " + esc(APP) + " opens." : "It starts with the next jailbreak.") + "</p>";
   if (u.state === "checking") h += '<p class="muted">Checking GitHub</p>';
   else if (busy) {
     var pct = u.total ? Math.round(u.done * 100 / u.total) : 0;
@@ -1815,12 +1823,12 @@ function renderUpdate(u) {
     h += '<p class="ok">' + esc(APP) + " " + esc(u.latest) + " is available. Update it from " + esc(STORE) + ".</p>";
   } else if (u.available) {
     h += '<p class="ok">Version ' + esc(u.latest) + " is available.</p>";
-    if (!u.autostart) h += '<p class="warn">' + (u.autostart_supported ? "Autostart isn't set up, so the" : "The") + " update only lasts until the console restarts.</p>";
+    if (!u.autostart && !u.app) h += '<p class="warn">' + (u.autostart_supported ? "Autostart isn't set up, so the" : "The") + " update only lasts until the console restarts.</p>";
     h += u.signed ? '<div class="row"><button class="primary" id="updInstall">Update to ' + esc(u.latest) + "</button></div>"
       : '<p class="muted">This release can\'t be installed from here. Download it from GitHub instead.</p>';
   } else if (u.latest) h += '<p class="muted">You have the latest version.</p>';
   if (u.state === "error" && u.error) h += '<p class="err">' + esc(u.error) + "</p>";
-  if (u.notes && (u.available || busy)) h += '<details open><summary>What\'s new in ' + esc(u.latest) + "</summary><pre>" + esc(u.notes) + "</pre></details>";
+  if (u.notes && (u.available || busy)) h += '<details open><summary>What\'s new in ' + esc(u.latest) + "</summary>" + notesHtml(u.notes) + "</details>";
   if (u.release_url && u.available) h += '<p><small><a href="' + esc(u.release_url) + '" target="_blank" rel="noopener">Release page on GitHub</a></small></p>';
   $("updBody").innerHTML = h;
   if ($("updInstall")) $("updInstall").onclick = installUpdate;
@@ -1828,6 +1836,39 @@ function renderUpdate(u) {
   $("updNotice").innerHTML = "<b>" + esc(APP) + " " + esc(u.latest) + ' is available.</b> <button class="small" id="updGo">See what\'s new</button>';
   $("updGo").onclick = function () { showTab("settings"); };
 }
+// A release's Markdown: headings, bullets, paragraphs, bold and links. Its text is escaped first.
+function notesHtml(md) {
+  var h = "", depth = 0, para = "";
+  var words = function (s) {
+    return esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\((https:[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  };
+  var level = function (to) { for (; depth < to; depth++) h += "<ul>"; for (; depth > to; depth--) h += "</ul>"; };
+  var flush = function () { if (para) { level(0); h += "<p>" + words(para) + "</p>"; para = ""; } };
+  String(md || "").split(/\r?\n/).forEach(function (l) {
+    var m;
+    if ((m = /^#+\s+(.*)/.exec(l))) { flush(); level(0); h += "<h3>" + words(m[1]) + "</h3>"; }
+    else if ((m = /^(\s*)[-*+]\s+(.*)/.exec(l))) { flush(); level(Math.min(1 + Math.floor(m[1].length / 2), depth + 1)); h += "<li>" + words(m[2]) + "</li>"; }
+    else if (/^\s*[-*+]?\s*$/.test(l)) flush();
+    else para += (para ? " " : "") + l.trim();
+  });
+  flush(); level(0);
+  return '<div class="notes">' + h + "</div>";
+}
+function showNotes(fresh) {
+  api("GET", "/api/notes").then(function (n) {
+    if (n.loading && !fresh) { clearTimeout(showNotes.t); showNotes.t = setTimeout(function () { if ($("modal").classList.contains("on")) showNotes(); }, 1000); }
+    var list = fresh ? n.releases.filter(function (r) { return r.version === n.current; }) : n.releases;
+    $("histTitle").textContent = fresh ? "What's new in " + APP + " " + n.current : "Release notes";
+    $("histBody").innerHTML = list.map(function (r) {
+      var b = notesHtml(r.notes);
+      return fresh ? b : "<details" + (r === list[0] ? " open" : "") + "><summary><b>" + esc(r.version) + "</b> <small class=\"muted\">" + esc(r.date) + (r.version === n.current ? " &middot; the one you have" : "") + "</small></summary>" + b + "</details>";
+    }).join("") || '<p class="muted">' + esc(n.loading ? "Asking GitHub" : n.error || "None yet") + "</p>";
+    $("modal").classList.add("on");
+    if (n.fresh) api("POST", "/api/notes/seen");
+  }).catch(function (e) { toast(e.message, 1); });
+}
+$("notesOpen").onclick = function () { showNotes(); };
 function loadUpdate() { return api("GET", "/api/update").then(renderUpdate).catch(function () {}); }
 // Polls while a check or install runs. After the restart, the new version answers and the page reloads.
 function watchUpdate() {
@@ -1845,7 +1886,7 @@ function installUpdate() {
   api("POST", "/api/update/install").then(function (u) { renderUpdate(u); watchUpdate(); }).catch(function (e) { toast(e.message, 1); });
 }
 $("updCheck").onclick = function () { api("POST", "/api/update/check").then(function (u) { renderUpdate(u); watchUpdate(); }).catch(function (e) { toast(e.message, 1); }); };
-$("updAuto").onchange = function () { api("POST", "/api/config", { update_check: this.checked }).then(function () { toast("Saved"); }).catch(function (e) { toast(e.message, 1); }); };
+$("updAuto").onchange = function () { api("POST", "/api/config", { update_check: this.value !== "off", update_install: this.value === "install" }).then(function () { toast("Saved"); }).catch(function (e) { toast(e.message, 1); }); };
 
 // The server's address, and its pairing. The one in place stays until RomM
 // approves another, so what's synced is kept.

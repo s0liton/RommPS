@@ -30,6 +30,7 @@
 #include "rommps_app.hpp"
 #include "rommps_look.hpp"
 #include "library_page.hpp"
+#include "notes_page.hpp"
 #include "settings_page.hpp"
 #include "setup_page.hpp"
 #include "sync_views.hpp"
@@ -147,7 +148,7 @@ class RommPS final : public app::Concept
         const bool calling = settings_.call().active();
         if (calling)
             settings_.call().update(input, dt, feedback);
-        if (ready && !sheet_open_ && !calling && !setup_.editing() && !view_.active())
+        if (ready && !sheet_open_ && !calling && !setup_.editing() && !view_.active() && !notes_.active())
         {
             int to = -1;
             if (input.is_pressed(Action::page_prev) || input.is_pressed(Action::page_next))
@@ -226,6 +227,15 @@ class RommPS final : public app::Concept
             setup_.edit_connection();
         if (settings_.take_people_request())
             setup_.set_up_people(app_);
+        if (settings_.take_notes_request())
+            notes_.open(app_, false);
+        // What's new, once after an update.
+        if (ready && app_.status().notes_fresh && app_.notes().known && !notes_.active() && !calling && !sheet_open_ &&
+            !setup_.editing() && !view_.active() && app_.starting().empty())
+        {
+            notes_.open(app_, true);
+            feedback.play(audio::Cue::modal_open);
+        }
         const bool setting_up = (!ready && app_.status().known && app_.status().reachable) || setup_.editing();
         if (setting_up && !setting_up_ && !setup_.editing())
             setup_.enter();
@@ -244,6 +254,8 @@ class RommPS final : public app::Concept
                 feedback.play(audio::Cue::focus);
             }
         }
+        else if (notes_.active())
+            notes_.update(app_, input, dt, feedback);
         else if (view_.active())
             view_.update(app_, input, dt, feedback);
         else if (tab_ == kHome)
@@ -341,6 +353,8 @@ class RommPS final : public app::Concept
             setup_.draw(list, context_.fonts, L, app_, clock_);
         else if (!ready)
             draw_not_ready(list);
+        else if (notes_.active())
+            notes_.draw(list, context_.fonts, L, app_);
         else if (view_.active())
             view_.draw(list, context_.fonts, L, app_, clock_);
         else if (tab_ == kHome)
@@ -2177,6 +2191,12 @@ class RommPS final : public app::Concept
             hint_row(list, fonts, style, scroll ? hints : hints + 1, scroll ? 3 : 2);
             return;
         }
+        if (notes_.active())
+        {
+            const std::vector<ui::Hint> hints = notes_.hints(app_);
+            hint_row(list, fonts, style, hints.data(), static_cast<int>(hints.size()));
+            return;
+        }
         if (view_.active())
         {
             const std::vector<ui::Hint> hints = view_.hints();
@@ -2235,6 +2255,7 @@ class RommPS final : public app::Concept
     App &app_;
     int tab_ = kLibrary;
     int home_focus_ = 0;     // Home's button with the focus
+    rommps::NotesPage notes_; // the release notes, over any tab
     rommps::SyncView view_;  // a list opened from Home or a game's sheet
     float tab_age_ = 0.0f;
     tween::Spring tab_position_;

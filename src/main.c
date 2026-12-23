@@ -9,7 +9,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "appswap.h"
 #include "autostart.h"
+#include "notes.h"
 #include "clientcert.h"
 #include "config.h"
 #include "events.h"
@@ -151,6 +153,7 @@ static void *app_main(void *arg) {
 
     presets_init();
     config_load();
+    appswap_resume();
     if (g_cfg.profiles_custom && detect_refresh_profiles(g_cfg.profiles) > 0) config_save();
     state_load();
     users_init();
@@ -166,6 +169,7 @@ static void *app_main(void *arg) {
     announce_new_emulators();
     /* Copies of older versions left on the console are brought up to date. */
     autostart_repair();
+    notes_init();
     http_global_init(plat_ca_bundle(), g_cfg.tls_verify);
     clientcert_init();
 
@@ -196,7 +200,7 @@ static void *app_main(void *arg) {
     plat_app_version(app_version, sizeof app_version);
     if (quiet && app_version[0] && !strchr(APP_VERSION, '-') && version_cmp(app_version, APP_VERSION) < 0) {
         LOGI("RommPS %s is older than RomM Sync %s", app_version, APP_VERSION);
-        plat_notify("%s %s is out of date\nUpdate it from your homebrew store", plat_product(), app_version);
+        plat_notify("%s %s is out of date\nUpdate it from %s", plat_product(), app_version, plat_update_source());
     } else if (quiet) {
     } else if (!plat_info()->self_update) {
         plat_notify("%s is running\nInstall the %s app from %s", plat_product(), plat_product(), plat_update_source());

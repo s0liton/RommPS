@@ -48,6 +48,15 @@ int plat_init(void) {
     signal(SIGPIPE, SIG_IGN);
     const char *su = getenv("ROMM_SYNC_SELF_UPDATE");
     if (su && *su) INFO.self_update = atoi(su);
+    if (getenv("ROMM_SYNC_APP_DIR")) {
+        INFO.app_asset = "PPSA76677.zip";
+        INFO.app_manifest = "manifest-app.json";
+        INFO.app_manifest_sig = "manifest-app.sig";
+        if (str_ends_with_ci(getenv("ROMM_SYNC_APP_DIR"), ".AppImage")) { /* the Steam Deck's way */
+            INFO.app_asset = "RommDeck-";
+            INFO.app_asset_end = "-x86_64.AppImage";
+        }
+    }
     const char *mounts = getenv("ROMM_SYNC_MOUNTS");
     if (mounts && *mounts) {
         INFO.can_mount = 1;
@@ -223,6 +232,18 @@ int plat_show_app(void) {
     char p[PATH_MAX_LEN];
     path_join(p, sizeof p, g_data, "app_shown");
     return write_file_atomic(p, "1", 1);
+}
+
+int plat_close_app(void) {
+    char p[PATH_MAX_LEN], title[32] = "";
+    path_join(p, sizeof p, g_data, "foreground");
+    return plat_running_title(title, sizeof title) == 1 && !strcmp(title, "PPSA76677") && unlink(p) == 0;
+}
+
+int plat_app_place(char *out, size_t n) {
+    const char *d = getenv("ROMM_SYNC_APP_DIR");
+    str_copy(out, n, d ? d : "");
+    return dir_exists(out) || file_exists(out);
 }
 
 int plat_is_app(const char *title_id) { return !strcmp(title_id, "PPSA76677"); }

@@ -1,8 +1,13 @@
-/* Updates from GitHub releases. Nothing installs by itself: the UI checks,
- * shows the release notes and installs when the user asks.
+/* Updates from GitHub releases. The UI checks and installs when the user asks,
+ * or it all happens by itself, for those who chose that in Settings, while
+ * nothing is being played.
  *
- * On the PS5 (plat_info()->self_update off) the payload doesn't install
- * itself: RommPS carries it, so the check only says a new RommPS is out.
+ * On the PS5 and the Steam Deck (plat_info()->self_update off) the payload
+ * comes with the app, so it's the app that's replaced (appswap.h): RommPS's
+ * folder, or RommDeck's AppImage. The homebrew stores read the version in the
+ * app's own folder, so they see it's up to date and leave it be. An app that
+ * can't be replaced from here, or a release without a signed manifest for it,
+ * is left to them.
  *
  * A release carries a payload, manifest and signature for each console, named in
  * plat_info(): romm-sync.elf, manifest.json and manifest.sig for the PS5,
@@ -26,6 +31,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "appswap.h"
 #include "autostart.h"
 #include "config.h"
 #include "http.h"
@@ -58,6 +64,7 @@ static ustate g_state;
 static char g_error[256], g_message[128];
 static char g_latest[32], g_published[32], g_page_url[512];
 static char g_elf_url[512], g_manifest_url[512], g_sig_url[512];
+static char g_tried[32]; /* the version that didn't install by itself: not again before tomorrow */
 static char *g_notes;
 static time_t g_checked_at, g_auto_checked_at;
 static char g_notified[32], g_pending[32];
@@ -73,6 +80,20 @@ static const char *release_url(void) {
  * never is. */
 static int newer_than(const char *a, const char *b) {
     return version_valid(a) && version_valid(b) && version_cmp(a, b) > 0;
+}
+
+/* Whether it's the app that's replaced here, and not the payload alone. */
+static int app_route(void) {
+    char place[PATH_MAX_LEN];
+    return !plat_info()->self_update && plat_info()->app_asset && plat_app_place(place, sizeof place);
+}
+
+/* The release file to install, by name. */
+static void asset_name(const char *version, char *out, size_t n) {
+    const plat_info_t *p = plat_info();
+    if (!app_route()) str_copy(out, n, p->payload);
+    else if (p->app_asset_end) snprintf(out, n, "%s%s%s", p->app_asset, version, p->app_asset_end);
+    else str_copy(out, n, p->app_asset);
 }
 
 static int busy(ustate s) { return s != U_IDLE && s != U_ERROR && s != U_PENDING; }
@@ -103,6 +124,18 @@ static void asset_url(const cJSON *assets, const char *name, char *out, size_t n
     }
 }
 
+/* The three below: call with g_lock held. The latest release can be installed from here. */
+static int installable(void) {
+    return (plat_info()->self_update || app_route()) && g_elf_url[0] && g_manifest_url[0] && g_sig_url[0];
+}
+
+static int installs_itself(void) {
+    config_lock();
+    const int on = g_cfg.update_check && g_cfg.update_install;
+    config_unlock();
+    return on && installable() && strcmp(g_tried, g_latest) != 0;
+}
+
 static void *check_thread(void *arg) {
     int notify = (int)(long)arg;
     http_resp r = {0};
@@ -130,9 +163,12 @@ static void *check_thread(void *arg) {
         str_copy(g_latest, sizeof g_latest, tag[0] == 'v' ? tag + 1 : tag);
         str_copy(g_published, sizeof g_published, jget_str(j, "published_at", ""));
         str_copy(g_page_url, sizeof g_page_url, jget_str(j, "html_url", ""));
-        asset_url(assets, plat_info()->payload, g_elf_url, sizeof g_elf_url);
-        asset_url(assets, plat_info()->manifest, g_manifest_url, sizeof g_manifest_url);
-        asset_url(assets, plat_info()->manifest_sig, g_sig_url, sizeof g_sig_url);
+        char file[96];
+        const int app = app_route();
+        asset_name(g_latest, file, sizeof file);
+        asset_url(assets, file, g_elf_url, sizeof g_elf_url);
+        asset_url(assets, app ? plat_info()->app_manifest : plat_info()->manifest, g_manifest_url, sizeof g_manifest_url);
+        asset_url(assets, app ? plat_info()->app_manifest_sig : plat_info()->manifest_sig, g_sig_url, sizeof g_sig_url);
         free(g_notes);
         g_notes = strdup(jget_str(j, "body", ""));
         g_state = U_IDLE;
@@ -141,7 +177,8 @@ static void *check_thread(void *arg) {
         LOGI("update check: latest release %s, running %s", g_latest, APP_VERSION);
         if (notify && available && strcmp(g_notified, g_latest) != 0) {
             str_copy(g_notified, sizeof g_notified, g_latest);
-            if (plat_info()->self_update) plat_notify("%s %s is available\nUpdate it from Settings", plat_product(), g_latest);
+            if (installs_itself()) ; /* and says so when it does */
+            else if (installable()) plat_notify("%s %s is available\nUpdate it from Settings", plat_product(), g_latest);
             else plat_notify("%s %s is available\nUpdate it from %s", plat_product(), g_latest, plat_update_source());
         }
     }
@@ -168,6 +205,20 @@ int update_check(int notify) {
     return 0;
 }
 
+/* Restarting mid-sync or mid-game could miss a save, so an update waits for a
+ * quiet moment. By itself, it also waits for the app to be closed: nobody
+ * likes the screen going away while they're looking at it. */
+static const char *not_now(int by_itself) {
+    char title[32] = "";
+    if (sync_game_running()) return "Waiting for the game to close";
+    if (sync_is_running()) return "Waiting for the sync to finish";
+    if (library_busy()) return "Waiting for downloads to finish";
+    if (by_itself && plat_running_title(title, sizeof title) == 1 && plat_is_app(title)) return "Waiting for the app to close";
+    return NULL;
+}
+
+static int start_install(int by_itself, char *err, int en);
+
 void update_tick(void) {
     config_lock();
     int on = g_cfg.update_check;
@@ -175,17 +226,53 @@ void update_tick(void) {
     time_t now = time(NULL);
     pthread_mutex_lock(&g_lock);
     time_t every = g_state == U_ERROR ? RETRY_AFTER_SEC : CHECK_EVERY_SEC;
+    const int install = on && g_state == U_IDLE && newer_than(g_latest, APP_VERSION) && strcmp(g_pending, g_latest) != 0 &&
+                        installs_itself() && !not_now(1);
+    if (install) str_copy(g_tried, sizeof g_tried, g_latest);
     pthread_mutex_unlock(&g_lock);
+    if (install) {
+        char err[256] = "";
+        if (start_install(1, err, sizeof err) != 0) LOGW("update: %s", err);
+        return;
+    }
     if (!on || now - g_auto_checked_at < every) return;
     g_auto_checked_at = now;
+    pthread_mutex_lock(&g_lock);
+    g_tried[0] = 0;
+    pthread_mutex_unlock(&g_lock);
     update_check(1);
 }
 
+/* SHA-512 of a file, read in pieces: RommPS's zip is no small thing to hold in
+ * a payload's memory twice. */
+static int hash_file(const char *path, char hex[129], int64_t *size) {
+    enum { CHUNK = 1 << 18 };
+    FILE *f = fopen(path, "rb");
+    unsigned char *buf = f ? malloc(CHUNK) : NULL;
+    crypto_sha512_ctx ctx;
+    uint8_t hash[64];
+    size_t got;
+    int ok = buf != NULL;
+    crypto_sha512_init(&ctx);
+    *size = 0;
+    while (ok && (got = fread(buf, 1, CHUNK, f)) > 0) {
+        crypto_sha512_update(&ctx, buf, got);
+        *size += (int64_t)got;
+    }
+    if (f) {
+        if (ferror(f)) ok = 0;
+        fclose(f);
+    }
+    free(buf);
+    crypto_sha512_final(&ctx, hash);
+    for (int i = 0; i < 64; i++) snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+    return ok ? 0 : -1;
+}
+
 /* The manifest must carry a valid signature by a trusted key, name the release
- * being installed and this console's payload, and match the downloaded payload
- * byte for byte. */
-static int verify(const http_resp *man, const http_resp *sig, const unsigned char *elf, size_t elf_len,
-                  const char *want, char *err, size_t en) {
+ * being installed and the file it's for, and match the download byte for byte. */
+static int verify(const http_resp *man, const http_resp *sig, const char *path, const char *file, const char *want,
+                  char *err, size_t en) {
     int trusted = 0;
     if (sig->len != 64) {
         snprintf(err, en, "the release signature is missing or malformed");
@@ -199,18 +286,22 @@ static int verify(const http_resp *man, const http_resp *sig, const unsigned cha
     }
     cJSON *m = cJSON_ParseWithLength(man->body, man->len);
     int rc = -1;
-    uint8_t hash[64];
-    char hex[129];
-    crypto_sha512(hash, elf, elf_len);
-    for (int i = 0; i < 64; i++) snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+    int64_t size = 0;
+    char hex[129], magic[4] = "";
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        if (fread(magic, 1, 4, f) != 4) magic[0] = 0;
+        fclose(f);
+    }
     if (!m) snprintf(err, en, "the release manifest is not valid JSON");
-    else if (strcmp(jget_str(m, "file", ""), plat_info()->payload) != 0) snprintf(err, en, "the manifest is for %s, not %s", jget_str(m, "file", "?"), plat_info()->payload);
+    else if (strcmp(jget_str(m, "file", ""), file) != 0) snprintf(err, en, "the manifest is for %s, not %s", jget_str(m, "file", "?"), file);
     else if (strcmp(jget_str(m, "version", ""), want) != 0) snprintf(err, en, "the manifest is for version %s, not %s", jget_str(m, "version", "?"), want);
     else if (!newer_than(want, APP_VERSION)) snprintf(err, en, "%s is not newer than this version", want);
-    else if (jget_num(m, "size", -1) != (double)elf_len) snprintf(err, en, "the download is incomplete");
+    else if (hash_file(path, hex, &size) != 0) snprintf(err, en, "can't read the download");
+    else if (jget_num(m, "size", -1) != (double)size) snprintf(err, en, "the download is incomplete");
     else if (strcmp(jget_str(m, "sha512", ""), hex) != 0) snprintf(err, en, "the download doesn't match the signed checksum");
-    else if (str_ends_with_ci(plat_info()->payload, ".elf") && (elf_len < 4 || memcmp(elf, "\x7f" "ELF", 4) != 0))
-        snprintf(err, en, "the download is not an ELF payload");
+    else if ((str_ends_with_ci(file, ".elf") || str_ends_with_ci(file, ".AppImage")) && memcmp(magic, "\x7f" "ELF", 4) != 0)
+        snprintf(err, en, "the download is not a program");
     else rc = 0;
     cJSON_Delete(m);
     return rc;
@@ -225,46 +316,79 @@ static int progress_cb(void *ud, int64_t done, int64_t total) {
     return 0;
 }
 
+/* Installed, and only in use after something we can't do ourselves. */
+static void set_pending(const char *version, const char *msg) {
+    pthread_mutex_lock(&g_lock);
+    g_state = U_PENDING;
+    str_copy(g_pending, sizeof g_pending, version);
+    str_copy(g_message, sizeof g_message, msg);
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void *install_thread(void *arg) {
-    (void)arg;
-    char want[32], elf_url[512], man_url[512], sig_url[512], path[PATH_MAX_LEN], err[256] = "";
+    const int by_itself = (int)(long)arg, app = app_route();
+    char want[32], url[512], man_url[512], sig_url[512], path[PATH_MAX_LEN], place[PATH_MAX_LEN] = "", file[96], err[256] = "";
     pthread_mutex_lock(&g_lock);
     str_copy(want, sizeof want, g_latest);
-    str_copy(elf_url, sizeof elf_url, g_elf_url);
+    str_copy(url, sizeof url, g_elf_url);
     str_copy(man_url, sizeof man_url, g_manifest_url);
     str_copy(sig_url, sizeof sig_url, g_sig_url);
     pthread_mutex_unlock(&g_lock);
+    asset_name(want, file, sizeof file);
 
-    path_join(path, sizeof path, plat_data_dir(), "tmp/update.elf");
+    path_join(path, sizeof path, plat_data_dir(), app ? "tmp/update.app" : "tmp/update.elf");
     http_resp man = {0}, sig = {0}, dl = {0};
     unsigned char *elf = NULL;
     size_t elf_len = 0;
+    int was_open = 0;
     LOGI("update: downloading %s", want);
     if (http_get_verified(man_url, &man) != 0 || man.status != 200)
         snprintf(err, sizeof err, "can't download the release manifest: %s", man.error);
     else if (http_get_verified(sig_url, &sig) != 0 || sig.status != 200)
         snprintf(err, sizeof err, "can't download the release signature: %s", sig.error);
-    else if (http_download_verified(elf_url, path, progress_cb, NULL, &dl) != 0)
-        snprintf(err, sizeof err, "can't download %s: %s", plat_info()->payload, dl.error);
-    else if (!(elf = (unsigned char *)read_file(path, &elf_len)))
-        snprintf(err, sizeof err, "can't read the download");
-    else if (verify(&man, &sig, elf, elf_len, want, err, sizeof err) == 0)
-        LOGI("update: %s verified (%zu bytes)", want, elf_len);
+    else if (http_download_verified(url, path, progress_cb, NULL, &dl) != 0)
+        snprintf(err, sizeof err, "can't download %s: %s", file, dl.error);
+    else if (verify(&man, &sig, path, file, want, err, sizeof err) == 0)
+        LOGI("update: %s verified (%s)", want, file);
     http_resp_free(&man);
     http_resp_free(&sig);
     http_resp_free(&dl);
-    unlink(path);
+    if (!err[0] && app && !plat_app_place(place, sizeof place)) snprintf(err, sizeof err, "%s isn't where it was", plat_product());
+    const int folder = app && !err[0] && dir_exists(place);
+    if (folder) {
+        set_message(U_INSTALLING, "Unpacking");
+        appswap_unpack(path, want, err, sizeof err);
+    }
+    if (!err[0] && (!app || folder)) {
+        elf = folder ? appswap_service(&elf_len) : (unsigned char *)read_file(path, &elf_len);
+        if (!elf) snprintf(err, sizeof err, "can't read the download");
+    }
+    if (!app || folder || err[0]) unlink(path);
     if (err[0]) goto fail;
 
-    /* Restarting mid-sync or mid-game could miss a save, so wait for a quiet moment. */
-    for (;;) {
-        const char *why = sync_game_running() ? "Waiting for the game to close"
-                        : sync_is_running()   ? "Waiting for the sync to finish"
-                        : library_busy()      ? "Waiting for downloads to finish"
-                        : NULL;
-        if (!why) break;
+    for (const char *why; (why = not_now(by_itself));) {
         set_message(U_WAITING, why);
         sleep(2);
+    }
+
+    if (app && !folder) {
+        /* The AppImage. The app runs on from the old one until it starts over,
+         * and it's what installs the service it brings. */
+        set_message(U_INSTALLING, "Installing");
+        const int swapped = appswap_file(path, place, err, sizeof err);
+        unlink(path);
+        if (swapped != 0) goto fail;
+        LOGI("update: %s is in %s", want, place);
+        if (by_itself) plat_notify("%s %s is installed\nYou'll have it the next time it opens", plat_product(), want);
+        set_pending(want, "Installed. It's there the next time RommDeck opens.");
+        return NULL;
+    }
+    if (folder) {
+        set_message(U_INSTALLING, "Installing. RommPS closes for a moment");
+        sleep(2); /* so the app gets to show that */
+        was_open = plat_close_app();
+        if (appswap_folder(place, err, sizeof err) != 0) goto fail;
+        LOGI("update: %s is in %s", want, place);
     }
 
     set_message(U_INSTALLING, "Installing");
@@ -280,17 +404,15 @@ static void *install_thread(void *arg) {
         free(elf);
         LOGI("update: %s installed, starts with the next jailbreak", want);
         plat_notify("%s %s is installed\nIt starts with the next jailbreak", plat_product(), want);
-        pthread_mutex_lock(&g_lock);
-        g_state = U_PENDING;
-        str_copy(g_pending, sizeof g_pending, want);
-        str_copy(g_message, sizeof g_message, "Installed. It starts with the next jailbreak.");
-        pthread_mutex_unlock(&g_lock);
+        set_pending(want, "Installed. It starts with the next jailbreak.");
         return NULL;
     }
 
     set_message(U_RESTARTING, persisted ? "Restarting" : "Restarting (until the next reboot, autostart isn't set up)");
     plat_notify("Updating %s to %s", plat_product(), want);
     sleep(1); /* lets the UI see the restart coming */
+    if (was_open) plat_show_app();
+    was_open = 0;
     if (plat_launch_elf(elf, elf_len) != 0) {
         snprintf(err, sizeof err, "couldn't start the new version (%s).%s", strerror(errno),
                  persisted ? " It starts with the next reboot." : "");
@@ -306,21 +428,22 @@ static void *install_thread(void *arg) {
 
 fail:
     free(elf);
+    if (was_open) plat_show_app();
     pthread_mutex_lock(&g_lock);
     set_error("%s", err);
     pthread_mutex_unlock(&g_lock);
     return NULL;
 }
 
-int update_install(char *err, int en) {
+static int start_install(int by_itself, char *err, int en) {
     pthread_mutex_lock(&g_lock);
     int rc = -1;
-    if (!plat_info()->self_update)
+    if (!plat_info()->self_update && !app_route())
         snprintf(err, (size_t)en, "update %s from %s: it brings the new %s with it", plat_product(), plat_update_source(),
                  plat_info()->product ? "background service" : "RomM Sync");
     else if (busy(g_state)) snprintf(err, (size_t)en, "an update check or install is already running");
     else if (!g_latest[0] || !newer_than(g_latest, APP_VERSION)) snprintf(err, (size_t)en, "no newer version found, check again first");
-    else if (!strcmp(g_pending, g_latest)) snprintf(err, (size_t)en, "%s is already installed and starts with the next jailbreak", g_latest);
+    else if (!strcmp(g_pending, g_latest)) snprintf(err, (size_t)en, "%s is already installed", g_latest);
     else if (!g_elf_url[0] || !g_manifest_url[0] || !g_sig_url[0])
         snprintf(err, (size_t)en, "release %s isn't signed for in-app updates, download it from GitHub instead", g_latest);
     else rc = 0;
@@ -331,7 +454,7 @@ int update_install(char *err, int en) {
         g_done = g_total = 0;
     }
     pthread_mutex_unlock(&g_lock);
-    if (rc == 0 && thread_start(install_thread, NULL) != 0) {
+    if (rc == 0 && thread_start(install_thread, (void *)(long)by_itself) != 0) {
         pthread_mutex_lock(&g_lock);
         set_error("cannot start the update");
         pthread_mutex_unlock(&g_lock);
@@ -341,13 +464,17 @@ int update_install(char *err, int en) {
     return rc;
 }
 
+int update_install(char *err, int en) { return start_install(0, err, en); }
+
 cJSON *update_status(void) {
     cJSON *j = cJSON_CreateObject();
     cJSON *as = autostart_status();
     cJSON_AddStringToObject(j, "current", APP_VERSION);
-    /* false: updates come with RommPS, not from here. */
-    cJSON_AddBoolToObject(j, "self_update", plat_info()->self_update);
+    const int app = app_route();
     pthread_mutex_lock(&g_lock);
+    /* false: updates come with the app, from wherever it was installed from. */
+    cJSON_AddBoolToObject(j, "self_update", plat_info()->self_update || (app && (!newer_than(g_latest, APP_VERSION) || installable())));
+    cJSON_AddBoolToObject(j, "app", app);
     cJSON_AddStringToObject(j, "state", STATE_NAMES[g_state]);
     cJSON_AddStringToObject(j, "message", g_message);
     cJSON_AddStringToObject(j, "error", g_error);

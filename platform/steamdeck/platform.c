@@ -77,8 +77,10 @@ static int esde_dirs(char (*roms)[1024], char (*media)[1024], int max);
  * updates itself from its own, so an ARM handheld never fetches the Deck's. */
 #if defined(__aarch64__)
 #define RELEASE_KIND "-aarch64"
+#define RELEASE_ARCH "-aarch64"
 #else
 #define RELEASE_KIND ""
+#define RELEASE_ARCH "-x86_64"
 #endif
 
 static plat_info_t INFO = {
@@ -106,6 +108,10 @@ static plat_info_t INFO = {
     .peers = "devices",
     .esde_dirs = esde_dirs,
     .app_plays = 1,
+    .app_asset = "RommDeck-",
+    .app_asset_end = RELEASE_ARCH ".AppImage",
+    .app_manifest = "manifest-appimage" RELEASE_KIND ".json",
+    .app_manifest_sig = "manifest-appimage" RELEASE_KIND ".sig",
 };
 
 const plat_info_t *plat_info(void) { return &INFO; }
@@ -867,6 +873,26 @@ int plat_app_installed(void) {
 }
 
 void plat_app_version(char *out, size_t n) { str_copy(out, n, ""); }
+
+/* The app says which AppImage it runs from each time it opens. A file rather
+ * than a request: what gets replaced is nobody on the network's business.
+ * Unpacked from the tarball there's no AppImage, and nothing to replace. */
+int plat_app_place(char *out, size_t n) {
+    char p[PATH_MAX_LEN], dir[PATH_MAX_LEN];
+    struct stat st;
+    path_join(p, sizeof p, plat_data_dir(), "appimage");
+    char *txt = read_file(p, NULL);
+    if (txt) txt[strcspn(txt, "\r\n")] = 0;
+    str_copy(out, n, txt ? txt : "");
+    free(txt);
+    str_copy(dir, sizeof dir, out);
+    char *slash = strrchr(dir, '/');
+    if (out[0] != '/' || !slash) return 0;
+    slash[slash == dir] = 0;
+    return stat(out, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && access(dir, W_OK) == 0;
+}
+
+int plat_close_app(void) { return 0; } /* it carries on from its old copy, and starts over by itself */
 
 int plat_launch_elf(const void *elf, size_t len) {
     (void)elf;

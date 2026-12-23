@@ -17,9 +17,13 @@ build/steamdeck/gen/emulators_json.h: platform/steamdeck/emulators.json tools/em
 	python3 -c "import json,sys; json.load(open(sys.argv[1]))" $<
 	python3 tools/embed.py $< $@ EMULATORS_JSON
 
+build/steamdeck/gen/deck_release_notes.h: FORCE
+	$(call embed_notes,docs/releases/rommdeck/v$(BUILD_VERSION).md)
+
+$(DECK_BIN): build/steamdeck/gen/deck_release_notes.h
 $(DECK_BIN): $(SRCS) platform/steamdeck/platform.c platform/steamdeck/play.c $(HDRS) $(GEN_HEADERS) build/steamdeck/gen/emulators_json.h
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(COMMON_CFLAGS) -DRELEASES_URL='"$(DECK_RELEASES)"' -Ibuild/steamdeck/gen -o $@ $(SRCS) platform/steamdeck/platform.c platform/steamdeck/play.c -lcurl $(HOST_SSL) -lz -lpthread
+	$(HOST_CC) $(COMMON_CFLAGS) -DRELEASES_URL='"$(DECK_RELEASES)"' -DRELEASE_NOTES_H='"deck_release_notes.h"' -Ibuild/steamdeck/gen -o $@ $(SRCS) platform/steamdeck/platform.c platform/steamdeck/play.c -lcurl $(HOST_SSL) -lz -lpthread
 
 deploy-deck: $(DECK_BIN)
 	scp $(DECK_BIN) $(DECK_USER)@$(DECK_HOST):.local/share/rommdeck/romm-sync.new

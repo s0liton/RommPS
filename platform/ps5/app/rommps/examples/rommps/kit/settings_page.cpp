@@ -40,6 +40,11 @@ std::string str_json(const char *key, const char *value)
     return std::string("\"") + key + "\":\"" + value + "\"";
 }
 
+const char *update_choice(const Config &c)
+{
+    return !c.update_check ? "off" : c.update_install ? "install" : "tell";
+}
+
 } // namespace
 
 void SettingsPage::enter(App &app)
@@ -66,7 +71,10 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
                   "When a save changed both on this " ROMM_HERE " and on RomM"};
     r[kConcurrency] = {RowKind::choice, "Concurrent Game Downloads", std::to_string(c.download_concurrency), ""};
     r[kNotify] = {RowKind::toggle, "Notifications", "", "", c.notify};
-    r[kUpdateCheck] = {RowKind::toggle, "Check for updates daily", "", "", c.update_check};
+    r[kUpdateCheck] = {RowKind::choice, "New versions", label_of(kUpdates, update_choice(c)),
+                       !c.update_check ? "" : !c.update_install ? "Looks once a day"
+                                                               : "Once a day, while " ROMM_APP " is closed and nothing is being played"};
+    r[kNotes] = {RowKind::action, "Release notes", "", ""};
     r[kEsde] = {RowKind::toggle, "Artwork for ES-DE", "", "Covers, boxes and logos of the games you download",
                 c.esde_media};
 
@@ -98,7 +106,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     else if (u.available)
     {
         update.value = "Install " + u.latest;
-        update.detail = ROMM_APP " restarts with the new version";
+        update.detail = ROMM_APP " closes for a moment and comes back";
     }
     else
     {
@@ -140,7 +148,7 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
         {"Games", {kEmulators, kConcurrency, -1}},
 #endif
         {"App", {kLook, kSounds, kNotify, -1}},
-        {"Updates", {kUpdate, kUpdateCheck, -1}},
+        {"Updates", {kUpdate, kUpdateCheck, kNotes, -1}},
         {"Help", {kDiagnostics, -1}},
     };
     std::vector<Row> out;
@@ -275,7 +283,17 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         app.set_config(flag_json("notify", !c.notify), [](Config &k) { k.notify = !k.notify; });
         break;
     case kUpdateCheck:
-        app.set_config(flag_json("update_check", !c.update_check), [](Config &k) { k.update_check = !k.update_check; });
+    {
+        const std::string id = step_option(kUpdates, update_choice(c), e.step);
+        const bool check = id != "off", install = id == "install";
+        app.set_config(flag_json("update_check", check) + "," + flag_json("update_install", install), [check, install](Config &k) {
+            k.update_check = check;
+            k.update_install = install;
+        });
+        break;
+    }
+    case kNotes:
+        notes_asked_ = true;
         break;
     case kEsde:
         app.set_config(flag_json("esde_media", !c.esde_media), [](Config &k) { k.esde_media = !k.esde_media; });

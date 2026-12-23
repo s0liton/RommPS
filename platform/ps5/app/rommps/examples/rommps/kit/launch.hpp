@@ -23,4 +23,7 @@ bool take_launch(Launch &out);
 // The emulator closed: failed, when it never really got going.
 void launch_over(bool failed);
 
+// True once, when RommDeck's AppImage was replaced and it's time to start over.
+bool take_restart();
+
 } // namespace rommps

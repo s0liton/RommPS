@@ -38,6 +38,7 @@
 #include "state.h"
 #include "sync.h"
 #include "ui_index.h" /* generated from ui/index.html */
+#include "notes.h"
 #include "update.h"
 #include "users.h"
 #include "util.h"
@@ -279,6 +280,7 @@ static cJSON *status_json(void) {
     cJSON_AddNumberToObject(j, "uptime", (double)(time(NULL) - g_started));
     config_lock();
     cJSON_AddBoolToObject(j, "paired", config_is_paired());
+    cJSON_AddBoolToObject(j, "notes_fresh", notes_fresh());
     cJSON_AddBoolToObject(j, "setup_complete", g_cfg.setup_complete);
     cJSON_AddBoolToObject(j, "save_sync", g_cfg.save_sync);
     cJSON_AddStringToObject(j, "server_url", g_cfg.server_url);
@@ -1263,6 +1265,15 @@ static void route(request *r) {
     if (is_post && !strcmp(r->path, "/api/update/install")) {
         if (update_install(err, sizeof err) != 0) send_error(fd, 409, err);
         else send_json(fd, 200, update_status());
+        return;
+    }
+    if (is_get && !strcmp(r->path, "/api/notes")) {
+        send_json(fd, 200, notes_status());
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/notes/seen")) {
+        notes_seen();
+        send_json(fd, 200, notes_status());
         return;
     }
     if (is_get && !strcmp(r->path, "/api/presets")) {

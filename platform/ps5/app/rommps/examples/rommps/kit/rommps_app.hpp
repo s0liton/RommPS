@@ -261,6 +261,7 @@ struct Status
     bool accounts_supported = false, accounts_on = false, accounts_waiting = false;
     std::string account; // whose saves are in place
     std::string account_id; // who's signed in now
+    bool notes_fresh = false;  // just updated, and nobody has seen what's new
     bool accounts_ask = false; // nobody knows whose the saves here are
     int people = 0; // accounts on the console
     int port = 8780;
@@ -295,7 +296,7 @@ struct Config
     int sync_interval_min = 0;
     bool save_sync = true; // false: RomM only as a game source
     bool sync_on_game_exit = true, sync_on_game_start = false, sync_on_change = false;
-    bool notify = true, update_check = true;
+    bool notify = true, update_check = true, update_install = false;
     std::string states = "off";          // off, upload, sync
     std::string conflict_policy = "ask"; // ask, newest, local, server
     std::string ps2_cards = "per_game";  // per_game, backup
@@ -311,10 +312,22 @@ struct Update
     std::string state, message, error, current, latest;
     bool available = false, autostart = false;
     bool autostart_loader = true; // false: no HEN here to start the service with the console
-    // false: RomM Sync doesn't update itself; a new RommPS brings it (PS5).
+    // false: it can't be installed from here, and comes from where the app did.
     bool self_update = true;
     double done = 0, total = 0;
-    bool busy() const { return state == "checking" || state == "downloading" || state == "installing" || state == "restarting"; }
+    bool busy() const { return state == "checking" || state == "downloading" || state == "waiting" || state == "installing" || state == "restarting"; }
+};
+
+// The release notes (/api/notes), newest first.
+struct Notes
+{
+    struct Release
+    {
+        std::string version, date, notes;
+    };
+    bool known = false, loading = false;
+    std::string error, current;
+    std::vector<Release> releases;
 };
 
 class App
@@ -478,6 +491,10 @@ class App
     void refresh_update();
     void check_update();
     void install_update();
+    const Notes &notes() const { return notes_; }
+    void refresh_notes();
+    // They've been read: they don't come up by themselves again.
+    void notes_seen();
 
     // Pairing: asks RomM for a code to approve (status().pairing follows it).
     void pair_start(const std::string &server_url, bool tls_verify);
@@ -578,6 +595,10 @@ class App
     Update update_;
     float update_timer_ = 0;
     bool update_busy_ = false;
+    bool update_asked_ = false; // installed from here, so the Deck's app starts over
+    Notes notes_;
+    float notes_timer_ = 0;
+    bool notes_busy_ = false;
     std::unordered_map<std::string, Cover> covers_;
     struct Shape
     {

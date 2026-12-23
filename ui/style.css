@@ -103,7 +103,7 @@ code { background: var(--surface-raised); padding: 2px 6px; border-radius: var(-
 .choice b { display: block; }
 #modal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: var(--overlay); display: none; align-items: flex-start; justify-content: center; z-index: 20; padding: 40px 16px; overflow: auto; }
 #modal.on { display: flex; }
-#modal .card { width: 100%; max-width: 900px; }
+#modal .card { width: 100%; max-width: 900px; background: var(--page); }
 [data-collapse].collapsed .collapsible { display: none; }
 .notice { border-left: 4px solid var(--warn); background: var(--notice-bg); border-radius: var(--radius-notice); padding: 12px 16px; margin: 14px 0; }
 .notice b { color: var(--pill-warn-text); }
@@ -112,7 +112,8 @@ a { color: var(--accent-text); }
 .ribbon button { min-width: 38px; padding: 6px 0; font-size: 15px; }
 .ribbon button:disabled { opacity: .3; }
 .ribbon, [data-rom] { scroll-margin-top: 90px; } /* clear of the sticky header */
-#updBody details { margin-top: 14px; }
+#updBody details, #modal details { margin-top: 14px; }
+.notes h3 { margin: 16px 0 6px; } .notes ul { margin: 4px 0; padding-left: 22px; } .notes li { margin: 4px 0; }
 .tplat { border-top: var(--hairline); padding: 8px 0; }
 .tplat summary { cursor: pointer; padding: 4px 0; }
 .tgame { margin: 10px 0 10px 14px; }

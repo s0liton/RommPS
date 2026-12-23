@@ -12,6 +12,7 @@
 #include "deck_prelude.h"
 #include "deck_touch.hpp"
 #include "launch.hpp"
+#include "rommps_api.hpp"
 
 #include "app/concept.hpp"
 #include "gfx/draw_list.hpp"
@@ -22,6 +23,8 @@
 #include <SDL3/SDL_main.h>
 
 #include <cstdarg>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -451,8 +454,47 @@ void run_game(const rommps::Launch &game, deck::Kit &kit, SDL_Window *window)
         SDL_RaiseWindow(window);
     }
     const bool bad = pid < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
-    say("%s closed after %d seconds%s", game.emulator.c_str(), static_cast<int>(now_seconds() - began), bad ? ", with an error" : "");
+    say("%s closed after %d seconds%s", game.emulator.c_str(), static_cast<int>(now_seconds() - began),
+        bad ? ", with an error" : "");
     rommps::launch_over(bad && now_seconds() - began < 5.0);
+}
+
+// The AppImage this runs from, for the service to replace when there's a new
+// version (src/update.c). The tarball's app has none, and says that too.
+void tell_appimage()
+{
+    const std::string path = rommps::service_dir() + "/appimage", part = path + ".part";
+    const char *image = getenv("APPIMAGE");
+    if (!image || image[0] != '/')
+    {
+        unlink(path.c_str());
+        return;
+    }
+    mkdir(rommps::service_dir().c_str(), 0755); // the first launch can be ahead of the service
+    if (std::FILE *f = std::fopen(part.c_str(), "w"))
+    {
+        std::fprintf(f, "%s\n", image);
+        if (std::fclose(f) == 0)
+            std::rename(part.c_str(), path.c_str());
+    }
+}
+
+// The new AppImage, in this one's place: the same process, so Steam doesn't
+// see the app close.
+void start_over(char **argv)
+{
+    const std::string image = getenv("APPIMAGE") ? getenv("APPIMAGE") : "";
+    if (image.empty())
+        return;
+    say("starting over, from the new %s", image.c_str());
+    for (const char *name : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"})
+        unsetenv(name);
+    argv[0] = const_cast<char *>(image.c_str());
+    for (int fd = 3; fd < 1024; ++fd)
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    execv(image.c_str(), argv);
+    say("couldn't: %s", std::strerror(errno));
+    setenv("APPIMAGE", image.c_str(), 1);
 }
 
 } // namespace
@@ -462,6 +504,7 @@ int main(int argc, char **argv)
     deck::catch_quit_signals();
     if (!deck::first_instance())
         return 0;
+    tell_appimage();
     const bool game_mode = in_game_mode();
     bool fullscreen = game_mode;
     for (int i = 1; i < argc; i++)
@@ -600,6 +643,8 @@ int main(int argc, char **argv)
         options_held = (input.held & hui::action_bit(hui::Action::menu)) ? options_held + dt : 0.0f;
         if (options_held >= 1.0f)
             deck::leave(kit, "the menu button was held");
+        if (rommps::take_restart())
+            start_over(argv);
         if (rommps::Launch game; rommps::take_launch(game))
         {
             run_game(game, kit, window);

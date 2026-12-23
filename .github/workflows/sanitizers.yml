@@ -45,6 +45,7 @@ jobs:
       - run: tests/neogeo_e2e.sh
       - run: tests/favorites_e2e.sh
       - run: tests/launch_e2e.sh
+      - run: tests/update_e2e.sh
       - run: tests/users_e2e.sh
       - run: tests/users_ask_e2e.sh
       - run: tests/users_setup_e2e.sh

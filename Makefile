@@ -35,12 +35,14 @@ SIGIL_SRCS := $(addprefix $(SIGIL)/src/,sync.c sync_state.c sync_kinds.c sync_ki
         zip_entries.c md5.c sha1.c io_file.c n64_save.c clock_gb.c rzip.c sfo_parser.c psp_sfo.c) \
         $(SIGIL)/third_party/tiny-AES-c/aes.c
 SRCS := src/main.c src/util.c src/version.c src/http.c src/clientcert.c src/romm.c src/config.c src/state.c src/saveswap.c src/savelist.c src/users.c \
-        src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/esde.c src/library.c src/launch.c src/favorites.c src/firmware.c src/pair.c src/web.c src/update.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c \
+        src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/esde.c src/library.c src/launch.c src/favorites.c src/firmware.c src/pair.c src/web.c src/update.c src/appswap.c src/notes.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c \
         third_party/cJSON.c third_party/md5.c third_party/monocypher.c third_party/monocypher-ed25519.c \
         $(CHDR_SRCS) $(SIGIL_SRCS)
 HDRS := $(wildcard src/*.h) third_party/cJSON.h third_party/md5.h third_party/monocypher.h third_party/monocypher-ed25519.h \
         $(wildcard third_party/sigil/src/*.h) third_party/sigil/include/sigil.h
-GEN_HEADERS := build/gen/ui_index.h build/gen/retroarch_cores_json.h
+GEN_HEADERS := build/gen/ui_index.h build/gen/retroarch_cores_json.h build/gen/release_notes.h
+# The version being built, whether or not make was told.
+BUILD_VERSION := $(or $(VERSION),$(shell sed -n 's/^\#define APP_VERSION "\(.*\)"/\1/p' src/util.h))
 COMMON_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unknown-warning-option -Wno-unreachable-code-generic-assoc -Isrc -Ithird_party -Ibuild/gen \
         -Ithird_party/libchdr/include -DCHDR_SYSTEM_ZLIB \
         -Ithird_party/sigil/include -Ithird_party/sigil/src -Ithird_party/sigil/third_party/tiny-AES-c -Ithird_party/libchdr/deps/zstd \
@@ -74,6 +76,18 @@ build/gen/retroarch_cores_json.h: platform/retroarch_cores.json tools/embed.py
 	@mkdir -p $(dir $@)
 	python3 -c "import json,sys; json.load(open(sys.argv[1]))" $<
 	python3 tools/embed.py $< $@ RETROARCH_CORES_JSON
+
+# This version's release notes, for the app to show after an update (src/notes.c).
+# Only a release has some. Looked at every time: the version is no file.
+define embed_notes
+	@mkdir -p $(dir $@)
+	@cat $(1) /dev/null 2>/dev/null > $@.md || true
+	@python3 tools/embed.py $@.md $@.new RELEASE_NOTES
+	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
+endef
+.PHONY: FORCE
+build/gen/release_notes.h: FORCE
+	$(call embed_notes,docs/releases/v$(BUILD_VERSION).md)
 
 # Inter (SIL Open Font License, third_party/Inter-LICENSE.txt), inlined into the UI.
 build/gen/inter-font.css: third_party/inter-latin.woff2 tools/font_css.py

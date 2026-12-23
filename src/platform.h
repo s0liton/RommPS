@@ -55,9 +55,15 @@ typedef struct {
     int can_mount;
     int detach;   /* main() must return to the loader: the app runs on a thread */
     int can_relaunch; /* plat_launch_elf works, so an update can restart in place */
-    /* The payload updates itself from GitHub releases. Off on the PS5, where
-     * RommPS carries the payload and its updates bring the new one. */
+    /* The payload updates itself from GitHub releases. Off where the app
+     * carries the payload (PS5, Steam Deck): there the app is what's updated,
+     * and the new one brings its payload along. */
     int self_update;
+    /* The app in a release, "PPSA76677.zip", or with its version between
+     * app_asset and app_asset_end ("RommDeck-", "-x86_64.AppImage"), and its
+     * signed manifest. NULL where the app isn't updated from here. */
+    const char *app_asset, *app_asset_end;
+    const char *app_manifest, *app_manifest_sig;
     /* Fills a placeholder of the emulator catalog ("{rdhome}": where
      * RetroDECK keeps its games, which moves with it to the SD card) with
      * this machine's folder. 1 if it knows the name, 0 if not (the
@@ -181,6 +187,11 @@ int plat_can_play(const plat_game *g);
 int plat_play(const plat_game *g, cJSON *run, char *err, int en);
 /* RommPS, back in front. Host: writes <data>/app_shown. */
 int plat_show_app(void);
+/* Closes the app if it's the one open: 1 if it was, 0 if not. */
+int plat_close_app(void);
+/* The installed app, for an update to replace: its folder, or its AppImage.
+ * 1, or 0 when there's none we can replace. */
+int plat_app_place(char *out, size_t n);
 /* Whether a running title is RommPS. */
 int plat_is_app(const char *title_id);
 

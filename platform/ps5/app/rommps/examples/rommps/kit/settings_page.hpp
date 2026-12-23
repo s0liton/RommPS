@@ -43,6 +43,13 @@ class SettingsPage
         people_asked_ = false;
         return asked;
     }
+    // True once after Release notes was chosen: the screen opens them.
+    bool take_notes_request()
+    {
+        const bool asked = notes_asked_;
+        notes_asked_ = false;
+        return asked;
+    }
     // The Codec call behind the author's portrait; the screen draws it over everything.
     CodecCall &call() { return call_; }
     const CodecCall &call() const { return call_; }
@@ -61,6 +68,7 @@ class SettingsPage
         kUpdateCheck,
         kEsde, // the Deck only
         kUpdate,
+        kNotes,
         kEmulators,
         kConnection,
         kDiagnostics,
@@ -76,6 +84,7 @@ class SettingsPage
     bool emulators_asked_ = false; // the focus is on the author's portrait, below the rows
     bool server_asked_ = false;
     bool people_asked_ = false;
+    bool notes_asked_ = false;
     CodecCall call_;
     // The diagnostic bundle: 0 not asked, 1 being made, 2 saved (where_), 3 failed.
     int diag_ = 0;

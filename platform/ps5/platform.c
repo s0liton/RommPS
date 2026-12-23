@@ -144,6 +144,9 @@ static plat_info_t INFO = {
     .can_relaunch = 1,
     .can_mount = 1,
     .self_update = 0,
+    .app_asset = ROMMPS_ID ".zip",
+    .app_manifest = "manifest-app.json",
+    .app_manifest_sig = "manifest-app.sig",
 };
 
 static int is_dir(const char *path) {
@@ -571,6 +574,25 @@ int plat_show_app(void) {
     if (open_title(ROMMPS_ID, argv, err, sizeof err) == 0) return 0;
     LOGW("RommPS: %s", err);
     return -1;
+}
+
+int plat_close_app(void) {
+    char title[32] = "";
+    int app = sceSystemServiceGetAppIdOfRunningBigApp(), rc;
+    if (app <= 0 || plat_running_title(title, sizeof title) != 1 || strcmp(title, ROMMPS_ID) != 0) return 0;
+    if ((rc = sceSystemServiceKillApp(app, -1, 0, 0))) LOGW("RommPS didn't close (0x%08x)", (unsigned)rc);
+    for (int i = 0; i < 50 && sceSystemServiceGetAppIdOfRunningBigApp() > 0; i++) usleep(100 * 1000);
+    return 1;
+}
+
+/* Where ShadowMount says it mounts it from, else where the stores put it. */
+int plat_app_place(char *out, size_t n) {
+    char p[PATH_MAX_LEN], *link = read_file("/user/app/" ROMMPS_ID "/mount.lnk", NULL);
+    if (link) link[strcspn(link, "\r\n")] = 0;
+    str_copy(out, n, link && link[0] == '/' ? link : "/data/homebrew/" ROMMPS_ID);
+    free(link);
+    path_join(p, sizeof p, out, "eboot.bin");
+    return !strcmp(path_basename(out), ROMMPS_ID) && file_exists(p) && access(out, W_OK) == 0;
 }
 
 int plat_is_app(const char *title_id) { return !strcmp(title_id, ROMMPS_ID); }

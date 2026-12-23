@@ -97,6 +97,9 @@ inline constexpr Named kStates[] = {{"off", "Off"}, {"upload", "Back up to RomM"
 // anything else, set on the web page or by an older version.
 inline constexpr Named kSyncTimes[] = {{"auto", "Automatically"}, {"games", "When a game starts or closes"}, {"manual", "Only when I ask"}};
 
+// What happens when there's a new version: update_check and update_install.
+inline constexpr Named kUpdates[] = {{"install", "Install by itself"}, {"tell", "Tell me"}, {"off", "Don't check"}};
+
 // Which of kSyncTimes the payload's four settings come to, or "custom".
 std::string sync_times(int interval, bool on_exit, bool on_start, bool on_change);
 const char *sync_times_label(const std::string &id);
