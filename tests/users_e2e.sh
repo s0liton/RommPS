@@ -203,7 +203,7 @@ account "1cca6f82 Ben"; sleep 7
 has "$ZELDA" ana-2 || fail "her saves went while the emulator had them"
 [[ "$(status "d['users']['waiting']")" == True ]] || fail "the clients aren't told"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/api/pair/forget" -d '{}')" == 409 ]] || fail "Ben could unpair Ana"
-[[ "$(grep -c "these are Ana's saves" "$T/daemon.log")" == 1 ]] || fail "Ben must be told, once"
+[[ "$(grep -c "this is Ana's game, don't save in it" "$T/daemon.log")" == 1 ]] || fail "Ben must be told, once"
 was="$(grep -c 'sync (game exited)' "$T/daemon.log" || true)" told="$(grep -c "couldn't be put away" "$T/daemon.log" || true)"
 rm "$T/data/foreground"
 until_ok "Ben's turn didn't come" is_who Ben

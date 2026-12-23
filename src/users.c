@@ -317,8 +317,13 @@ void users_tick(const char *title) {
          * signed in beside the first). */
         if (title[0] && strcmp(told_open, title) != 0) {
             str_copy(told_open, sizeof told_open, title);
-            plat_notify("%s: these are %s's saves\nClose the emulator so %s's can take their place", plat_product(),
-                        whose[0] ? whose : "someone else", name[0] ? name : "this account");
+            /* The PS5 lets anyone resume an app another account opened, so this
+             * really is their game. Saving in it stomps on their save, and it's on
+             * us to say so loudly, because the PS5 sure as hell won't. */
+            const char *them = whose[0] ? whose : "Someone else", *you = name[0] ? name : "yours";
+            LOGI("%s is open with %s's saves, waiting for it to close", title, them);
+            plat_notify("%s: this is %s's game, don't save in it\nIt's running with %s's saves, and saving would overwrite theirs. Quit the emulator and %s's saves take their place.",
+                        plat_product(), them, them, you);
         }
         return;
     }
