@@ -907,10 +907,14 @@ static int x360_only_profile(const cJSON *p, const cJSON *e, const char **vars, 
  * Never another player's. */
 static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
     char list[1024], xuid[20] = "", *save = NULL;
-    const char *named = jstr(p, e, "x360_user", "");
+    /* The player named is the first account's; another's is the one signed in. */
+    const int first = !g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account);
+    const char *named = first ? jstr(p, e, "x360_user", "") : "";
     if (named[0] && !x360_xuid(named, strlen(named), xuid)) LOGW("%s: x360_user %s isn't a XUID", m->profile_name, named);
     str_template(list, sizeof list, jstr(p, e, "x360_users", ""), vars);
     for (char *t = strtok_r(list, ",", &save); t && !xuid[0]; t = strtok_r(NULL, ",", &save)) {
+        /* A list of who's signed in, not a settings file with it inside. */
+        if (g_cfg.multi_user && str_ieq(path_ext(t), ".txt")) str_copy(m->players_file, sizeof m->players_file, t);
         char *txt = read_file(t, NULL);
         if (txt) x360_signed_in(txt, xuid);
         free(txt);
@@ -961,7 +965,7 @@ static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const ch
  * emulator nobody can be told apart in keeps syncing the first account's
  * alone: another's RomM user must never get them. */
 static void for_account(profile_map *m) {
-    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder", "switch"};
+    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder", "switch", "x360"};
     char dirs[sizeof m->bundle_dirs], *save = NULL;
     m->users = USERS_FIRST;
     for (size_t i = 0; i < sizeof moved / sizeof *moved; i++)

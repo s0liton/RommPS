@@ -299,7 +299,8 @@ typedef struct {
     int users;
     int own_player; /* switch_user is this account's own, the emulator says */
     /* When each account's saves are kept apart: the Switch users that are
-     * other accounts' (comma-separated), and the file that says who's picked. */
+     * other accounts' (comma-separated), and the file that says who's picked (for
+     * an Xbox 360 emulator: who's signed in). */
     char others_players[600], players_file[PATH_MAX_LEN];
     char req_key[64], req_value[64], req_default[64], req_hint[200];
 } profile_map;

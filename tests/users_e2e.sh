@@ -46,8 +46,15 @@ cat > "$T/data/config.json" <<JSON
    "platforms":[{"romm":["xbox"],"emulator":"xemu","save_layout":"xbox"}]},
   {"id":"prosperoeden","name":"ProsperoEden","enabled":true,"root":"$T/eden","rom_dir":"{root}/roms",
    "platforms":[{"romm":["switch"],"emulator":"prosperoeden","save_layout":"switch","switch_users":"{root}/config/prosperoeden.json",
-     "bundle_dirs":"{root}/user/nand/user/save/0000000000000000/{switch_user}"}]}]}
+     "bundle_dirs":"{root}/user/nand/user/save/0000000000000000/{switch_user}"}]},
+  {"id":"px360","name":"PX360","enabled":true,"root":"$T/px360","rom_dir":"{root}/games",
+   "platforms":[{"romm":["xbox360"],"emulator":"px360","save_layout":"x360","bundle_dirs":"{root}/saves/{xuid}","x360_users":"{root}/saves/local-players.txt"}]}]}
 JSON
+# An Xbox 360 emulator with one player, Ana's, signed in
+XA=E0300000611806B6 XB=E0300000299850A8 XS="$T/px360/saves"
+mkdir -p "$XS/$XA/415607E1/00000001" "$XS/$XA/FFFE07D1/00010000/$XA" "$XS/0000000000000000/415607E1" "$T/px360/games"
+echo ana-360 > "$XS/$XA/415607E1/00000001/s.bin"; echo update > "$XS/0000000000000000/415607E1/tu"
+printf '%s\n0\n0\n0\n' "${XA,,}" > "$XS/local-players.txt"
 # A Switch emulator with a user for each account: 1cca6f81 and 1cca6f82 in decimal
 ANA=3FB0B04ECECE1774C2652E5F590614C9 BEN=523A6CD39F970CEC2FF527E38E369863 ES="$T/eden/user/nand/user/save/0000000000000000"
 picked() { printf '{"profiles":{"current":"%s","first":"%s","users":{"483028865":"%s","483028866":"%s"}}}' "$1" $ANA $ANA $BEN > "$T/eden/config/prosperoeden.json"; }
@@ -91,6 +98,10 @@ left="$(cd "$RA" && find saves states -type f | sort)"
 has "$RA/roms/snes/Chrono Trigger (USA).sfc" ROM || fail "the game is everyone's"
 [[ ! -e "$ES/$ANA" ]] || fail "Ben could play with Ana's Switch saves"
 has "$ES/$BEN/0100/a.bin" ben-switch || fail "Ben's Switch saves must be his at his first turn"
+[[ ! -e "$XS/$XA" && ! -e "$XS/local-players.txt" ]] || fail "Ben could play as Ana's Xbox 360 player"
+has "$XS/0000000000000000/415607E1/tu" update || fail "an Xbox 360 game's update is everyone's"
+mkdir -p "$XS/$XB/415607E1/00000001"; echo ben-360 > "$XS/$XB/415607E1/00000001/s.bin"
+printf '%s\n0\n0\n0\n' "${XB,,}" > "$XS/local-players.txt"
 
 echo "3. Ben plays unpaired: his saves stay here, and never reach anybody's RomM"
 echo "ben-1" > "$ZELDA"
@@ -140,6 +151,9 @@ until_ok "busy" idle
 
 has "$ES/$ANA/0100/a.bin" ana-switch || fail "her Switch saves"
 [[ ! -e "$ES/$BEN" ]] || fail "Ana could play with Ben's Switch saves"
+has "$XS/$XA/415607E1/00000001/s.bin" ana-360 || fail "her Xbox 360 save"
+[[ -d "$XS/$XA/FFFE07D1/00010000/$XA" && "$(head -1 "$XS/local-players.txt")" == "${XA,,}" ]] || fail "her Xbox 360 player isn't signed in"
+[[ ! -e "$XS/$XB" ]] || fail "Ana could play as Ben's Xbox 360 player"
 
 echo "5b. Ana picks Ben's user in the emulator (its second app): she's told once, and Ben's own saves are what he gets back"
 echo "PPSA99186" > "$T/data/foreground"; picked $BEN; mkdir -p "$ES/$BEN/0100"; echo ana-as-ben > "$ES/$BEN/0100/a.bin"
@@ -151,6 +165,8 @@ rm "$T/data/foreground"; picked $ANA; until_ok "busy" idle
 account "1cca6f82 Ben"
 until_ok "Ben's turn didn't come" is_who Ben
 has "$ES/$BEN/0100/a.bin" ben-switch || fail "Ben's Switch save: $(cat "$ES/$BEN/0100/a.bin")"
+has "$XS/$XB/415607E1/00000001/s.bin" ben-360 || fail "Ben's Xbox 360 save"
+[[ "$(head -1 "$XS/local-players.txt")" == "${XB,,}" ]] || fail "Ben's Xbox 360 player isn't signed in"
 grep -rq ana-as-ben "$T/data/users/kept" || fail "what Ana saved as Ben is gone"
 rm -r "$T/data/users/kept"
 account "1cca6f81 Ana"

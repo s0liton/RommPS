@@ -189,6 +189,14 @@ static void switch_player(list *l, const char *path, const char *name, const voi
     if (strlen(name) == 32 && strspn(name, "0123456789abcdefABCDEF") == 32 && !strstr(others, name) && is_dir(path)) add(l, path);
 }
 
+/* Xbox 360 players, each a folder named by its XUID with the profile and its
+ * saves in it: they go whole, so whoever plays next can't sign in as one of
+ * them. All zeros is what's installed for everyone (updates, DLC). */
+static void x360_player(list *l, const char *path, const char *name, const void *arg) {
+    (void)arg;
+    if (strlen(name) == 16 && strspn(name, "0123456789abcdefABCDEF") == 16 && strspn(name, "0") < 16 && is_dir(path)) add(l, path);
+}
+
 static void bundles(list *l, const profile_map *m) {
     char dirs[2048], *save = NULL;
     str_copy(dirs, sizeof dirs, m->bundle_dirs[0] ? m->bundle_dirs : profile_bundle_defaults(m->save_layout));
@@ -204,6 +212,13 @@ static void bundles(list *l, const profile_map *m) {
             char *user = strstr(base, "/{switch_user}");
             if (user) *user = 0;
             if (user) each(l, base, switch_player, m->others_players);
+            continue;
+        }
+        if (!strcmp(m->save_layout, "x360")) {
+            char *user = strstr(base, "/{xuid}");
+            if (user) *user = 0;
+            if (user) each(l, base, x360_player, NULL);
+            if (m->players_file[0]) add(l, m->players_file);
             continue;
         }
         bundle_base(l, m->save_layout, base);

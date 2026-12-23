@@ -64,7 +64,12 @@ static const struct { const char *file, *moves; } files[] = {
     {"eden/save/0000/458ACB00000000000000000000000000/0100/b.srm", "eden/save/0000/458ACB00000000000000000000000000"},
     {"eden/save/0000/523A6CD39F970CEC2FF527E38E369863/0100/c.bin", NULL},
     {"eden/save/0000/notes/a.bin", NULL},
-    {"trinity/content/E03/a.bin", NULL}, /* nobody knows whose: the first account's alone sync */
+    /* An Xbox 360 emulator's players, and who's signed in; not what's installed for all of them. */
+    {"trinity/content/E0005F7A522743A4/415607E1/00000001/a/s.bin", "trinity/content/E0005F7A522743A4"},
+    {"trinity/content/E0300000611806B6/FFFE07D1/00010000/E0300000611806B6/Account", "trinity/content/E0300000611806B6"},
+    {"trinity/content/0000000000000000/415607E1/00000002/dlc", NULL},
+    {"trinity/content/local-players.txt", "trinity/content/local-players.txt"},
+    {"wine/prefix/a.bin", NULL}, /* nobody knows whose: the first account's alone sync */
     {"elsewhere/Zelda.srm", "elsewhere/Zelda.srm"}, /* a game's own settings put it there */
 };
 #define FILES (sizeof files / sizeof files[0])
@@ -84,7 +89,8 @@ static const emu emus[] = {
     {"ps1", "", "saves", "states", ".mcd", ".state*", "", "", USERS_MOVE},
     {"saturn", "", "", "", "", "", "", "backup.bin", USERS_MOVE},
     {"eden", "switch", "save", "", ".srm", "", "{root}/save/0000/{switch_user}", "", USERS_MOVE},
-    {"trinity", "x360", "content", "", ".bin", "", "{root}/content", "", USERS_FIRST},
+    {"trinity", "x360", "content", "", ".bin", "", "{root}/content/{xuid}", "", USERS_MOVE},
+    {"wine", "folder", "", "", "", "", "{root}/prefix", "", USERS_FIRST},
 };
 #define EMUS (sizeof emus / sizeof emus[0])
 
@@ -109,6 +115,7 @@ int profiles_expand(const cJSON *p, profile_map **out) {
         if (!strcmp(e->root, "n64")) snprintf(m[i].n64_split_dir, sizeof m[i].n64_split_dir, "%s/saves", m[i].root);
         m[i].users = e->users;
         if (!strcmp(e->root, "eden")) str_copy(m[i].others_players, sizeof m[i].others_players, "523A6CD39F970CEC2FF527E38E369863");
+        if (!strcmp(e->root, "trinity")) in_root(m[i].players_file, sizeof m[i].players_file, m[i].root, "content/local-players.txt");
     }
     *out = m;
     return (int)EMUS;
