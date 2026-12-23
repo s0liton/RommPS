@@ -574,7 +574,7 @@ class RommPS final : public app::Concept
     {
         std::string label;
         bool enabled;
-        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions, 7 install (Circle closes the sheet)
+        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions, 7 install, 8 favorite (Circle closes the sheet)
     };
 
     std::vector<SheetAction> sheet_actions() const
@@ -616,7 +616,19 @@ class RommPS final : public app::Concept
             actions.push_back({std::string(info.bundle ? "In this folder (" : "Updates and DLC (") +
                                    std::to_string(info.addons.size()) + ")",
                                true, 5});
+        actions.push_back({sheet_favorite() ? "Remove from favorites" : "Add to favorites", true, 8});
         return actions;
+    }
+
+    // Any of its versions is one of the user's favorites.
+    bool sheet_favorite() const
+    {
+        if (app_.favorite(sheet_game_.id))
+            return true;
+        for (const rommps::Details::Version &v : app_.details(sheet_game_.id).versions)
+            if (app_.favorite(v.id))
+                return true;
+        return false;
     }
 
     // A download of the sheet's game, whichever of its versions it is.
@@ -840,6 +852,22 @@ class RommPS final : public app::Concept
                 sheet_open_ = false;
                 const int id = version_on_console();
                 view_.open(app_, rommps::SyncView::kGame, id ? id : g->id, g->name);
+            }
+            else if (a.kind == 8)
+            {
+                const bool on = !sheet_favorite();
+                feedback.play(audio::Cue::toggle);
+                if (on)
+                    app_.set_favorite(g->id, true);
+                else
+                {
+                    const std::vector<rommps::Details::Version> versions = app_.details(g->id).versions;
+                    if (app_.favorite(g->id))
+                        app_.set_favorite(g->id, false);
+                    for (const rommps::Details::Version &v : versions)
+                        if (v.id != g->id && app_.favorite(v.id))
+                            app_.set_favorite(v.id, false);
+                }
             }
             else if (a.kind == 5)
             {
@@ -1335,6 +1363,8 @@ class RommPS final : public app::Concept
     // Down then picks up from the bottom row in view, where the focus sits
     // when the pad scrolls them.
     static constexpr float kListRowH = 110.0f;
+    static constexpr float kListRows = 6.0f; // in view
+    static constexpr float kHeadH = 0.62f;   // a console's name in Downloads, in rows
 
     InputFrame touch_list(InputFrame input, int *row, tween::Spring &scroll, bool &free, int count, app::Feedback &feedback)
     {
@@ -1363,8 +1393,6 @@ class RommPS final : public app::Concept
     {
         touch::zone(list, {0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, owner, 0);
         touch::zone(list, box, nullptr, -1, touch::kButton);
-    static constexpr float kListRows = 6.0f; // in view
-    static constexpr float kHeadH = 0.62f;   // a console's name in Downloads, in rows
     }
 
     // ---------------------------------------------------------------- drawing
@@ -1994,6 +2022,11 @@ class RommPS final : public app::Concept
             {
                 list.triangle({label_x, y + 31, 16, 10}, ink, 0.0f, 3.14159f);
                 label_x += 30;
+            }
+            if (a.kind == 8)
+            {
+                rommps::draw_heart(list, label_x + 11, y + 36, 11, sheet_favorite() ? Color::rgb(0xff5c7a) : focused ? gfx::mix(L.highlight, L.on_highlight, 0.45f) : gfx::mix(L.panel, L.panel_text, 0.45f).with_alpha(1.0f));
+                label_x += 36;
             }
             ui::text(list, fonts.semibold, context_.fonts.semibold.font->fit(a.label, 26, 400), label_x, y + 46, 26, ink);
         }

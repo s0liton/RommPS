@@ -500,6 +500,12 @@ class H(BaseHTTPRequestHandler):
                 # Its games' list fails with a 500 until set back to "".
                 DB["fail_collection"], DB["collection_fails"] = self.json_body().get("id", ""), 0
                 return self.reply(200, {"ok": True})
+            if p == "/_admin/favorites" and method == "POST":  # none made yet, or a pairing from before they could be changed
+                b = self.json_body()
+                if b.get("none"):
+                    DB["collections"] = [c for c in DB["collections"] if c["id"] != 7]
+                DB["collections_read_only"] = bool(b.get("read_only"))
+                return self.reply(200, {})
             if p == "/_admin/collections_scope" and method == "POST":
                 # A token from a pairing that didn't ask for collections.read.
                 DB["no_collections"] = not self.json_body().get("granted", True)
@@ -569,6 +575,21 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, platform_public(next(x for x in DB["platforms"] if x["id"] == int(parts[2]))))
             if p.startswith("/api/collections") and DB.get("no_collections"):
                 return self.reply(403, {"detail": "Forbidden"})
+            if p == "/api/collections" and method == "POST":  # a form, as RomM takes it
+                f = {k: v[0] for k, v in parse_qs(self.body().decode()).items()}
+                if any(c["name"] == f.get("name") for c in DB["collections"]):
+                    return self.reply(500, {"detail": "Collection already exists"})
+                c = {"id": max([0] + [c["id"] for c in DB["collections"]]) + 1, "name": f.get("name", ""), "description": "", "rom_ids": [],
+                     "user_id": 1, "owner_username": "tester", "is_public": False, "is_favorite": qs("is_favorite") == "true"}
+                DB["collections"].append(c)
+                return self.reply(200, c | {"rom_count": 0})
+            if p.startswith("/api/collections/") and p.endswith("/roms") and method in ("POST", "DELETE"):
+                if DB.get("collections_read_only"):
+                    return self.reply(403, {"detail": "Forbidden"})
+                c = next(c for c in DB["collections"] if c["id"] == int(parts[2]))
+                ids = self.json_body()["rom_ids"]
+                c["rom_ids"] = [i for i in c["rom_ids"] if i not in ids] + (ids if method == "POST" else [])
+                return self.reply(200, c)
             if p == "/api/collections":
                 return self.reply(200, [c | {"rom_count": len(c["rom_ids"])} for c in DB["collections"]])
             if p == "/api/collections/smart":
@@ -806,6 +827,9 @@ class H(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
 
 
 SERVER = {}

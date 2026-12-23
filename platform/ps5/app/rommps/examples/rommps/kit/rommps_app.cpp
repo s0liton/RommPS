@@ -871,6 +871,9 @@ void App::refresh_status()
             collections_.clear();
             collections_error_.clear();
             collections_loaded_ = false;
+            favorites_.clear();
+            favorites_id_.clear();
+            refresh_favorites();
         }
         was_paired_ = ready;
     });
@@ -949,6 +952,59 @@ void App::refresh_collections()
                 collections_.push_back(std::move(coll));
         }
     });
+}
+
+Collection App::favorites_collection() const
+{
+    Collection c;
+    c.kind = "regular";
+    c.id = favorites_id_;
+    c.name = "Favorites";
+    c.rom_count = static_cast<int>(favorites_.size());
+    return c;
+}
+
+void App::refresh_favorites()
+{
+    api_.get("/api/favorites", [this](const Response &r) {
+        if (!r.ok() || favorites_out_)
+            return; // (an older payload doesn't know them)
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
+        favorites_id_ = str(j.get(), "collection");
+        favorites_.clear();
+        const cJSON *id;
+        cJSON_ArrayForEach(id, cJSON_GetObjectItemCaseSensitive(j.get(), "ids"))
+            favorites_.insert(id->valueint);
+    });
+}
+
+void App::set_favorite(int rom_id, bool on)
+{
+    if (on)
+        favorites_.insert(rom_id);
+    else
+        favorites_.erase(rom_id);
+    ++favorites_out_;
+    api_.post("/api/favorites", "{\"rom_id\":" + std::to_string(rom_id) + ",\"on\":" + (on ? "true" : "false") + "}",
+              [this, rom_id, on](const Response &r) {
+                  --favorites_out_;
+                  if (!r.ok())
+                  {
+                      if (on)
+                          favorites_.erase(rom_id);
+                      else
+                          favorites_.insert(rom_id);
+                      say(plain(r.message().c_str()));
+                      return;
+                  }
+                  // Its list and its tile, as they are now.
+                  for (auto &[key, entry] : lists_)
+                      if (entry.list && entry.list->scope.in_collection())
+                          std::fill(entry.list->pages.begin(), entry.list->pages.end(), 0);
+                  refresh_favorites();
+                  if (collections_loaded_)
+                      refresh_collections();
+              });
 }
 
 const Platform *App::platform_by_id(int id) const
@@ -1549,6 +1605,21 @@ void App::set_config(const std::string &fields, const std::function<void(Config 
     });
 }
 
+void App::set_sync_times(const std::string &id)
+{
+    const bool around = id != "manual", always = id == "auto";
+    set_config(std::string("\"sync_interval_min\":") + (always ? "15" : "0") + ",\"sync_on_game_exit\":" + (around ? "true" : "false") +
+                   ",\"sync_on_game_start\":" + (around ? "true" : "false") + ",\"sync_on_change\":" + (always ? "true" : "false"),
+               [id](Config &c) { c.set_times(id); });
+}
+
+void Config::set_times(const std::string &id)
+{
+    sync_interval_min = id == "auto" ? 15 : 0;
+    sync_on_game_exit = sync_on_game_start = id != "manual";
+    sync_on_change = id == "auto";
+}
+
 void App::refresh_update()
 {
     update_timer_ = 0;
@@ -1605,21 +1676,6 @@ void App::check_update()
 void App::install_update()
 {
     api_.post("/api/update/install", "{}", [this](const Response &r) {
-void App::set_sync_times(const std::string &id)
-{
-    const bool around = id != "manual", always = id == "auto";
-    set_config(std::string("\"sync_interval_min\":") + (always ? "15" : "0") + ",\"sync_on_game_exit\":" + (around ? "true" : "false") +
-                   ",\"sync_on_game_start\":" + (around ? "true" : "false") + ",\"sync_on_change\":" + (always ? "true" : "false"),
-               [id](Config &c) { c.set_times(id); });
-}
-
-void Config::set_times(const std::string &id)
-{
-    sync_interval_min = id == "auto" ? 15 : 0;
-    sync_on_game_exit = sync_on_game_start = id != "manual";
-    sync_on_change = id == "auto";
-}
-
         if (!r.ok())
             say("Couldn't install the update: " + r.message());
         refresh_update();

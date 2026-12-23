@@ -3204,6 +3204,16 @@ static void page_cache_put(const char *key, const cJSON *page) {
     pthread_mutex_unlock(&g_pages_lock);
 }
 
+void library_pages_forget(void) {
+    pthread_mutex_lock(&g_pages_lock);
+    for (int i = 0; i < PAGE_CACHE_SLOTS; i++) {
+        if (!g_pages[i].page || !strstr(g_pages[i].key, "collection_id=")) continue;
+        cJSON_Delete(g_pages[i].page);
+        g_pages[i].page = NULL;
+    }
+    pthread_mutex_unlock(&g_pages_lock);
+}
+
 /* A package's "app_installed", as things are now: there once the package is
  * here, true once the console has its app. */
 static void package_state(cJSON *o) {

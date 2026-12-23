@@ -46,7 +46,9 @@ void draw_cover(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Loo
 // A platform's logo from RomM, as large as fits box; nothing while it loads or
 // when RomM has none. Whether one was drawn.
 bool draw_logo(hui::gfx::DrawList &list, App &app, const std::string &slug, const hui::gfx::Rect &box, float alpha);
-// "Downloaded", or a running download's progress, on a card.
+// The heart of a favorite, r its half width.
+void draw_heart(hui::gfx::DrawList &list, float cx, float cy, float r, hui::gfx::Color color);
+// "Downloaded", or a running download's progress, on a card, and a favorite's heart.
 void draw_badge(hui::gfx::DrawList &list, const Look &look, App &app, const Game *g, const hui::gfx::Rect &rect,
                 Color accent);
 // When RomM has more than one version of the game, what sets this one apart
@@ -121,6 +123,7 @@ class LibraryPage
         std::string note; // the emulator; a collection's owner (someone else's) or description
         bool note_on = false; // the note in the accent colour (a platform an emulator plays)
         int count = 0;
+        bool favorites = false;
         std::string section; // a collection's kind or type ("Smart collections", "Genres"); "" for platforms
     };
     std::vector<Tile> tiles(App &app) const;
@@ -173,6 +176,7 @@ class LibraryPage
     // platforms: the tiles, of platforms or collections
     Browse browse_ = kByPlatform;
     int tile_ = 0;
+    bool had_favorites_ = false; // their tile was there: the focus stays on its own when it comes or goes
     // The focused tile's name scrolls when it doesn't fit: which tile, and since when.
     mutable int marquee_tile_ = -1;
     mutable double marquee_since_ = 0.0;

@@ -25,6 +25,7 @@
 #include "detect.h"
 #include "events.h"
 #include "http.h"
+#include "favorites.h"
 #include "library.h"
 #include "memcard.h"
 #include "pair.h"
@@ -1642,6 +1643,22 @@ static void route(request *r) {
         cJSON *j = library_collections(k, &refused, err, sizeof err);
         if (j) send_json(fd, 200, j);
         else send_error(fd, refused ? 403 : 502, err); /* 403: pair again */
+        return;
+    }
+    if (!strcmp(r->path, "/api/favorites") && (is_get || is_post)) {
+        long st = 0;
+        if (is_get) {
+            cJSON *j = favorites_list(&st, err, sizeof err);
+            if (j) send_json(fd, 200, j);
+            else send_error(fd, st == 403 ? 403 : 502, err); /* 403: pair again */
+            return;
+        }
+        cJSON *j = body_json(r);
+        const int id = (int)jget_num(j, "rom_id", 0), on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "on"));
+        cJSON_Delete(j);
+        if (id <= 0) send_error(fd, 400, "rom_id required");
+        else if (favorites_set(id, on, &st, err, sizeof err) != 0) send_error(fd, st == 403 ? 403 : 502, err);
+        else send_ok(fd);
         return;
     }
     if (is_get && !strcmp(r->path, "/api/roms")) {

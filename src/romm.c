@@ -294,6 +294,23 @@ int romm_list(const char *path, int offset, int limit, romm_list_cb cb, void *ct
     return seen;
 }
 
+cJSON *romm_post_form(const char *path, const char *form, long *status) {
+    char base[512], auth[300], url[1024];
+    http_resp r;
+    current_auth(base, sizeof base, auth, sizeof auth);
+    *status = 0;
+    if (!auth[0] || turned_away(base, auth)) return NULL;
+    snprintf(url, sizeof url, "%s%s", base, path);
+    cJSON *j = NULL;
+    if (http_request("POST", url, auth, "application/x-www-form-urlencoded", form, strlen(form), &r) == 0) {
+        *status = r.status;
+        j = r.body ? cJSON_Parse(r.body) : NULL;
+        if (r.status >= 400) LOGW("POST %s -> %ld", path, r.status);
+    }
+    http_resp_free(&r);
+    return j;
+}
+
 cJSON *romm_call(const char *method, const char *path, const cJSON *body, long *status) {
     return paired_call(method, path, body, NULL, status);
 }

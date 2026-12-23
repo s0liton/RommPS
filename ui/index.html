@@ -1255,11 +1255,14 @@ $("wzEmusCancel").onclick = function () { endEmuEdit(); showTab("settings"); };
 
 // Library
 function loadPlatforms() {
+  if (!state.fav) { loadFavorites().then(function () { if (state.favCount) loadPlatforms(); }); }
   $("platforms").innerHTML = '<p class="muted">Loading</p>';
   api("GET", "/api/platforms").then(function (list) {
     list.sort(function (a, b) { return (b.profile ? 1 : 0) - (a.profile ? 1 : 0) || a.name.localeCompare(b.name); });
     state.platforms = list;
-    $("platforms").innerHTML = list.map(function (p) {
+    var fav = state.favId && state.favCount ? '<button class="plat" data-favorites><div class="logo"><span class="heart on">\u2665</span></div><span class="n">Favorites</span><small>' +
+      state.favCount + (state.favCount == 1 ? " game" : " games") + "</small></button>" : "";
+    $("platforms").innerHTML = fav + list.map(function (p) {
       // RomM's own platform icons: an .svg where it has one, else the .ico
       // (DOS, Vita, Master System...); v= refreshes copies cached before they were sized.
       var at = function (slug, ext) { return "/cover?v=2&p=" + encodeURIComponent("/assets/platforms/" + slug.toLowerCase() + ext); };
@@ -1318,6 +1321,7 @@ function scopeQuery(s) {
 }
 $("platforms").onclick = function (ev) {
   var b = ev.target.closest(".plat"); if (!b) return;
+  if (b.hasAttribute("data-favorites")) { openScope({ collection_kind: "regular", collection_id: state.favId }, "Favorites", "Your favorites on RomM.", false); return; }
   var p = state.platforms.filter(function (x) { return x.id == b.dataset.id; })[0];
   openScope({ platform_id: p.id }, p.name,
     p.profile ? pill(p.profile) + "<code>" + esc(p.rom_dir) + "</code>" : '<span class="warn">No emulator is set up for this platform. Add one in Settings.</span>',
@@ -1351,6 +1355,17 @@ function jobSaves(d) {
 }
 // The platform a game is on, for its emulator (a collection mixes platforms).
 function platformOf(g) { return (state.platforms || []).filter(function (p) { return p.id === g.platform_id; })[0] || {}; }
+// The heart: RomM keeps the favorites as a collection of its own.
+function heart(g) {
+  var on = state.fav && state.fav[g.id];
+  return '<button class="icon heart' + (on ? " on" : "") + '" data-fav="' + g.id + '" title="' + (on ? "Remove from favorites" : "Add to favorites") + '" aria-label="' + (on ? "Remove from favorites" : "Add to favorites") + '" aria-pressed="' + !!on + '">' + (on ? "\u2665" : "\u2661") + "</button>";
+}
+function loadFavorites() {
+  return api("GET", "/api/favorites").then(function (f) {
+    state.fav = {}; f.ids.forEach(function (id) { state.fav[id] = 1; });
+    state.favId = f.collection; state.favCount = f.ids.length;
+  }).catch(function () { state.fav = {}; state.favId = ""; });
+}
 function romButton(g) {
   if (!platformOf(g).profile) return "";
   var j = romJob(g);
@@ -1401,7 +1416,7 @@ function renderRoms() {
     $("roms").innerHTML = '<table class="romtable"><thead><tr><th></th><th>Name</th><th>File</th><th>Size</th><th></th><th></th></tr></thead><tbody>' +
       items.map(function (g) {
         return '<tr data-rom="' + g.id + '"><td>' + (g.cover ? '<img alt="" loading="lazy" src="' + coverUrl(g) + '" onerror="this.style.visibility=\'hidden\'">' : "") + "</td>" +
-          "<td>" + esc(g.name) + (g.version ? '<div class="muted">' + esc(versionText(g)) + "</div>" : "") + (romPlatform(g) ? '<div class="muted">' + esc(romPlatform(g)) + "</div>" : "") + '</td><td class="muted">' + esc(g.fs_name) + "</td><td>" + fmtSize(g.size) + "</td><td>" + romStatus(g) + "</td><td>" + romButton(g) + "</td></tr>";
+          "<td>" + esc(g.name) + (g.version ? '<div class="muted">' + esc(versionText(g)) + "</div>" : "") + (romPlatform(g) ? '<div class="muted">' + esc(romPlatform(g)) + "</div>" : "") + '</td><td class="muted">' + esc(g.fs_name) + "</td><td>" + fmtSize(g.size) + "</td><td>" + romStatus(g) + "</td><td>" + heart(g) + " " + romButton(g) + "</td></tr>";
       }).join("") + "</tbody></table>";
     return;
   }
@@ -1409,7 +1424,7 @@ function renderRoms() {
     var cover = g.cover ? 'style="background-image:url(\'' + coverUrl(g) + '\')"' : "";
     var j = romJob(g);
     var badge = j ? '<span class="badge dl">' + jobLabel(j) + "</span>" : g.installed ? '<span class="badge">Downloaded</span>' : "";
-    return '<div class="rom" data-rom="' + g.id + '"><div class="cover" ' + cover + ">" + badge + '</div><div class="t">' + esc(g.name) + '</div><div class="s">' + (romPlatform(g) ? esc(romPlatform(g)) + " · " : "") + (g.version ? esc(g.version) + " · " : "") + fmtSize(g.size) + "</div>" + (g.installed && !romJob(g) ? '<div class="btns">' + romButton(g) + "</div>" : romButton(g)) + "</div>";
+    return '<div class="rom" data-rom="' + g.id + '"><div class="cover" ' + cover + ">" + badge + heart(g) + '</div><div class="t">' + esc(g.name) + '</div><div class="s">' + (romPlatform(g) ? esc(romPlatform(g)) + " · " : "") + (g.version ? esc(g.version) + " · " : "") + fmtSize(g.size) + "</div>" + (g.installed && !romJob(g) ? '<div class="btns">' + romButton(g) + "</div>" : romButton(g)) + "</div>";
   }).join("") + "</div>";
 }
 // The list is a window of games starting at state.start; the A-Z ribbon either
@@ -1472,6 +1487,11 @@ $("roms").onclick = function (ev) {
     if (/archived/i.test(e.message)) notice("Can't download", e.message); else toast(e.message, 1);
   });
   if (b.dataset.archived) notice("Can't download", ARCHIVED);
+  if (b.dataset.fav) {
+    var id = +b.dataset.fav, on = !state.fav[id];
+    b.disabled = true;
+    api("POST", "/api/favorites", { rom_id: id, on: on }).then(loadFavorites).then(function () { renderRoms(); $("platforms").innerHTML = ""; }).catch(function (e) { b.disabled = false; toast(e.message, 1); });
+  }
   if (b.dataset.hist) showHistory(+b.dataset.hist);
   if (b.dataset.del && confirm("Remove this game from the " + HERE + "? Its saves are kept.")) api("POST", "/api/delete", { rom_id: +b.dataset.del }).then(function () { toast("Removed"); loadRoms(); }).catch(function (e) { toast(e.message, 1); });
 };
@@ -1593,6 +1613,16 @@ function loadDownloads() {
 }
 
 // The games on this console (/api/installed).
+// This console's games by console, each by name.
+function byConsole(list) {
+  var names = {}, groups = {};
+  (state.platforms || []).forEach(function (p) { names[p.id] = p.name; });
+  list.forEach(function (g) { var n = names[g.platform_id] || "Other"; (groups[n] = groups[n] || []).push(g); });
+  return Object.keys(groups).sort().map(function (n) {
+    var games = groups[n].sort(function (a, b) { return a.name.localeCompare(b.name); });
+    return "<h3>" + esc(n) + ' <span class="muted">' + games.length + "</span></h3>" + games.map(installedRow).join("");
+  }).join("");
+}
 function installedRow(g) {
   var cover = g.cover ? '<img class="instCover" alt="" loading="lazy" src="' + coverUrl(g) + '" onerror="this.style.visibility=\'hidden\'">' : "";
   return '<div class="dl-item installed-item"><div class="row">' + cover +
@@ -1611,16 +1641,6 @@ function loadInstalled() {
   }).then(function (list) {
     state.installed = list;
     $("instCount").textContent = list.length ? (list.length + (list.length === 1 ? " game" : " games")) : "";
-// This console's games by console, each by name.
-function byConsole(list) {
-  var names = {}, groups = {};
-  (state.platforms || []).forEach(function (p) { names[p.id] = p.name; });
-  list.forEach(function (g) { var n = names[g.platform_id] || "Other"; (groups[n] = groups[n] || []).push(g); });
-  return Object.keys(groups).sort().map(function (n) {
-    var games = groups[n].sort(function (a, b) { return a.name.localeCompare(b.name); });
-    return "<h3>" + esc(n) + ' <span class="muted">' + games.length + "</span></h3>" + games.map(installedRow).join("");
-  }).join("");
-}
     $("instList").innerHTML = byConsole(list) ||
       '<p class="muted">Nothing on this ' + esc(HERE) + " yet. Games you download from your library land here.</p>";
   }).catch(function (e) { $("instList").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
@@ -1646,6 +1666,7 @@ function loadSettings() {
     $("pathsTable").classList.toggle("noSaves", !$("saveSync").checked);
     $("devname").value = c.device_name; $("interval").value = c.sync_interval_min;
     $("onchange").checked = c.sync_on_change; $("onexit").checked = c.sync_on_game_exit; $("onstart").checked = c.sync_on_game_start;
+    timesShow("times", timesOf(c));
     $("states").value = c.states; $("serverVersions").value = c.server_versions; $("notify").checked = c.notify; $("tls").checked = c.tls_verify;
     $("policy").value = c.conflict_policy; $("slot").value = c.slot; $("concurrency").value = c.download_concurrency; $("backups").value = c.keep_backups;
     $("profiles").value = JSON.stringify(c.profiles, null, 2);
@@ -1666,7 +1687,6 @@ function loadSettings() {
         : m.save_layout ? pill(layouts[m.save_layout] || m.save_layout, "ok") + "<br><small class=muted>synced as one " + (m.save_layout === "ps2" ? "card" : "zip") + " per game</small>"
         : "<code>" + esc(m.save_dir) + "</code>";
       return "<tr><td>" + esc(m.platforms.split(",")[0]) + "<br><small class=muted>" + esc(m.emulator) + "</small></td><td><code>" + esc(m.rom_dir) + "</code></td><td class=syncCol>" + saves +
-    timesShow("times", timesOf(c));
         "</td><td class=syncCol>" + (m.state_dir ? "<code>" + esc(m.state_dir) + "</code>" : "") + "</td><td><code>" + esc(m.bios_dir) + "</code></td></tr>";
     }).join("");
     var ps2 = list.filter(function (m) { return m.save_layout === "ps2"; })[0] || list.filter(function (m) { return m.emulator === "pcsx2"; })[0];
@@ -1741,12 +1761,14 @@ function saveCfg() {
     notify: $("notify").checked, tls_verify: $("tls").checked, conflict_policy: $("policy").value, slot: $("slot").value,
     keep_backups: +$("backups").value, download_concurrency: +$("concurrency").value, save_sync: $("saveSync").checked
   };
+  timesInto(form, $("times").value);
   // Only what was changed here: RommPS may have changed the rest since this page loaded.
   var changed = {}, any = false, was = state.cfg || {};
   Object.keys(form).forEach(function (k) { if (form[k] !== was[k]) { changed[k] = form[k]; any = true; } });
   if (!any) { toast("Nothing changed"); return; }
   api("POST", "/api/config", changed).then(function () { toast("Saved"); loadSettings(); }).catch(function (e) { toast(e.message, 1); });
-};
+}
+each("[data-savecfg]", function (b) { b.onclick = saveCfg; });
 $("saveProfiles").onclick = function () {
   var p; try { p = JSON.parse($("profiles").value); } catch (e) { toast("Invalid JSON: " + e.message, 1); return; }
   if (!Array.isArray(p)) { toast("Profiles must be a list", 1); return; }
@@ -1754,15 +1776,13 @@ $("saveProfiles").onclick = function () {
 };
 $("resetProfiles").onclick = function () {
   if (confirm("Replace your profiles with the defaults?")) api("POST", "/api/config", { reset_profiles: true }).then(function () { toast("Reset"); $("platforms").innerHTML = ""; loadSettings(); });
-}
-each("[data-savecfg]", function (b) { b.onclick = saveCfg; });
+};
 
 // Updates
 function updBusy(u) { return ["checking", "downloading", "waiting", "installing", "restarting"].indexOf(u.state) >= 0; }
 function renderUpdate(u) {
   state.update = u;
   var busy = updBusy(u), h = "<p>This is version <b>" + esc(u.current) + "</b>." + (u.checked_at ? ' <small class="muted">Checked ' + ago(u.checked_at) + "</small>" : "") + "</p>";
-  timesInto(form, $("times").value);
   $("updCheck").disabled = busy;
   if (u.pending) h += '<p class="ok">Version ' + esc(u.pending) + " is installed and starts with the next jailbreak.</p>";
   if (u.state === "checking") h += '<p class="muted">Checking GitHub</p>';
@@ -1814,7 +1834,13 @@ $("moveOpen").onclick = function () {
   if (open) $("moveSrv").value = state.status.server_url || "";
 };
 $("moveCancel").onclick = function () { $("moveBox").style.display = "none"; };
+function pairWith(url) {
+  $("moveErr").textContent = "";
+  api("POST", "/api/pair/start", { server_url: url }).then(function () { state.pairAgain = true; poll(); }).catch(function (e) { $("moveErr").textContent = e.message; });
+}
 $("moveGo").onclick = function () {
+  var url = $("moveSrv").value;
+  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
   $("moveErr").textContent = ""; $("moveGo").disabled = true;
   api("POST", "/api/server/move", { server_url: url, tls_verify: $("tls").checked }).then(function () {
     $("moveBox").style.display = "none"; toast("Server address updated"); poll(); loadSettings();
@@ -1824,6 +1850,7 @@ $("moveGo").onclick = function () {
       return api("POST", "/api/config", { tls_verify: $("tls").checked }).then(function () { pairWith(url); });
   }).then(function () { $("moveGo").disabled = false; });
 };
+$("again").onclick = function () { pairWith(state.status.server_url); };
 $("forget").onclick = function () { if (confirm("Unpair from this RomM server? Files on the " + HERE + " are kept.")) api("POST", "/api/pair/forget").then(function () { poll(); showTab("pair"); }); };
 
 // Collapsible settings cards, collapsed until opened. The choice sticks per browser.
@@ -1837,20 +1864,13 @@ each("[data-collapse]", function (card) {
   var open = false; try { open = !!localStorage.getItem(key); } catch (e) {}
   set(open);
   btn.onclick = function () { set(card.classList.contains("collapsed")); };
-function pairWith(url) {
-  $("moveErr").textContent = "";
-  api("POST", "/api/pair/start", { server_url: url }).then(function () { state.pairAgain = true; poll(); }).catch(function (e) { $("moveErr").textContent = e.message; });
-}
 });
-  var url = $("moveSrv").value;
-  if (state.status.busy) { toast("Syncing or downloading right now. Try again when it's done.", 1); return; }
 
 function loadLog() { api("GET", "/api/log").then(function (t) { var pre = $("logText"); pre.textContent = t; pre.scrollTop = pre.scrollHeight; }); }
 $("refreshLog").onclick = loadLog;
 $("diagBtn").onclick = function () { location.href = "/api/diagnostics"; };
 
 // Controller and arrow-key navigation
-$("again").onclick = function () { pairWith(state.status.server_url); };
 function focusables() {
   return Array.prototype.filter.call(document.querySelectorAll("button, input, select, textarea, summary"), function (el) { return el.offsetParent !== null && !el.disabled; });
 }

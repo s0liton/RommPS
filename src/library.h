@@ -5,6 +5,7 @@
 #include "cJSON.h"
 
 void library_init(void);
+void library_pages_forget(void); /* the collections' games changed: their pages are fetched again */
 void library_wake(void); /* re-check the queue, e.g. after the concurrency setting changed */
 
 cJSON *library_platforms(char *err, int en);

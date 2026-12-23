@@ -367,6 +367,14 @@ class App
     }
     // Asks for them again: they change in RomM. Nothing while asking already.
     void refresh_collections();
+    // The user's favorites on RomM. A game's versions are games of their own there.
+    bool favorite(int rom_id) const { return favorites_.count(rom_id) > 0; }
+    std::size_t favorites() const { return favorites_.size(); }
+    // Their games, as a list's scope. Nothing to open while there are none.
+    Collection favorites_collection() const;
+    void refresh_favorites();
+    // Shown at once, and put back if RomM says no.
+    void set_favorite(int rom_id, bool on);
     const std::vector<Download> &queue() const { return queue_; }
     const Download *download_for(int rom_id) const;
     // One disc's download (0: the whole game's), the newest.
@@ -446,6 +454,7 @@ class App
     // Changes settings: fields is a JSON object's members ("\"notify\":true").
     // The copy here changes at once; a refusal puts the payload's back.
     void set_config(const std::string &fields, const std::function<void(Config &)> &apply);
+    void set_sync_times(const std::string &id);
 
     const Update &update() const { return update_; }
     void refresh_update();
@@ -454,7 +463,6 @@ class App
 
     // Pairing: asks RomM for a code to approve (status().pairing follows it).
     void pair_start(const std::string &server_url, bool tls_verify);
-    void set_sync_times(const std::string &id);
     // Gives up a pairing RomM hasn't approved yet; the one in place stays.
     // Links another account's RomM user; the code to approve is in the status after.
     void pair_start_for(const std::string &account, const std::string &name, Api::Callback done);
@@ -525,6 +533,9 @@ class App
     bool collections_loaded_ = false;
     bool collections_need_pair_ = false;
     bool collections_busy_ = false;
+    std::unordered_set<int> favorites_;
+    std::string favorites_id_; // the collection RomM keeps them in
+    int favorites_out_ = 0;    // changes on their way: a list read before them is old
     std::vector<Download> queue_;
     std::vector<Game> installed_;
     std::unordered_set<int> on_console_; // installed_'s ids

@@ -21,6 +21,7 @@ jobs:
       - run: tests/psgames_e2e.sh
       - run: tests/link_e2e.sh
       - run: tests/neogeo_e2e.sh
+      - run: tests/favorites_e2e.sh
       - run: tests/users_e2e.sh
       - run: tests/users_ask_e2e.sh
       - run: tests/users_setup_e2e.sh
