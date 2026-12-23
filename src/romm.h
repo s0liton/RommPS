@@ -92,7 +92,8 @@ void romm_check_back(void);
 int romm_heartbeat(const char *base, char *version, int vn);
 
 /* Device pairing: the user approves a code in RomM. */
-int romm_device_init(const char *base, romm_device_flow *flow);
+/* identifier: the client_device_identifier of who is pairing. */
+int romm_device_init(const char *base, const char *identifier, romm_device_flow *flow);
 romm_poll romm_device_poll(const char *base, const char *device_code, char *token, int tn,
                            char *device_id, int dn);
 /* Pairing with a code from RomM's Client API Tokens page. */

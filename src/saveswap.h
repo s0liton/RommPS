@@ -33,6 +33,9 @@ void saveswap_here(char *out, size_t n);
 /* Says so, where nothing has moved yet. 0, or -1 when it couldn't be written. */
 int saveswap_set_here(const char *account);
 
+/* account has that file or folder put away. */
+int saveswap_has(const char *account, const char *path);
+
 /* Tests: called before each step that touches the disk; non-zero makes that
  * step fail. */
 extern int (*saveswap_test_step)(void);

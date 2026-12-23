@@ -57,6 +57,9 @@ typedef struct {
     int multi_user;         /* each account's saves apart (users.h) */
     char same_accounts[256]; /* other accounts of the first one's owner, comma-separated: they share its saves */
     cJSON *users; /* NULL or an array */
+    /* Which of an emulator's own players is whose, as the setup was told:
+     * {"<profile id>": {"<account>": "<player>"}}. NULL or an object. */
+    cJSON *players;
 } config_t;
 
 extern config_t g_cfg;
@@ -89,6 +92,11 @@ void config_bind_account(const char *account, const char *name);
 int config_switch_account(const char *account, const char *name);
 /* Another account here is paired as this RomM user: 1, and its name. */
 int config_user_taken(const char *user_id, char *name, size_t n);
+/* Another account's record in users, made (with a device identifier of its
+ * own) when there's none. Not for the active one. NULL when out of memory. */
+cJSON *config_parked(const char *account, const char *name);
+/* The player account picked in that emulator, "" for none. */
+const char *config_player(const char *profile_id, const char *account);
 /* The name an account had when it last played; as it was when not known. */
 void config_account_name(const char *account, char *out, size_t n);
 /* Whether anyone but the active user has a pairing here. */

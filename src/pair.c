@@ -22,6 +22,7 @@ static char g_message[256];
 static char g_server[512];
 static romm_device_flow g_flow;
 static int g_generation; /* stops older poll threads */
+static int g_other; /* it's for an account that isn't the one playing */
 static char g_account[24]; /* whose pairing it is, when each account has its own */
 
 static void set_status(const char *st, const char *msg) {
@@ -80,9 +81,35 @@ static void pairing_account(char *out, size_t n) {
     config_unlock();
 }
 
+/* For an account that isn't playing: kept with it until it is. */
+static int finish_other(const char *token, const char *device_id, const char *account, const char *user_id, const char *username) {
+    int rc = -1;
+    config_lock();
+    /* It plays now: its pairing isn't in users any more. */
+    cJSON *u = strcmp(account, g_cfg.account) != 0 ? config_parked(account, "") : NULL;
+    if (u) {
+        jset_str(u, "token", token);
+        jset_str(u, "device_id", device_id);
+        jset_str(u, "username", username);
+        jset_str(u, "user_id", user_id);
+        jset_str(u, "romm_device_name", "");
+        rc = config_save();
+    }
+    config_unlock();
+    if (rc) {
+        set_status("error", u ? "Couldn't save the settings. Try again." : "That account signed in meanwhile. Start again.");
+        return -1;
+    }
+    char msg[160];
+    snprintf(msg, sizeof msg, "Paired as %s", username);
+    LOGI("another account (%s) paired as RomM user %s", account, user_id);
+    set_status("ok", msg);
+    return 0;
+}
+
 /* account: who asked for it. Someone else signed in meanwhile keeps their own
  * pairing. Bound only since (multiple user support turned on): still the same person. */
-static int finish_pairing(const char *base, const char *token, const char *device_id, const char *account) {
+static int finish_pairing(const char *base, const char *token, const char *device_id, const char *account, int for_other) {
     char was_user[sizeof g_cfg.user_id], auth[300], id[sizeof g_cfg.user_id], other[64] = "";
     /* Who it is comes first: two accounts as one RomM user would mix their saves there. */
     long st = 0;
@@ -90,7 +117,12 @@ static int finish_pairing(const char *base, const char *token, const char *devic
     cJSON *me = romm_call_raw(base, auth, "GET", "/api/users/me", NULL, &st);
     romm_user_id(st == 200 ? me : NULL, "id", id, sizeof id);
     config_lock();
-    const int several = g_cfg.multi_user, taken = config_user_taken(id, other, sizeof other);
+    const int several = g_cfg.multi_user;
+    int taken = config_user_taken(id, other, sizeof other);
+    if (for_other && !taken && id[0] && g_cfg.token[0] && !strcmp(id, g_cfg.user_id)) {
+        taken = 1;
+        str_copy(other, sizeof other, g_cfg.account_name);
+    }
     config_unlock();
     if (several && (taken || !id[0])) {
         char why[200];
@@ -100,6 +132,11 @@ static int finish_pairing(const char *base, const char *token, const char *devic
         set_status("error", why);
         cJSON_Delete(me);
         return -1;
+    }
+    if (for_other) {
+        const int rc = finish_other(token, device_id, account, id, jget_str(me, "username", ""));
+        cJSON_Delete(me);
+        return rc;
     }
     config_lock();
     if (account[0] && strcmp(account, g_cfg.account) != 0) {
@@ -147,6 +184,7 @@ static void *poll_thread(void *arg) {
     str_copy(base, sizeof base, g_server);
     str_copy(code, sizeof code, g_flow.device_code);
     int interval = g_flow.interval, left = g_flow.expires_in;
+    const int for_other = g_other;
     pthread_mutex_unlock(&g_lock);
 
     while (left > 0) {
@@ -158,7 +196,7 @@ static void *poll_thread(void *arg) {
         if (gen != g_generation) return NULL;
         switch (r) {
         case POLL_OK:
-            finish_pairing(base, token, device_id, account);
+            finish_pairing(base, token, device_id, account, for_other);
             return NULL;
         case POLL_PENDING: break;
         case POLL_SLOW_DOWN: interval += 5; break;
@@ -197,19 +235,19 @@ static int others_elsewhere(const char *base, char *err, int en) {
     return no;
 }
 
-int pair_start(const char *server_url, char *err, int en) {
-    char base[512], account[24];
-    pairing_account(account, sizeof account);
+static int start(const char *server_url, const char *account, int for_other, const char *identifier, char *err, int en) {
+    char base[512];
     if (resolve_server(server_url, base, sizeof base, err, en) != 0) return -1;
     if (others_elsewhere(base, err, en)) return -1;
     romm_device_flow flow;
-    if (romm_device_init(base, &flow) != 0) {
+    if (romm_device_init(base, identifier, &flow) != 0) {
         snprintf(err, (size_t)en, "server refused the pairing request");
         return -1;
     }
     pthread_mutex_lock(&g_lock);
     g_flow = flow;
     str_copy(g_account, sizeof g_account, account);
+    g_other = for_other;
     str_copy(g_server, sizeof g_server, base);
     str_copy(g_status, sizeof g_status, "pending");
     snprintf(g_message, sizeof g_message, "Approve code %s in RomM", flow.user_code);
@@ -217,6 +255,37 @@ int pair_start(const char *server_url, char *err, int en) {
     pthread_mutex_unlock(&g_lock);
     thread_start(poll_thread, (void *)(long)gen);
     return 0;
+}
+
+int pair_start(const char *server_url, char *err, int en) {
+    char account[24], identifier[sizeof g_cfg.client_device_identifier];
+    pairing_account(account, sizeof account);
+    config_lock();
+    str_copy(identifier, sizeof identifier, g_cfg.client_device_identifier);
+    config_unlock();
+    return start(server_url, account, 0, identifier, err, en);
+}
+
+int pair_start_for(const char *account, const char *name, char *err, int en) {
+    char server[sizeof g_cfg.server_url], identifier[sizeof g_cfg.client_device_identifier] = "";
+    config_lock();
+    const int mine = !strcmp(account, g_cfg.account), on = g_cfg.multi_user;
+    str_copy(server, sizeof server, g_cfg.server_url);
+    cJSON *u = on && !mine ? config_parked(account, name) : NULL;
+    const int linked = u && jget_str(u, "token", "")[0];
+    if (u) str_copy(identifier, sizeof identifier, jget_str(u, "client_device_identifier", ""));
+    config_unlock();
+    if (mine) return pair_start(server, err, en);
+    if (!on || !identifier[0] || !server[0]) {
+        snprintf(err, (size_t)en, "Turn on multiple user support first");
+        return -1;
+    }
+    /* Its records are another device's: only while it plays do both change together. */
+    if (linked) {
+        snprintf(err, (size_t)en, "%s is linked already. Sign in as them to change it", name[0] ? name : "That account");
+        return -1;
+    }
+    return start(server, account, 1, identifier, err, en);
 }
 
 int pair_with_code(const char *server_url, const char *code, char *err, int en) {
@@ -233,7 +302,7 @@ int pair_with_code(const char *server_url, const char *code, char *err, int en) 
         return -1;
     }
     g_generation++;
-    if (finish_pairing(base, token, device_id, account)) {
+    if (finish_pairing(base, token, device_id, account, 0)) {
         pthread_mutex_lock(&g_lock);
         snprintf(err, (size_t)en, "%s", g_message);
         pthread_mutex_unlock(&g_lock);
@@ -359,6 +428,7 @@ cJSON *pair_status(void) {
     pthread_mutex_lock(&g_lock);
     cJSON_AddStringToObject(j, "status", g_status);
     cJSON_AddStringToObject(j, "message", g_message);
+    cJSON_AddStringToObject(j, "account", g_other ? g_account : ""); /* "" for whoever plays */
     if (!strcmp(g_status, "pending")) {
         cJSON_AddStringToObject(j, "user_code", g_flow.user_code);
         cJSON_AddStringToObject(j, "verification_url", g_flow.verification_url);

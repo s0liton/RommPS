@@ -20,6 +20,15 @@ int users_enable(int on, char *err, int en);
 int users_answer(const char *account, int me, const char *owner, char *err, int en);
 /* A first pairing, just made: it's the account's in front. */
 void users_paired(void);
+/* The setup: every account here with its RomM user, and every emulator here
+ * with players of its own:
+ * {"accounts": [{"id", "name", "romm", "playing", "first", "same"}],
+ *  "emulators": [{"id", "name", "players": [{"id", "name", "account"}]}]}. */
+cJSON *users_people(void);
+/* What the setup found out, checked again here: {"owner": "<account>",
+ * "same": ["<account>"], "players": {"<emulator>": {"<account>": "<player>"}}}.
+ * Turns it on. All of it, or nothing and -1 with why not in err. */
+int users_setup(const cJSON *j, char *err, int en);
 /* The saves in place are about to change hands. */
 int users_changing(void);
 /* Someone else's saves and pairing are still in place: 1, and why in err. */

@@ -238,6 +238,11 @@ void saveswap_here(char *out, size_t n) {
     free(t);
 }
 
+int saveswap_has(const char *account, const char *path) {
+    char a[PATH_MAX_LEN];
+    return !away_path(a, sizeof a, account, path) && there(a);
+}
+
 int saveswap_set_here(const char *account) {
     char p[PATH_MAX_LEN];
     users_path(p, sizeof p, "here");

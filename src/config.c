@@ -150,6 +150,36 @@ int config_user_taken(const char *user_id, char *name, size_t n) {
     return 0;
 }
 
+cJSON *config_parked(const char *account, const char *name) {
+    cJSON *u;
+    if (!account[0] || !strcmp(account, g_cfg.account)) return NULL;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) return u;
+    }
+    if (!g_cfg.users) g_cfg.users = cJSON_CreateArray();
+    char uuid[sizeof g_cfg.client_device_identifier];
+    random_uuid(uuid);
+    u = cJSON_CreateObject();
+    for (size_t i = 0; u && i < USER_KEYS; i++) {
+        const char *k = user_keys[i].key;
+        const char *v = !strcmp(k, "account") ? account : !strcmp(k, "account_name") ? name : !strcmp(k, "client_device_identifier") ? uuid : "";
+        if (cJSON_AddStringToObject(u, k, v)) continue;
+        cJSON_Delete(u);
+        u = NULL;
+    }
+    if (u && !cJSON_AddItemToArray(g_cfg.users, u)) {
+        cJSON_Delete(u);
+        u = NULL;
+    }
+    return u;
+}
+
+const char *config_player(const char *profile_id, const char *account) {
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(g_cfg.players, profile_id), account);
+    return cJSON_IsString(p) ? p->valuestring : "";
+}
+
 void config_account_name(const char *account, char *out, size_t n) {
     const cJSON *u;
     if (!strcmp(account, g_cfg.account)) str_copy(out, n, g_cfg.account_name);
@@ -256,6 +286,8 @@ int config_load(void) {
             get_str(j, "same_accounts", g_cfg.same_accounts, sizeof g_cfg.same_accounts);
             const cJSON *users = cJSON_GetObjectItemCaseSensitive(j, "users");
             if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
+            const cJSON *players = cJSON_GetObjectItemCaseSensitive(j, "players");
+            if (cJSON_IsObject(players)) g_cfg.players = cJSON_Duplicate(players, 1);
             /* Installs paired before the wizard existed are already set up. */
             const cJSON *sc = cJSON_GetObjectItemCaseSensitive(j, "setup_complete");
             g_cfg.setup_complete = sc ? cJSON_IsTrue(sc) : (g_cfg.token[0] && g_cfg.device_id[0]);
@@ -295,6 +327,7 @@ cJSON *config_to_json(int include_secrets) {
         cJSON_AddStringToObject(j, "account_name", g_cfg.account_name);
         cJSON_AddStringToObject(j, "first_account", g_cfg.first_account);
         cJSON_AddBoolToObject(j, "multi_user", g_cfg.multi_user);
+        if (g_cfg.players) cJSON_AddItemToObject(j, "players", cJSON_Duplicate(g_cfg.players, 1));
         if (g_cfg.same_accounts[0]) cJSON_AddStringToObject(j, "same_accounts", g_cfg.same_accounts);
     }
     if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));

@@ -1198,6 +1198,26 @@ static void route(request *r) {
         else send_ok(fd);
         return;
     }
+    if (is_get && !strcmp(r->path, "/api/users/people")) {
+        send_json(fd, 200, users_people());
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/users/setup")) { /* users_setup() */
+        cJSON *j = body_json(r);
+        const int rc = users_setup(j, err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
+        else send_ok(fd);
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/users/pair")) { /* {"account": "<id>", "name"} */
+        cJSON *j = body_json(r);
+        const int rc = pair_start_for(jget_str(j, "account", ""), jget_str(j, "name", ""), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
+        else send_json(fd, 200, pair_status());
+        return;
+    }
     /* The pairing in place is still someone else's. */
     if (is_post && (!strcmp(r->path, "/api/pair/start") || !strcmp(r->path, "/api/pair/code") ||
                     !strcmp(r->path, "/api/pair/forget") || !strcmp(r->path, "/api/server/move")) &&

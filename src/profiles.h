@@ -307,6 +307,14 @@ typedef struct {
 
 enum { USERS_MOVE, USERS_OWN, USERS_FIRST };
 
+/* The players an emulator with its own has: [{"id", "name", "dir"}], a name only
+ * where one can be read. NULL when it has none of its own. */
+cJSON *profile_players(const profile_map *m);
+/* Has a Switch emulator open as this account's player, not as whoever played
+ * last. Only while it's closed. 1: changed, the file as it was kept beside it
+ * the first time; 0: nothing to change; -1: it couldn't be. */
+int profile_pick_player(const profile_map *m);
+
 /* Where a save layout's folders are when "bundle_dirs" doesn't say, as
  * templates ({save_path}, {save_root}, {bios}, {root}); "" for none. */
 const char *profile_bundle_defaults(const char *layout);

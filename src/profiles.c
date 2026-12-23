@@ -777,9 +777,31 @@ static int same_owner(const char *decimal) {
     return !strcmp(g_cfg.account, g_cfg.first_account) && ext_in_list(id, g_cfg.same_accounts);
 }
 
+/* The players the setup matched: this account's own (mine), and the others',
+ * added to others_players. */
+static void picked_players(profile_map *m, char *mine, size_t n) {
+    const cJSON *u;
+    if (!g_cfg.multi_user) return;
+    const char *own = config_player(m->profile_id, g_cfg.account);
+    if (own[0]) str_copy(mine, n, own);
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
+        const size_t at = strlen(m->others_players);
+        if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, g_cfg.account) != 0 && strcmp(u->valuestring, mine) != 0)
+            snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+    }
+}
+/* The setup says whose that player is, whatever the emulator does. */
+static int player_picked(const profile_map *m, const char *player) {
+    const cJSON *u;
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id))
+        if (cJSON_IsString(u) && !strcmp(u->valuestring, player)) return 1;
+    return 0;
+}
+
 static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
-    char path[PATH_MAX_LEN];
+    char path[PATH_MAX_LEN], picked[sizeof m->switch_user] = "";
     str_copy(m->switch_user, sizeof m->switch_user, jstr(p, e, "switch_user", ""));
+    picked_players(m, picked, sizeof picked);
     str_template(path, sizeof path, jstr(p, e, "switch_users", ""), vars);
     const int dat = str_ieq(path_ext(path), ".dat");
     if (!m->switch_user[0] && dat) {
@@ -803,12 +825,14 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
                 const cJSON *mine;
                 snprintf(key, sizeof key, "%lu", strtoul(g_cfg.account, NULL, 16));
                 mine = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(list, "users"), key);
-                if (cJSON_IsString(mine)) str_copy(m->switch_user, sizeof m->switch_user, mine->valuestring);
+                if (cJSON_IsString(mine) && !player_picked(m, mine->valuestring)) str_copy(m->switch_user, sizeof m->switch_user, mine->valuestring);
+                if (picked[0]) str_copy(m->switch_user, sizeof m->switch_user, picked);
                 m->own_player = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(list, "users"));
                 str_copy(m->players_file, sizeof m->players_file, path);
                 cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(list, "users")) {
                     const size_t at = strlen(m->others_players);
-                    if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, key) != 0 && strcmp(u->valuestring, m->switch_user) != 0 && !same_owner(u->string))
+                    if (cJSON_IsString(u) && u->valuestring[0] && strcmp(u->string, key) != 0 && strcmp(u->valuestring, m->switch_user) != 0 &&
+                        !same_owner(u->string) && !player_picked(m, u->valuestring))
                         snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
                 }
             }
@@ -817,6 +841,8 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
              * account played last: another player's saves never sync. */
             if (!m->switch_user[0] && (!m->own_player || !strcmp(g_cfg.account, g_cfg.first_account)))
                 str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
+            /* The first player can be somebody else's. */
+            if (m->switch_user[0] && strstr(m->others_players, m->switch_user)) m->switch_user[0] = 0;
         }
         cJSON_Delete(cfg);
     }
@@ -917,6 +943,9 @@ static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const 
     /* The player named is the first account's; another's is the one signed in. */
     const int first = !g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account);
     const char *named = first ? jstr(p, e, "x360_user", "") : "";
+    char picked[20] = "";
+    picked_players(m, picked, sizeof picked);
+    if (picked[0]) named = picked;
     if (named[0] && !x360_xuid(named, strlen(named), xuid)) LOGW("%s: x360_user %s isn't a XUID", m->profile_name, named);
     str_template(list, sizeof list, jstr(p, e, "x360_users", ""), vars);
     for (char *t = strtok_r(list, ",", &save); t && !xuid[0]; t = strtok_r(NULL, ",", &save)) {
@@ -927,6 +956,7 @@ static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const 
         free(txt);
     }
     if (!xuid[0]) x360_only_profile(p, e, vars, xuid);
+    if (xuid[0] && strstr(m->others_players, xuid)) xuid[0] = 0; /* signed in, but somebody else's */
     str_copy(m->xuid, sizeof m->xuid, xuid);
     if (!m->xuid[0]) {
         m->sync_saves = m->base_sync_saves = 0;
@@ -966,6 +996,92 @@ static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const ch
     const char *hv[] = {"ps_home", home, "ps_user", m->ps_user, NULL};
     str_template(dirs, sizeof dirs, m->bundle_dirs, hv);
     str_copy(m->bundle_dirs, sizeof m->bundle_dirs, dirs);
+}
+
+static void add_player(cJSON *list, const char *base, const char *id, const char *name) {
+    char dir[PATH_MAX_LEN];
+    cJSON *p, *o;
+    cJSON_ArrayForEach(o, list) if (!strcmp(jget_str(o, "id", ""), id)) return;
+    p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "id", id);
+    cJSON_AddStringToObject(p, "name", name);
+    path_join(dir, sizeof dir, base, id);
+    cJSON_AddStringToObject(p, "dir", dir);
+    cJSON_AddItemToArray(list, p);
+}
+
+cJSON *profile_players(const profile_map *m) {
+    char base[PATH_MAX_LEN], dirs[sizeof m->bundle_dirs], *save = NULL;
+    const int nx = !strcmp(m->save_layout, "switch"), x360 = !strcmp(m->save_layout, "x360");
+    if (!nx && !x360) return NULL;
+    cJSON *list = cJSON_CreateArray();
+    str_copy(dirs, sizeof dirs, m->bundle_dirs);
+    for (char *t = strtok_r(dirs, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        const char *vars[] = {"save_root", m->save_dir, "bios", m->bios_dir, "root", m->root, NULL};
+        str_template(base, sizeof base, t, vars);
+        char *user = strstr(base, nx ? "/{switch_user}" : "/{xuid}");
+        if (!user) continue;
+        *user = 0;
+        if (nx) {
+            /* <nand>/user/save/<16 zeros>/<user>; their names in <nand>/system/save/.../profiles.dat. */
+            char *nand = strstr(base, "/user/save/0000000000000000"), dat[PATH_MAX_LEN];
+            size_t len = 0;
+            if (!nand) continue;
+            char saves[PATH_MAX_LEN];
+            str_copy(saves, sizeof saves, base);
+            *nand = 0;
+            path_join(dat, sizeof dat, base, "system/save/8000000000000010/su/avators/profiles.dat");
+            unsigned char *d = (unsigned char *)read_file(dat, &len);
+            for (size_t off = 0x10; d && off + 0xC8 <= len; off += 0xC8) {
+                char id[33], name[33];
+                int empty = 1;
+                for (int k = 0; k < 16; k++) {
+                    empty &= d[off + k] == 0;
+                    snprintf(id + 2 * k, 3, "%02X", d[off + 15 - k]);
+                }
+                memcpy(name, d + off + 0x28, 32);
+                name[32] = 0;
+                if (!empty) add_player(list, saves, id, name);
+            }
+            free(d);
+            continue;
+        }
+        DIR *d = opendir(base);
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            char xuid[20], dir[PATH_MAX_LEN];
+            path_join(dir, sizeof dir, base, de->d_name);
+            if (x360_xuid(de->d_name, strlen(de->d_name), xuid) && dir_exists(dir)) add_player(list, base, xuid, "");
+        }
+        if (d) closedir(d);
+    }
+    return list;
+}
+
+/* The 32 digits after "current" in "profiles", changed where they are: the
+ * rest of the file stays as the emulator wrote it. */
+int profile_pick_player(const profile_map *m) {
+    size_t len = 0;
+    if (strcmp(m->save_layout, "switch") != 0 || !m->players_file[0] || strlen(m->switch_user) != 32) return 0;
+    char *txt = read_file(m->players_file, &len);
+    cJSON *j = txt ? cJSON_Parse(txt) : NULL;
+    const char *now = jget_str(cJSON_GetObjectItemCaseSensitive(j, "profiles"), "current", "");
+    char *at = txt ? strstr(txt, "\"profiles\"") : NULL;
+    int rc = 0;
+    if (strlen(now) == 32 && strcmp(now, m->switch_user) != 0 && at && (at = strstr(at, "\"current\"")) && (at = strstr(at, now)) &&
+        strcspn(strstr(strstr(txt, "\"profiles\""), "\"current\"") + 9, now) < 8) {
+        char kept[PATH_MAX_LEN];
+        snprintf(kept, sizeof kept, "%s.rommps-kept", m->players_file);
+        memcpy(at, m->switch_user, 32);
+        cJSON *check = cJSON_Parse(txt);
+        if (!check || strcmp(jget_str(cJSON_GetObjectItemCaseSensitive(check, "profiles"), "current", ""), m->switch_user) != 0) rc = -1;
+        else if (!file_exists(kept) && copy_file(m->players_file, kept)) rc = -1;
+        else rc = write_file_atomic(m->players_file, txt, len) ? -1 : 1;
+        cJSON_Delete(check);
+    }
+    cJSON_Delete(j);
+    free(txt);
+    return rc;
 }
 
 /* Whose saves these are when each account's are kept apart (users.h). An

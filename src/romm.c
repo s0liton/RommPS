@@ -330,10 +330,10 @@ static cJSON *scopes_array(void) {
     return cJSON_CreateStringArray(scopes, (int)(sizeof scopes / sizeof scopes[0]));
 }
 
-int romm_device_init(const char *base, romm_device_flow *flow) {
+int romm_device_init(const char *base, const char *identifier, romm_device_flow *flow) {
     cJSON *body = cJSON_CreateObject();
     config_lock();
-    cJSON_AddStringToObject(body, "client_device_identifier", g_cfg.client_device_identifier);
+    cJSON_AddStringToObject(body, "client_device_identifier", identifier);
     cJSON_AddStringToObject(body, "name", g_cfg.device_name);
     config_unlock();
     cJSON_AddStringToObject(body, "client", plat_info()->client);

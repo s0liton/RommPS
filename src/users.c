@@ -106,6 +106,20 @@ static int commit(void *arg) {
     return 0;
 }
 
+/* The emulators open as the player of who plays now. */
+static void pick_players(void) {
+    profile_map *maps = NULL;
+    config_lock();
+    const int n = profiles_expand(g_cfg.profiles, &maps);
+    config_unlock();
+    for (int i = 0; i < n; i++) {
+        const int rc = profile_pick_player(&maps[i]);
+        if (rc > 0) LOGI("%s opens as %s", maps[i].profile_name, maps[i].switch_user);
+        else if (rc < 0) LOGW("%s: couldn't choose the player it opens as", maps[i].profile_name);
+    }
+    profiles_free(maps);
+}
+
 static int hand_over(const char *to, const char *to_name) {
     change c;
     char **list = NULL;
@@ -119,6 +133,7 @@ static int hand_over(const char *to, const char *to_name) {
     if (n < 0) return -1;
     const int rc = saveswap_run(c.from, c.to, list, n, commit, &c);
     savelist_free(list, n);
+    if (!rc) pick_players();
     return rc;
 }
 
@@ -379,6 +394,202 @@ void users_paired(void) {
         config_save();
     }
     config_unlock();
+}
+
+static int person(const plat_person *who, int n, const char *id) {
+    for (int i = 0; i < n; i++) if (id[0] && !strcmp(who[i].id, id)) return i;
+    return -1;
+}
+
+/* Everyone on the console, by the name it gives or the one they last played as. */
+static int people(plat_person *who) {
+    int n = plat_accounts(who, PEOPLE);
+    config_lock();
+    if (person(who, n, g_seen) < 0 && g_seen[0] && n < PEOPLE) str_copy(who[n++].id, sizeof who[0].id, g_seen);
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(who[i].id, g_seen)) str_copy(who[i].name, sizeof who[i].name, g_name);
+        else if (!who[i].name[0]) config_account_name(who[i].id, who[i].name, sizeof who[i].name);
+    }
+    config_unlock();
+    return n;
+}
+
+/* The account in decimal, as ProsperoEden has it in "users". */
+static void emulators_own(const profile_map *m, const char *player, char *out, size_t n) {
+    char *txt = str_ends_with_ci(m->players_file, ".json") ? read_file(m->players_file, NULL) : NULL;
+    cJSON *j = txt ? cJSON_Parse(txt) : NULL;
+    const cJSON *u;
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(j, "profiles"), "users"))
+        if (cJSON_IsString(u) && !strcmp(u->valuestring, player)) snprintf(out, n, "%08lx", strtoul(u->string, NULL, 10));
+    cJSON_Delete(j);
+    free(txt);
+}
+
+cJSON *users_people(void) {
+    plat_person who[PEOPLE];
+    const int n = people(who);
+    cJSON *j = cJSON_CreateObject(), *accounts = cJSON_AddArrayToObject(j, "accounts"), *emus = cJSON_AddArrayToObject(j, "emulators"), *p;
+    profile_map *maps = NULL;
+    config_lock();
+    cJSON_AddBoolToObject(j, "on", g_cfg.multi_user);
+    const char *first = g_cfg.multi_user ? g_cfg.first_account : g_cfg.account;
+    for (int i = 0; i < n; i++) {
+        const cJSON *u;
+        const char *romm = "";
+        if (!strcmp(who[i].id, g_cfg.account)) romm = config_is_paired() ? g_cfg.username : "";
+        else cJSON_ArrayForEach(u, g_cfg.users)
+            if (!strcmp(jget_str(u, "account", ""), who[i].id) && jget_str(u, "token", "")[0]) romm = jget_str(u, "username", "");
+        cJSON *a = cJSON_CreateObject();
+        cJSON_AddStringToObject(a, "id", who[i].id);
+        cJSON_AddStringToObject(a, "name", who[i].name);
+        cJSON_AddStringToObject(a, "romm", romm);
+        cJSON_AddBoolToObject(a, "playing", !strcmp(who[i].id, g_seen));
+        cJSON_AddBoolToObject(a, "first", !strcmp(who[i].id, first));
+        cJSON_AddBoolToObject(a, "same", same_person(who[i].id));
+        cJSON_AddItemToArray(accounts, a);
+    }
+    const int maps_n = profiles_expand(g_cfg.profiles, &maps);
+    for (int i = 0; i < maps_n; i++) {
+        cJSON *players = profile_players(&maps[i]);
+        if (!players) continue;
+        const cJSON *u;
+        cJSON_ArrayForEach(p, players) {
+            char whose[24] = "";
+            const char *id = jget_str(p, "id", "");
+            cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, maps[i].profile_id))
+                if (cJSON_IsString(u) && !strcmp(u->valuestring, id)) str_copy(whose, sizeof whose, u->string);
+            if (!whose[0]) emulators_own(&maps[i], id, whose, sizeof whose);
+            cJSON_AddStringToObject(p, "account", whose);
+        }
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "id", maps[i].profile_id);
+        cJSON_AddStringToObject(e, "name", maps[i].profile_name);
+        cJSON_AddItemToObject(e, "players", players);
+        cJSON_AddItemToArray(emus, e);
+    }
+    config_unlock();
+    profiles_free(maps);
+    return j;
+}
+
+/* Every player given is one of that emulator's, and one account's only. */
+static int players_ok(const cJSON *given, const plat_person *who, int n, char *err, int en) {
+    const cJSON *e, *a, *b, *p;
+    profile_map *maps = NULL;
+    config_lock();
+    const int maps_n = profiles_expand(g_cfg.profiles, &maps);
+    config_unlock();
+    int rc = 0;
+    cJSON_ArrayForEach(e, given) {
+        cJSON *players = NULL;
+        const char *name = e->string;
+        for (int i = 0; i < maps_n && !players; i++)
+            if (!strcmp(maps[i].profile_id, e->string) && (players = profile_players(&maps[i]))) name = maps[i].profile_name;
+        cJSON_ArrayForEach(a, e) {
+            const char *dir = NULL;
+            const int w = person(who, n, a->string);
+            cJSON_ArrayForEach(p, players) if (cJSON_IsString(a) && !strcmp(jget_str(p, "id", ""), a->valuestring)) dir = jget_str(p, "dir", "");
+            for (b = a->next; b && dir; b = b->next)
+                if (cJSON_IsString(b) && !strcmp(b->valuestring, a->valuestring)) {
+                    snprintf(err, (size_t)en, "Two accounts have the same player in %s", name);
+                    rc = -1;
+                }
+            if (rc) break;
+            if (w < 0 || !dir) {
+                snprintf(err, (size_t)en, "%s's players changed. Look again", name);
+                rc = -1;
+            } else if (saveswap_has(a->string, dir)) {
+                /* Played as that player before: two sets, and only they can say which counts. */
+                const char *had = config_player(e->string, a->string);
+                if (strcmp(had, a->valuestring) != 0) {
+                    snprintf(err, (size_t)en, "%s already has saves of their own as that player in %s", who[w].name[0] ? who[w].name : "That account", name);
+                    rc = -1;
+                }
+            }
+            if (rc) break;
+        }
+        cJSON_Delete(players);
+        if (rc) break;
+    }
+    profiles_free(maps);
+    return rc;
+}
+
+int users_setup(const cJSON *j, char *err, int en) {
+    plat_person who[PEOPLE];
+    const int n = people(who);
+    const char *owner = jget_str(j, "owner", "");
+    const cJSON *players = cJSON_GetObjectItemCaseSensitive(j, "players"), *same = cJSON_GetObjectItemCaseSensitive(j, "same"), *s;
+    char list[sizeof g_cfg.same_accounts] = "", seen[24];
+    int rc = 0;
+    const int o = person(who, n, owner);
+    if (saveswap_pending() || g_waiting) {
+        snprintf(err, (size_t)en, "Saves are changing hands. Close any open emulator, then try again in a moment.");
+        return -1;
+    }
+    if (n < 2) {
+        snprintf(err, (size_t)en, "Add another account to this %s first", plat_here());
+        return -1;
+    }
+    if (o < 0) {
+        snprintf(err, (size_t)en, "Choose whose saves are here now");
+        return -1;
+    }
+    cJSON_ArrayForEach(s, same) {
+        const size_t at = strlen(list);
+        if (!cJSON_IsString(s) || person(who, n, s->valuestring) < 0 || !strcmp(s->valuestring, owner) || at + 10 > sizeof list) {
+            snprintf(err, (size_t)en, "The accounts changed. Look again");
+            return -1;
+        }
+        snprintf(list + at, sizeof list - at, "%s%s", at ? "," : "", s->valuestring);
+    }
+    config_lock();
+    str_copy(seen, sizeof seen, g_seen);
+    /* Players are given out while all the saves are in place: the owner's turn. */
+    if (g_cfg.multi_user && (strcmp(g_cfg.account, g_cfg.first_account) != 0 || strcmp(owner, g_cfg.first_account) != 0)) {
+        snprintf(err, (size_t)en, "Sign in as the account that had this %s first to change this", plat_here());
+        rc = -1;
+    } else if (!g_cfg.multi_user && g_cfg.account[0] && strcmp(g_cfg.account, owner) != 0) {
+        snprintf(err, (size_t)en, "%s is linked to the saves here already", g_cfg.account_name[0] ? g_cfg.account_name : "Another account");
+        rc = -1;
+    }
+    /* Someone with saves of their own already isn't also the owner. */
+    cJSON_ArrayForEach(s, same) {
+        const cJSON *u;
+        cJSON_ArrayForEach(u, g_cfg.users)
+            if (!rc && !strcmp(jget_str(u, "account", ""), s->valuestring) && jget_str(u, "token", "")[0]) {
+                snprintf(err, (size_t)en, "%s has a RomM user of their own", jget_str(u, "account_name", "That account"));
+                rc = -1;
+            }
+    }
+    config_unlock();
+    if (rc || (players && players_ok(players, who, n, err, en))) return -1;
+    if (!seen[0]) {
+        snprintf(err, (size_t)en, "Nobody is signed in");
+        return -1;
+    }
+    config_lock();
+    cJSON *had = g_cfg.players;
+    char had_same[sizeof list];
+    str_copy(had_same, sizeof had_same, g_cfg.same_accounts);
+    g_cfg.players = cJSON_IsObject(players) ? cJSON_Duplicate(players, 1) : had ? cJSON_Duplicate(had, 1) : NULL;
+    str_copy(g_cfg.same_accounts, sizeof g_cfg.same_accounts, list);
+    if (!g_cfg.account[0]) config_bind_account(who[o].id, who[o].name);
+    const int on = g_cfg.multi_user;
+    rc = on ? config_save() : 0;
+    if (rc) snprintf(err, (size_t)en, "could not save config");
+    config_unlock();
+    if (!rc && !on) rc = users_enable(1, err, en);
+    config_lock();
+    if (rc) {
+        cJSON_Delete(g_cfg.players);
+        g_cfg.players = had;
+        str_copy(g_cfg.same_accounts, sizeof g_cfg.same_accounts, had_same);
+    } else {
+        cJSON_Delete(had);
+    }
+    config_unlock();
+    return rc;
 }
 
 int users_changing(void) { return g_waiting; }
