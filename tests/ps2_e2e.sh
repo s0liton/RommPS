@@ -315,5 +315,5 @@ for _ in $(seq 1 40); do grep -q "game PPSA99171 closed" "$T/daemon.log" && brea
 syncnow
 [[ "$(last uploaded)" == 1 ]] || fail "the save made while it ran didn't go up: $(last uploaded) up"
 has "$RC2/Okami.ps2/BASLUS-21059/BASLUS-21059" okami-played || fail "the other emulator didn't get the save made while this one ran"
-grep -q "1 save up, now in .*Another PS5SX2 core" "$T/daemon.log" || fail "the toast must say which emulators got the save"
+grep -q "1 save uploaded, now in .*Another PS5SX2 core" "$T/daemon.log" || fail "the toast must say which emulators got the save"
 echo "ps2 e2e: ok"

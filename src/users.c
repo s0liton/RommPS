@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "detect.h"
+#include "library.h"
 #include "pair.h"
 #include "platform.h"
 #include "profiles.h"
@@ -180,7 +181,7 @@ static void watch_player(const char *title, const char *name) {
     } else if (strcmp(told, now) != 0) {
         str_copy(told, sizeof told, now);
         LOGI("%s plays as another account's user (%s)", name, now);
-        plat_notify("%s: that player belongs to another account\nTheir saves aren't here, and what you save won't sync. Pick your own player, or make one.", plat_product());
+        plat_notify("%s: that player is another account's\nPick your own, or what you save won't sync", plat_product());
     }
     cJSON_Delete(j);
 }
@@ -322,8 +323,7 @@ void users_tick(const char *title) {
              * us to say so loudly, because the PS5 sure as hell won't. */
             const char *them = whose[0] ? whose : "Someone else", *you = name[0] ? name : "yours";
             LOGI("%s is open with %s's saves, waiting for it to close", title, them);
-            plat_notify("%s: this is %s's game, don't save in it\nIt's running with %s's saves, and saving would overwrite theirs. Quit the emulator and %s's saves take their place.",
-                        plat_product(), them, them, you);
+            plat_notify("%s: %s's saves are in this game\nDon't save. Quit it and %s's come back", plat_product(), them, you);
         }
         return;
     }
@@ -365,6 +365,7 @@ void users_tick(const char *title) {
     romm_link_reset();
     sync_outage_over();
     LOGI("%s plays now", name);
+    library_link_extras(); /* the first account's back: RetroArch's old Dolphin saves can join theirs */
     config_lock();
     const int paired = config_is_paired();
     config_unlock();

@@ -2,6 +2,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -179,7 +180,54 @@ static int put(const char *account, const char *path, int away) {
     if (saveswap_away(a, sizeof a, account, path)) return -1;
     const char *from = away ? path : a, *to = away ? a : path;
     if (!there(from)) return 0; /* already there, or gone before we came */
+    LOGD("swap: %s's %s %s", account, path, away ? "away" : "back");
     return move_to(from, to);
+}
+
+/* What the one who just left had in place, and the one who came didn't get
+ * back at the same path: none of it may be there at the first sync after.
+ * On the PS5 a save the swap had put away was back in its folder a second
+ * later, holding the old account's data, and the sync shared it around and
+ * sent it to the new one's RomM. Whatever puts it back, it doesn't get past
+ * saveswap_audit(). */
+static pthread_mutex_t g_watch_lock = PTHREAD_MUTEX_INITIALIZER;
+static cJSON *g_watch;
+static char g_watch_from[64];
+
+static void watch_set(const char *from, const cJSON *out, const cJSON *in) {
+    cJSON *w = cJSON_CreateArray();
+    const cJSON *e, *f;
+    cJSON_ArrayForEach(e, out) {
+        int back = 0;
+        cJSON_ArrayForEach(f, in) back |= !strcmp(e->valuestring, f->valuestring);
+        if (!back) cJSON_AddItemToArray(w, cJSON_CreateString(e->valuestring));
+    }
+    pthread_mutex_lock(&g_watch_lock);
+    cJSON_Delete(g_watch);
+    g_watch = w;
+    str_copy(g_watch_from, sizeof g_watch_from, from);
+    pthread_mutex_unlock(&g_watch_lock);
+}
+
+int saveswap_audit(void) {
+    pthread_mutex_lock(&g_watch_lock);
+    cJSON *w = g_watch;
+    char from[64];
+    str_copy(from, sizeof from, g_watch_from);
+    g_watch = NULL;
+    pthread_mutex_unlock(&g_watch_lock);
+    int found = 0;
+    const cJSON *e;
+    char a[PATH_MAX_LEN];
+    cJSON_ArrayForEach(e, w) {
+        /* Theirs is put away, and something's at its place anyway. */
+        if (saveswap_away(a, sizeof a, from, e->valuestring) || !there(a) || !there(e->valuestring)) continue;
+        LOGE("%s was back in place after %s left: set aside, it doesn't sync", e->valuestring, from);
+        set_aside(e->valuestring);
+        found++;
+    }
+    cJSON_Delete(w);
+    return found;
 }
 
 /* Everything back as it was before the swap. */
@@ -357,6 +405,7 @@ int saveswap_run(const char *from, const char *to, char *const *paths, int n, in
     }
     if (!rc) rc = step_fails() ? -1 : commit(ctx);
     if (!rc) {
+        watch_set(from, out, in);
         finish(j); /* if it can't tidy, saveswap_recover() does */
         LOGI("saves changed hands: %d away, %d back", cJSON_GetArraySize(out), cJSON_GetArraySize(in));
     } else {

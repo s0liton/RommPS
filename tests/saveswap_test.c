@@ -225,6 +225,23 @@ static int run(void) {
     snprintf(cmd, sizeof cmd, "grep -rq stranger %s/users/kept && grep -rq ana %s/users/kept", g_data, g_data);
     CHECK(system(cmd) == 0);
 
+    /* Something puts the leaver's save back right after the swap (the PS5's
+     * Driver, Ana's in Ben's turn): the first sync's audit sets it aside.
+     * What Ben got back at the same path is his and stays. */
+    snprintf(g_where, sizeof g_where, "audit");
+    setup();
+    CHECK(swap("ana", "ben", commit) == 0);
+    bens();
+    put("saves/Mario.srm", "ana-again");
+    CHECK(saveswap_audit() == 1);
+    CHECK(!file_exists(P("saves/Mario.srm")) && has("saves/Zelda.srm", "ben"));
+    snprintf(cmd, sizeof cmd, "grep -rq ana-again %s/users/kept", g_data);
+    CHECK(system(cmd) == 0);
+    /* Once: Ben saving there later is Ben's. */
+    put("saves/Mario.srm", "ben-new");
+    CHECK(saveswap_audit() == 0 && has("saves/Mario.srm", "ben-new"));
+    remove_file(P("saves/Mario.srm"));
+
     /* A journal or a list that can't be read: nothing moves. */
     snprintf(g_where, sizeof g_where, "unreadable");
     setup();

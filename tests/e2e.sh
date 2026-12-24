@@ -1499,7 +1499,7 @@ post /api/config '{"save_sync":true}' >/dev/null
 syncnow
 [[ "$(cat "$sdir/No Sync Game (USA).srm" 2>/dev/null)" == "stays-on-romm" ]] || fail "turned back on, the save must come down"
 grep -A1 "\[NOTIFY\] RommPS: No Sync Game$" "$T/daemon.log" | grep -qE "^Downloaded for [A-Za-z]" || fail "a download with save sync off must still say it's done, and for what system"
-grep -qE "^(\[NOTIFY\] RommPS: )?([0-9]+ (saves?|states?) (up|down)(, )?)+$" "$T/daemon.log" || fail "a sync's notification must say what moved"
+grep -qE "^(\[NOTIFY\] RommPS: )?([0-9]+ (saves?|states?) (uploaded|downloaded)(, )?)+$" "$T/daemon.log" || fail "a sync's notification must say what moved"
 ! grep -qE "^(\[NOTIFY\] RommPS: )?0 " "$T/daemon.log" || fail "a notification must not count nothing"
 grep -B1 -E "^[0-9]+ saves? (up|down)" "$T/daemon.log" | grep -q "\[NOTIFY\] RommPS: .*No Sync Game" || fail "a sync's notification must name the games"
 # RommPS's own messages become the console's notifications.
@@ -1787,7 +1787,7 @@ print(s['file_size_bytes'] < 1048576, {i.filename: (i.compress_type, hashlib.md5
 [[ "$(swzip 0100ABCD12340000/Snap.bin)" == "True (8, '$(md5sum < "$SW/Snap.bin" | cut -c1-32)')" ]] \
   || fail "a big save that's mostly zeros must go up deflated: $(swzip 0100ABCD12340000/Snap.bin)"
 refused() { curl -skf "$SV/_admin/dump" | python3 -c "import json,sys; print(json.load(sys.stdin)['refused_uploads'])"; }
-told() { echo "$(grep -c "over RomM's 1 MB upload limit (MAX_ASSET_UPLOAD_SIZE_BYTES)" "$T/daemon.log")/$(curl -sf "$API/api/events?rom_id=905" | grep -o "Too big for RomM" | wc -l)"; }
+told() { echo "$(grep -c "over RomM's 1 MB upload limit" "$T/daemon.log")/$(curl -sf "$API/api/events?rom_id=905" | grep -o "Too big for RomM" | wc -l)"; }
 head -c 1500000 /dev/urandom > "$SW/Noise.bin"
 syncnow
 [[ "$(refused) $(told) $(last failed)" == "1 1/1 0" ]] || fail "a save RomM refuses as too big must be said once: $(refused) refused, $(told) said, $(last failed) failed"

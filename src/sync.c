@@ -1434,6 +1434,7 @@ static void nx_settle(const profile_map *maps, int n);
 static int g_forgot, g_matched;
 
 static int scan_prepare(scan_ctx *c) {
+    saveswap_audit(); /* whatever's back in place of the one who left goes before it's seen */
     memset(c, 0, sizeof *c);
     g_nfresh = 0;
     config_lock();
@@ -3513,8 +3514,8 @@ static void say_too_big(const local_file *f) {
     char name[256];
     game_name(f->rom, name, sizeof name);
     /* RomM's limit is a setting, which is worth knowing; a proxy's isn't ours to name. */
-    if (limit) plat_notify("RommPS: %s\nIts save is over RomM's %lld MB upload limit (MAX_ASSET_UPLOAD_SIZE_BYTES)", name, limit >> 20);
-    else plat_notify("RommPS: %s\nIts save is too big for the server", name);
+    if (limit) plat_notify("%s: %s\nIts save is over RomM's %lld MB upload limit", plat_product(), name, limit >> 20);
+    else plat_notify("%s: %s\nIts save is too big for the server", plat_product(), name);
 }
 
 /* Where a downloaded save goes when the game has no local save yet. */
@@ -5437,16 +5438,16 @@ static void *worker(void *arg) {
     return NULL;
 }
 
-/* What a sync did, for its notification: "2 saves up, 1 state down, 1
+/* What a sync did, for its notification: "2 saves uploaded, 1 state downloaded, 1
  * conflict to resolve". 0 when it did nothing worth telling. */
 static int sync_summary(const sync_result *r, char *out, size_t n) {
     /* Saves handed from one emulator to another aren't from RomM: said as
      * where they went. */
     const int down = r->downloaded - g_shared_bundles;
     struct { int count; const char *one, *many; } parts[] = {
-        {r->uploaded, "save up", "saves up"},       {down, "save down", "saves down"},
-        {r->states_up, "state up", "states up"},    {r->states_down, "state down", "states down"},
-        {r->cards, "memory card up", "memory cards up"},       {r->cards_down, "memory card down", "memory cards down"},
+        {r->uploaded, "save uploaded", "saves uploaded"},       {down, "save downloaded", "saves downloaded"},
+        {r->states_up, "state uploaded", "states uploaded"},    {r->states_down, "state downloaded", "states downloaded"},
+        {r->cards, "memory card uploaded", "memory cards uploaded"}, {r->cards_down, "memory card downloaded", "memory cards downloaded"},
         {r->conflicts, "conflict to resolve", "conflicts to resolve"}, {r->failed, "failed", "failed"}};
     size_t o = 0;
     out[0] = 0;

@@ -28,6 +28,11 @@ int saveswap_pending(void);
  * pending), -1 if something still can't be moved: try again later. */
 int saveswap_recover(const char *active);
 
+/* Before the first sync after a change of hands: anything of the one who
+ * left that's back in an emulator's folder is set aside, never synced or
+ * shared as the new one's. How many were found. */
+int saveswap_audit(void);
+
 /* The account whose saves are in place, "" when that was never written down. */
 void saveswap_here(char *out, size_t n);
 /* Says so, where nothing has moved yet. 0, or -1 when it couldn't be written. */
