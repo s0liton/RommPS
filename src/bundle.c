@@ -547,6 +547,15 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
         wii_title_hex(id, hex);
         snprintf(b->dir, sizeof b->dir, "%s/title/00010000/%s", base, hex);
         add_tree(b, b->dir, hex, 0);
+        /* The save is data/. content/title.tmd is Dolphin writing down which
+         * game this is, so a folder with only that in it (its data/ put away
+         * for another account, or a game that never saved) is no save. Ask me
+         * how I know: Lucas got a GoldenEye "save" that was just a .tmd. */
+        char saved[16];
+        snprintf(saved, sizeof saved, "%s/data/", hex);
+        int has = 0;
+        for (int i = 0; i < b->n && !has; i++) has = !strncmp(b->files[i].name, saved, strlen(saved));
+        if (!has) b->n = 0, b->size = 0, b->mtime = 0;
     }
     return 0;
 }

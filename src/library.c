@@ -24,6 +24,7 @@
 #include "presets.h"
 #include "profiles.h"
 #include "romm.h"
+#include "saveswap.h"
 #include "state.h"
 #include "switchid.h"
 #include "util.h"
@@ -2297,17 +2298,179 @@ static void record_link(const char *from, const char *to, const profile_map *x) 
     state_unlock();
 }
 
+/* Newest modification time of a file, or of anything inside a folder. */
+static time_t newest_in(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return st.st_mtime;
+    time_t best = 0;
+    DIR *d = opendir(path);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char sub[PATH_MAX_LEN];
+        path_join(sub, sizeof sub, path, de->d_name);
+        const time_t t = newest_in(sub);
+        if (t > best) best = t;
+    }
+    if (d) closedir(d);
+    return best;
+}
+
+static int same_file(const char *a, const char *b) {
+    size_t la = 0, lb = 0;
+    char *x = read_file(a, &la), *y = read_file(b, &lb);
+    const int same = x && y && la == lb && !memcmp(x, y, la);
+    free(x);
+    free(y);
+    return same;
+}
+
+/* One save of the extra's own folder ("rel" under it) into the main one's.
+ * Not there: it moves. The same file: the extra's copy goes. Different: the
+ * newer one is kept, the other goes to backups. Returns 1 if the main one's
+ * folder changed. */
+static int merge_one(const profile_map *x, const char *rel, const char *backups) {
+    char src[PATH_MAX_LEN], dst[PATH_MAX_LEN], old[PATH_MAX_LEN];
+    path_join(src, sizeof src, x->saves_dir, rel);
+    path_join(dst, sizeof dst, x->saves_from, rel);
+    const int is_dir = dir_exists(src);
+    if (!file_exists(dst) && !dir_exists(dst)) {
+        if (mkdir_parent(dst) != 0 || rename(src, dst) != 0) {
+            LOGW("couldn't move %s's %s to %s", x->profile_name, src, dst);
+            return 0;
+        }
+        LOGI("moved %s's own %s to %s, where it plays from now", x->profile_name, src, dst);
+        return 1;
+    }
+    if (!is_dir && same_file(src, dst)) {
+        remove_file(src);
+        return 0;
+    }
+    const int theirs_newer = newest_in(src) > newest_in(dst);
+    const char *loser = theirs_newer ? dst : src;
+    path_join(old, sizeof old, backups, rel);
+    if (mkdir_parent(old) != 0 || rename(loser, old) != 0) {
+        LOGW("couldn't back up %s to %s: left both alone", loser, old);
+        return 0;
+    }
+    if (theirs_newer && rename(src, dst) != 0) {
+        rename(old, dst); /* put the main one's back, at least */
+        LOGW("couldn't move %s to %s", src, dst);
+        return 0;
+    }
+    LOGI("%s and %s differed: kept the newer (%s), the other is in %s", src, dst, theirs_newer ? x->profile_name : "main", old);
+    return theirs_newer;
+}
+
+/* Before 1.5.0 the Dolphin save mount only went on RetroArch's app0 view,
+ * which its Dolphin core never actually looks at. So anything saved in
+ * RetroArch since 1.4.0 sits in its own folder, unsynced, and the mount on
+ * the real folder (update_mounts) would hide it. Move it over to the main
+ * emulator's folder first: GameCube cards' .gci files, and each Wii game's
+ * data folder. They're taken to be whoever plays now, since that's whose
+ * saves are in the main one's folder. Not while the mount's on: then what's
+ * there is the main one's already. */
+static int first_ones_here(void) {
+    config_lock();
+    const int apart = g_cfg.multi_user;
+    char first[24];
+    str_copy(first, sizeof first, g_cfg.first_account);
+    config_unlock();
+    if (!apart) return 1;
+    char here[64];
+    saveswap_here(here, sizeof here);
+    return first[0] && !strcmp(here, first);
+}
+
+static void merge_extra_saves(const profile_map *maps, int n) {
+    for (int i = 0; i < n; i++) {
+        const profile_map *x = &maps[i];
+        if (!x->saves_title[0] || !x->saves_from[0] || !dir_exists(x->saves_dir) || plat_is_mount(x->saves_dir)) continue;
+        /* Not with the app open (it's writing there, mount or no mount), or
+         * mid-swap (whose saves are in the main one's folder is up in the air). */
+        if (plat_app_alive(x->saves_title) != 0 || saveswap_pending()) continue;
+        /* Saves from before several people played here are the first
+         * account's (users.h). With somebody else's in place, they wait for
+         * the first one to come back, instead of handing Lucas someone's town. */
+        if (!first_ones_here()) continue;
+        char backups[PATH_MAX_LEN], sub[96], ts[32];
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", &tm);
+        snprintf(sub, sizeof sub, "backups/dolphin-%s-%s", x->save_layout, ts);
+        path_join(backups, sizeof backups, plat_data_dir(), sub);
+        const int wii = !strcmp(x->save_layout, "wii");
+        /* GC: <region>/<card>/<file>.gci. Wii: title/<kind>/<game>/data, game
+         * discs (00010000) and their channels (00010004) only, never the system's. */
+        const char *top_dir = wii ? "title" : "";
+        char top[PATH_MAX_LEN];
+        path_join(top, sizeof top, x->saves_dir, top_dir);
+        int changed = 0;
+        DIR *a = opendir(top);
+        struct dirent *ea;
+        while (a && (ea = readdir(a))) {
+            if (ea->d_name[0] == '.') continue;
+            if (wii && strcmp(ea->d_name, "00010000") != 0 && strcmp(ea->d_name, "00010004") != 0) continue;
+            char p1[PATH_MAX_LEN];
+            path_join(p1, sizeof p1, top, ea->d_name);
+            DIR *b = opendir(p1);
+            struct dirent *eb;
+            while (b && (eb = readdir(b))) {
+                if (eb->d_name[0] == '.') continue;
+                char rel[PATH_MAX_LEN], p2[PATH_MAX_LEN];
+                if (wii) {
+                    snprintf(rel, sizeof rel, "title/%s/%s/data", ea->d_name, eb->d_name);
+                    path_join(p2, sizeof p2, x->saves_dir, rel);
+                    if (dir_exists(p2)) changed += merge_one(x, rel, backups);
+                    continue;
+                }
+                path_join(p2, sizeof p2, p1, eb->d_name);
+                DIR *c = opendir(p2);
+                struct dirent *ec;
+                while (c && (ec = readdir(c))) {
+                    const size_t l = strlen(ec->d_name);
+                    if (l < 5 || strcasecmp(ec->d_name + l - 4, ".gci") != 0) continue;
+                    snprintf(rel, sizeof rel, "%s/%s/%s", ea->d_name, eb->d_name, ec->d_name);
+                    changed += merge_one(x, rel, backups);
+                }
+                if (c) closedir(c);
+            }
+            if (b) closedir(b);
+        }
+        if (a) closedir(a);
+        if (changed) {
+            char why[160];
+            snprintf(why, sizeof why, "%d save%s from %s's own folder, which nothing synced", changed, changed == 1 ? "" : "s",
+                     x->profile_name);
+            events_add("save", "moved", 0, x->saves_from, x->profile_name, why);
+            events_save();
+        }
+    }
+}
+
 /* The extras that play the main emulator's games through a mount (see
  * profile_map.mount_games), for the console to put on when they start. */
 static void update_mounts(const profile_map *maps, int n) {
-    plat_mount *want = calloc((size_t)(n > 0 ? 2 * n : 1), sizeof *want);
+    plat_mount *want = calloc((size_t)(n > 0 ? 3 * n : 1), sizeof *want);
     int nw = 0;
     for (int i = 0; want && i < n; i++) {
         const profile_map *x = &maps[i];
-        /* Its games, then its saves (Dolphin's folders). */
-        const char *title[2] = {x->mount_title, x->saves_title}, *from[2] = {x->rom_dir, x->saves_from},
-                   *into[2] = {x->mount_into, x->saves_into}, *dir[2] = {x->own_rom_dir, x->saves_dir};
-        for (int s = 0; s < 2 && nw < 2 * n; s++) {
+        /* Its games, then its saves (Dolphin's folders), then those same saves
+         * on the real folder. RetroArch's Dolphin core says ":/savefiles" and
+         * then goes and reads /data/homebrew/<title>/savefiles anyway, right
+         * past the app0 mount, so it played (and saved into) its own stale
+         * folder the whole time. It gets both now, so whichever path it feels
+         * like using today, it lands on the main emulator's saves. Only
+         * RetroArch: a mount on a real folder is one more thing that has to
+         * come off in time at the exit, and the others read app0 like adults. */
+        const int real = x->ra_cfg_dir[0] && x->saves_title[0] && !strncmp(x->saves_into, "app0/", 5) && x->saves_dir[0] == '/';
+        const char *title[3] = {x->mount_title, x->saves_title, real ? x->saves_title : ""},
+                   *from[3] = {x->rom_dir, x->saves_from, x->saves_from},
+                   *into[3] = {x->mount_into, x->saves_into, x->saves_dir},
+                   *dir[3] = {x->own_rom_dir, x->saves_dir, x->saves_dir};
+        for (int s = 0; s < 3 && nw < 3 * n; s++) {
             if (!title[s][0]) continue;
             int dup = 0;
             for (int k = 0; k < nw && !dup; k++) dup = !strcmp(want[k].title, title[s]) && !strcmp(want[k].into, into[s]);
@@ -2646,6 +2809,7 @@ again:;
         n = load_maps(&maps);
     }
     clear_old_copies(maps, n); /* before the mounts can hide them */
+    merge_extra_saves(maps, n); /* same, for an extra's own Dolphin saves */
     update_mounts(maps, n);
     nx_unfold(maps, n);
     sync_nx_settle(maps, n);
