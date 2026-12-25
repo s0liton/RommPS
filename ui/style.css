@@ -119,3 +119,33 @@ a { color: var(--accent-text); }
 .tgame { margin: 10px 0 10px 14px; }
 .tfile { margin: 4px 0 0 10px; word-break: break-all; }
 .noSaves .syncCol { display: none; }
+/* Phones. Nothing above 640 px changes: the console and the desktop look the
+ * same as ever. The worst of it was the page scrolling sideways, so that's
+ * most of this: long names wrap, wide tables scroll inside themselves. */
+@media (max-width: 640px) {
+  header { gap: 6px 12px; padding: 8px 12px; }
+  header h1 { font-size: 19px; margin: 0; }
+  #conn { flex: 1; min-width: 0; text-align: right; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The tabs in one row under the name, swiped sideways if they don't fit. */
+  nav { order: 1; width: 100%; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  nav::-webkit-scrollbar { display: none; }
+  .tab { flex: 0 0 auto; padding: 6px 12px; font-size: 14px; }
+  main { padding: 12px 10px 40px; }
+  .card { padding: 14px; overflow-wrap: anywhere; }
+  code { word-break: break-all; }
+  table { display: block; overflow-x: auto; font-size: 14px; }
+  .plats, .grid, .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 10px; gap: 10px; }
+  .steps { flex-wrap: nowrap; overflow-x: auto; }
+  .steps span { flex: 0 0 auto; padding: 5px 10px; font-size: 13px; }
+  #toast { left: 10px; right: 10px; bottom: 12px; transform: none; max-width: none; text-align: center; }
+  #pickList { max-height: 50vh; overflow-y: auto; }
+  /* The console's folders: a block per system and a line per folder, each
+   * saying what it is (data-label, set where the rows are made). */
+  #pathsTable thead { display: none; }
+  #pathsTable tbody, #pathsTable tr, #pathsTable td { display: block; }
+  #pathsTable tr { padding: 10px 0; border-bottom: 1px solid var(--outline); }
+  #pathsTable td { border: 0; padding: 3px 0; }
+  #pathsTable td:first-child { font-weight: 600; }
+  #pathsTable td[data-label]::before { content: attr(data-label); display: inline-block; min-width: 56px; color: var(--text-muted); font-size: 13px; }
+  #pathsTable.noSaves .syncCol { display: none; }
+}

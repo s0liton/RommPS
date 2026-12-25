@@ -1037,7 +1037,15 @@ function ownEntries() {
     return { key: p.slug, slugs: p.fs_slug && p.fs_slug !== p.slug ? [p.slug, p.fs_slug] : [p.slug], name: p.display_name || p.name, games: p.rom_count };
   }).concat(manualEntries());
 }
+// The picker opens under the row it's for. renderOwn() rewrites those rows,
+// so it goes back home first, or it'd be thrown out with them.
+function parkPicker() {
+  var p = $("picker");
+  p.style.display = "none";
+  $("ownSystems").parentNode.insertBefore(p, $("ownSystems").nextSibling);
+}
 function renderOwn() {
+  parkPicker();
   wz.own = wz.own || {};
   var systems = uncoveredSystems().length, all = ownEntries();
   if (!all.length) { $("ownSystems").innerHTML = ""; return; }
@@ -1059,12 +1067,13 @@ function renderOwn() {
       '<p class="muted">Folders unknown. Turn one on to pick them.</p>' +
       all.slice(systems).map(card).join("") : "");
   each("#ownSystems input[data-own]", function (x) { x.onchange = function () { wz.own[x.dataset.own].on = x.checked; renderOwn(); }; });
-  each("#ownSystems button[data-pick]", function (b) { b.onclick = function () { openPicker(b.dataset.pick, +b.dataset.which); }; });
+  each("#ownSystems button[data-pick]", function (b) { b.onclick = function () { openPicker(b.dataset.pick, +b.dataset.which, b.parentNode); }; });
 }
-function openPicker(slug, which) {
+function openPicker(slug, which, row) {
   wz.pick = { slug: slug, which: which };
   var o = wz.own[slug], e = ownEntries().filter(function (x) { return x.key === slug; })[0];
   $("pickTitle").textContent = "Choose the " + ["games", "saves", "save states"][which] + " folder for " + (e ? e.name : slug);
+  if (row) row.parentNode.insertBefore($("picker"), row.nextSibling);
   $("picker").style.display = "";
   browseFolders(o.folders[which] || o.folders[0] || "");
 }
@@ -1087,9 +1096,9 @@ function browseFolders(path) {
     browseFolders(up);
   });
 }
-$("pickUse").onclick = function () { wz.own[wz.pick.slug].folders[wz.pick.which] = wz.pick.path; $("picker").style.display = "none"; renderOwn(); };
+$("pickUse").onclick = function () { wz.own[wz.pick.slug].folders[wz.pick.which] = wz.pick.path; renderOwn(); };
 $("pickUp").onclick = function () { browseFolders(wz.pick.parent || ""); };
-$("pickCancel").onclick = function () { $("picker").style.display = "none"; };
+$("pickCancel").onclick = parkPicker;
 function ownCustom() {
   return ownEntries().filter(function (e) { return wz.own[e.key] && wz.own[e.key].on; }).map(function (e) {
     var o = wz.own[e.key], c = { slugs: e.slugs, name: e.name, rom_dir: o.folders[0], save_dir: o.folders[1], state_dir: o.folders[2] };
@@ -1748,8 +1757,10 @@ function loadSettings() {
         : !m.save_dir ? pill("not synced", "off") + (m.sync_note ? '<br><small class="warn">' + esc(m.sync_note) + "</small>" : "")
         : m.save_layout ? pill(layouts[m.save_layout] || m.save_layout, "ok") + "<br><small class=muted>synced as one " + (m.save_layout === "ps2" ? "card" : "zip") + " per game</small>"
         : "<code>" + esc(m.save_dir) + "</code>";
-      return "<tr><td>" + esc(m.platforms.split(",")[0]) + "<br><small class=muted>" + esc(m.emulator) + "</small></td><td><code>" + esc(m.rom_dir) + "</code></td><td class=syncCol>" + saves +
-        "</td><td class=syncCol>" + (m.state_dir ? "<code>" + esc(m.state_dir) + "</code>" : "") + "</td><td><code>" + esc(m.bios_dir) + "</code></td></tr>";
+      // data-label: on a phone the header row goes, and each cell says what it is.
+      return "<tr><td>" + esc(m.platforms.split(",")[0]) + "<br><small class=muted>" + esc(m.emulator) + '</small></td><td data-label="Games"><code>' + esc(m.rom_dir) +
+        '</code></td><td class=syncCol data-label="Saves">' + saves + '</td><td class=syncCol data-label="States">' + (m.state_dir ? "<code>" + esc(m.state_dir) + "</code>" : "") +
+        '</td><td data-label="BIOS"><code>' + esc(m.bios_dir) + "</code></td></tr>";
     }).join("");
     var ps2 = list.filter(function (m) { return m.save_layout === "ps2"; })[0] || list.filter(function (m) { return m.emulator === "pcsx2"; })[0];
     loadPs2(ps2);
