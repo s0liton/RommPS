@@ -56,9 +56,10 @@ echo "1. what can play each game: the cores that are there"
 [[ "$(get '/api/installed?play=1' "sorted(g['id'] for g in d if g.get('play'))")" == "[711, 721]" ]] || fail "the list: $(curl -s "$API/api/installed?play=1")"
 
 echo "2. the core with the newest save goes first"
-echo old > "$RA/saves/DeSmuME/Meteos.srm"; touch -d '2 days ago' "$RA/saves/DeSmuME/Meteos.srm"
-n=$(count); post /api/sync >/dev/null; wait_sync $((n + 1))
-sleep 1; echo mine > "$RA/saves/melonDS DS/Meteos.srm"
+# Both before one sync: a sync in between copies DeSmuME's save over to melonDS
+# DS, and then which of the two equally new files counts was down to readdir.
+echo old > "$RA/saves/DeSmuME/Meteos.dsv"; touch -d '2 days ago' "$RA/saves/DeSmuME/Meteos.dsv"
+echo mine > "$RA/saves/melonDS DS/Meteos.srm"
 n=$(count); post /api/sync >/dev/null; wait_sync $((n + 1))
 touch "$RA/saves/melonDS DS/Meteos.srm"
 [[ "$(ways 711)" == "['melondsds', 'desmume']" ]] || fail "not the one last saved with: $(ways 711)"
