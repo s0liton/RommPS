@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.03.2",
+  "version": "2026.12.25.1",
   "console": "ps5",
   "emulators": [
   {
@@ -224,6 +224,33 @@
       }
     },
     {
+      "id": "ps5sxp", "name": "PS5SXP",
+      "title_ids": ["PPSA99403"],
+      "detect": ["/data/PS5SXP", "/data/homebrew/PPSA99403"],
+      "note": "PSP games, from its memory stick in /data/PS5SXP. Saves are PPSSPP's, the same ones the Steam Deck's PPSSPP syncs.",
+      "profile": {
+        "root": "/data/PS5SXP", "rom_dir": "{root}/games",
+        "save_layout": "psp", "bundle_dirs": "{root}/PSP/SAVEDATA",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["psp"], "dir": "psp", "emulator": "ppsspp"}]
+      }
+    },
+    {
+      "id": "ps5sx3", "name": "PS5SX3",
+      "title_ids": ["PPSA99303"],
+      "detect": ["/data/homebrew/PPSA99303"],
+      "note": "RPCS3. Each game's save folders, from its savedata. RomM's PS3UPDAT.PUP comes down to its folder, and it installs that itself when it starts.",
+      "profile": {
+        "root": "/data/homebrew/PPSA99303", "user_dir": "{root}/rpcs3,/data/rpcs3",
+        "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}",
+        "save_layout": "ps3", "bundle_dirs": "{user_dir}/dev_hdd0/home/00000001/savedata",
+        "firmware": {"by_ext": {".pup": ""}, "installed": "{bios}/dev_flash/vsh/etc/version.txt",
+          "install": "Start PS5SX3: it installs {file} by itself",
+          "install_without": "Add PS3UPDAT.PUP to RomM's PS3 firmware: it comes down for PS5SX3 to install"},
+        "platforms": [{"romm": ["ps3"], "dir": "ps3", "emulator": "rpcs3"}]
+      }
+    },
+    {
       "id": "fbneops5", "name": "FBNeo PS5",
       "title_ids": ["PPSA99924"],
       "detect": ["/data/fbneo", "/data/homebrew/PPSA99924"],
@@ -232,7 +259,10 @@
         "root": "/data/fbneo", "rom_dir": "{root}/roms", "bios_dir": "{root}/roms", "mount_games": "data",
         "save_dir": "{root}/saves", "save_exts": ".nvram,.nv",
         "state_dir": "{root}/states", "state_exts": ".state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10", "state_format": "raw", "state_cores": "fbneops5",
-        "platforms": [{"romm": ["arcade", "fbneo", "neogeoaes", "neogeomvs", "cps1", "cps2", "cps3"], "dir": "arcade"}]
+        "platforms": [
+          {"romm": ["arcade", "fbneo", "cps1", "cps2", "cps3"], "dir": "arcade"},
+          {"romm": ["neogeomvs", "neogeoaes"], "dir": "neogeomvs"}
+        ]
       }
     },
     {
@@ -327,7 +357,7 @@
         "platforms": [
           {"romm": ["wiiu"], "dir": "wiiu", "emulator": "cemu", "user_dir": "{root},/data/cemu", "user_dir_has": ".ecam-separated-v2",
           "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}",
-          "save_layout": "wiiu", "bundle_dirs": "{user_dir}/mlc01/usr/save",
+          "save_layout": "wiiu", "bundle_dirs": "{user_dir}/mlc01/usr/save", "wiiu_accounts": "{root}/ps5cemu.json",
           "firmware": {"only_files": ["keys.txt"]}},
           {"romm": ["3ds"], "dir": "3ds", "emulator": "azahar", "user_dir": "{root}/azahar,/data/azahar", "user_dir_has": ".ecam-separated-v2",
           "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}/sysdata",
@@ -353,7 +383,7 @@
       "detect": ["/data/prosperoeden", "/data/homebrew/PPSA99008", "/data/homebrew/PPSA99186"],
       "note": "Games (with their updates and DLC), keys and saves: one Switch user's, its first unless you pick another. Its Switch UI app shares the same folders.",
       "profile": {
-        "root": "/data/prosperoeden", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
+        "root": "/data/prosperoeden", "mount_games": "data", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
         "bios_dir": "{root}",
         "firmware": {"by_ext": {".keys": "keys", ".nca": "firmware"}},
         "platforms": [{"romm": ["switch"], "dir": "switch", "emulator": "prosperoeden",
@@ -367,12 +397,24 @@
       "detect": ["/data/eglantineps5", "/data/homebrew/PPSA98515"],
       "note": "Switch 2 games (.nup), keys and saves: one user's, its first unless you pick another. An early emulator: its folders are ProsperoEden's under another name, and that's all we know of it so far.",
       "profile": {
-        "root": "/data/eglantineps5", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
+        "root": "/data/eglantineps5", "mount_games": "data", "rom_dir": "{root}/roms", "update_dir": "{root}/updates", "dlc_dir": "{root}/updates",
         "bios_dir": "{root}",
         "firmware": {"by_ext": {".keys": "keys", ".nca": "firmware"}},
         "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "eglantineps5", "flat_games": true,
           "save_layout": "switch", "bundle_dirs": "{root}/user/nand/user/save/0000000000000000/{switch_user}",
           "switch_users": "{root}/config/eglantineps5.json", "switch_sync": "{root}/config/remote/save-sync.json"}]
+      }
+    },
+    {
+      "id": "mariachii", "name": "Mariachii",
+      "title_ids": ["PPSA99021"],
+      "detect": ["/data/mariachii", "/data/homebrew/PPSA99021"],
+      "note": "Switch 2 games (.nup), no keys or firmware needed. One player's saves, its first unless you pick another, in a slot of their own: it keeps a game's saves for the player and for the console in one folder, which the other Switch emulators don't.",
+      "profile": {
+        "root": "/data/mariachii", "mount_games": "data", "rom_dir": "{root}/roms", "state_exts": "",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["switch-2"], "dir": "switch2", "emulator": "mariachii", "flat_games": true, "apart": true,
+          "save_layout": "nxslot", "bundle_dirs": "{player_dir}/save"}]
       }
     },
     {
@@ -472,11 +514,87 @@
       "detect": ["/data/YmirPS5", "/data/homebrew/PPSA98567"],
       "note": "Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced whole as a RomM memory card while YmirPS5 is closed.",
       "profile": {
-        "root": "/data/YmirPS5", "rom_dir": "{root}/games", "bios_dir": "{root}/bios", "state_exts": "",
+        "root": "/data/YmirPS5", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios", "state_exts": "",
         "memcards": "{root}/backup.bin", "memcards_closed": true,
         "firmware": {"only_named": true, "names": {"3240872c70984b6cbfda1586cab68dbe": "bios.bin",
                                                    "85ec9ca47d8f6807718151cbcca8b964": "bios.bin"}},
         "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "shared", "modes": "shared"}}]
+      }
+    },
+    {
+      "id": "ymirstation", "name": "YmirStation",
+      "title_ids": ["PPSA98642"],
+      "detect": ["/data/YmirStation", "/data/homebrew/PPSA98642"],
+      "note": "Sega Saturn. Each game's own backup memory, named after the disc's product number, syncs as its save; the shared one (Settings > System) is backed up as a RomM memory card while YmirStation is closed. Cartridge memories and save states don't sync yet.",
+      "profile": {
+        "root": "/data/YmirStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves/backup", "save_exts": ".bup", "disc_id": "saturn",
+        "save_stems": "{game_id}", "save_name": "{game_id}{ext}", "state_exts": "",
+        "memcards": "{root}/saves/ymir_internal.bup", "memcards_closed": true,
+        "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "per_game", "modes": "per_game,shared",
+                       "change": "Set the backup memory to each game's own in YmirStation's Settings > System",
+                       "setting": {"file": "{root}/YmirStation.ini", "key": "saturn_bup_shared", "per_game": "0", "shared": "1"}}}]
+      }
+    },
+    {
+      "id": "cyclestation", "name": "CycleStation",
+      "title_ids": ["PPSA98646"],
+      "detect": ["/data/CycleStation", "/data/homebrew/PPSA98646"],
+      "note": "SNES games (bsnes), .sfc and .smc, zipped or not. Saves are shared with Snes9x PS5 and RetroArch's SNES cores. Save states don't sync yet.",
+      "profile": {
+        "root": "/data/CycleStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves", "save_exts": ".sav", "save_format": "snes-sram", "state_exts": "",
+        "platforms": [{"romm": ["snes", "sfam"], "dir": "snes"}]
+      }
+    },
+    {
+      "id": "turbostation", "name": "TurboStation",
+      "title_ids": ["PPSA98643"],
+      "detect": ["/data/TurboStation", "/data/homebrew/PPSA98643"],
+      "note": "PC Engine and SuperGrafx HuCards (.pce, .sgx), CD games (.chd, .cue) and the System Cards (Geargrafx). Saves are shared with Beetle PCE PS5 and RetroArch's Beetle PCE. Save states don't sync yet.",
+      "profile": {
+        "root": "/data/TurboStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves", "save_exts": ".sav", "save_format": "pce-sram", "state_exts": "",
+        "platforms": [
+          {"romm": ["tg16", "turbografx16--1", "pce", "pcengine"], "dir": "tg16"},
+          {"romm": ["turbografx-cd", "pcecd"], "dir": "turbografx-cd"},
+          {"romm": ["supergrafx"], "dir": "supergrafx"}
+        ]
+      }
+    },
+    {
+      "id": "megastation", "name": "MegaStation",
+      "title_ids": ["PPSA98645"],
+      "detect": ["/data/MegaStation", "/data/homebrew/PPSA98645"],
+      "note": "Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of their own; Sega CD saves (one backup RAM per region) and save states don't sync yet.",
+      "profile": {
+        "root": "/data/MegaStation", "mount_games": "data", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+        "save_dir": "{root}/saves", "save_exts": ".sav", "state_exts": "",
+        "platforms": [
+          {"romm": ["genesis", "genesis-slash-megadrive", "megadrive"], "dir": "genesis"},
+          {"romm": ["sega32", "sega-32x"], "dir": "sega32"},
+          {"romm": ["segacd", "sega-cd", "megacd"], "dir": "segacd", "sync_saves": false,
+           "sync_note": "Sega CD saves are one backup RAM per region, shared by every disc: they don't sync yet."}
+        ]
+      }
+    },
+    {
+      "id": "ps-games", "name": "PS4 and PS5 games",
+      "title_ids": [],
+      "detect": ["{console_users}"],
+      "note": "The console's own games. Packages are installed by the console; game folders and disk images go on ShadowMountPlus's list. Save data syncs as the console keeps it, in a slot of its own, only while the game is closed.",
+      "profile": {
+        "root": "/data", "rom_dir": "{root}/games/PS5", "bios_dir": "", "state_exts": "",
+        "sync_saves": true, "save_layout": "ps4", "console_games": true, "keep_all_files": true,
+        "ps_users": "/user/home", "image_mounts": "/mnt/shadowmnt,/mnt/shadowmnt/pfsc",
+        "manual_list": "/data/shadowmount/manual.lst",
+        "firmware": {"skip": true},
+        "platforms": [
+          {"romm": ["ps5"], "dir": "ps5", "emulator": "ps5-console", "apart": true,
+           "bundle_dirs": "{ps_home}/savedata_prospero/{game_id}"},
+          {"romm": ["ps4"], "dir": "ps4", "emulator": "ps5-console", "apart": true, "rom_dir": "{root}/games/PS4",
+           "bundle_dirs": "{ps_home}/savedata/{game_id}"}
+        ]
       }
     }
   ]
