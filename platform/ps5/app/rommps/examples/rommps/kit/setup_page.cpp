@@ -107,6 +107,8 @@ std::string system_name(const std::string &key)
         {"pokemon-mini", "Nintendo Pokémon Mini"},
         {"ps2", "Sony PlayStation 2"},
         {"ps3", "Sony PlayStation 3"},
+        {"ps4", "Sony PlayStation 4"},
+        {"ps5", "Sony PlayStation 5"},
         {"psp", "Sony PlayStation Portable"},
         {"psvita", "Sony PlayStation Vita"},
         {"psx", "Sony PlayStation"},
