@@ -49,6 +49,7 @@ jobs:
       - run: tests/users_e2e.sh
       - run: tests/users_ask_e2e.sh
       - run: tests/users_setup_e2e.sh
+      - run: tests/users_switch_e2e.sh
       - run: tests/dolphin_mount_e2e.sh
       - run: tests/users_share_e2e.sh
       - run: tests/autostart.sh

@@ -500,9 +500,11 @@ cJSON *users_people(void) {
         cJSON *e = cJSON_CreateObject();
         cJSON_AddStringToObject(e, "id", maps[i].profile_id);
         cJSON_AddStringToObject(e, "name", maps[i].profile_name);
-        cJSON_AddStringToObject(e, "system", !strcmp(maps[i].save_layout, "x360")     ? "Xbox 360"
-                                             : !strcmp(maps[i].save_layout, "nxslot") ? "Switch 2"
-                                                                                      : "Switch");
+        /* EglantinePS5 keeps its saves the way ProsperoEden does, but it's a Switch 2. */
+        cJSON_AddStringToObject(e, "system", !strcmp(maps[i].save_layout, "x360") ? "Xbox 360"
+                                             : !strcmp(maps[i].save_layout, "nxslot") || profile_map_handles(&maps[i], "switch-2", "switch-2")
+                                                 ? "Switch 2"
+                                                 : "Switch");
         cJSON_AddItemToObject(e, "players", players);
         cJSON_AddItemToArray(emus, e);
     }
