@@ -77,7 +77,9 @@ post /api/launch '{"rom_id":711,"with":"retroarch:desmume"}' >/dev/null; sleep 0
 [[ "$(played)" == desmume* && "$(ways 711)" == "['desmume', 'melondsds']" ]] || fail "the pick: $(played), $(ways 711)"
 
 echo "5. not while another game runs, and what goes wrong is said"
-echo PPSA99169 > "$T/data/foreground"; sleep 4
+echo PPSA99169 > "$T/data/foreground"
+# Until the service has seen it: a flat sleep loses on a busy machine.
+for _ in $(seq 1 40); do [[ "$(get /api/status "d.get('foreground') or ''")" == PPSA99169 ]] && break; sleep 0.25; done
 code=$(curl -s -o "$T/out" -w '%{http_code}' -X POST "$API/api/launch" -d '{"rom_id":711}')
 [[ "$code" == 409 ]] && grep -q "Close it first" "$T/out" || fail "with a game on: $code $(cat "$T/out")"
 rm "$T/data/foreground"; sleep 4

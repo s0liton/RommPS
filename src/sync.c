@@ -1347,7 +1347,20 @@ static void scan_file_dir(scan_ctx *c, const char *dir, int depth, int states) {
                     /* A blank card (an emulator made a fresh one under another
                      * name) never beats one with saves on it. */
                     int fo = psx_card_saves(r->map, f.path), oo = psx_card_saves(r->map, o->path);
-                    int take = fo == 0 && oo > 0 ? 0 : oo == 0 && fo > 0 ? 1 : f.mtime > o->mtime;
+                    /* Same second (a save shared from the other emulator gets the
+                     * time of the one it came from): the one already tracked stays,
+                     * or a fresh one reads as a conflict. Neither tracked, the
+                     * nanoseconds decide, since utimes left the copy whole seconds.
+                     * Anything but readdir order, which differs by filesystem. */
+                    int newer = f.mtime > o->mtime;
+                    if (f.mtime == o->mtime) {
+                        state_lock();
+                        const int ft = cJSON_GetObjectItemCaseSensitive(state_section("saves"), f.path) != NULL,
+                                  ot = cJSON_GetObjectItemCaseSensitive(state_section("saves"), o->path) != NULL;
+                        state_unlock();
+                        newer = ft != ot ? ft : f.mtime_ns > o->mtime_ns;
+                    }
+                    int take = fo == 0 && oo > 0 ? 0 : oo == 0 && fo > 0 ? 1 : newer;
                     if (take) {
                         hash_cached("saves", &f);
                         *o = f;
