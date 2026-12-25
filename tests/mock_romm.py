@@ -451,7 +451,8 @@ class H(BaseHTTPRequestHandler):
                 # What goes wrong, the next "n" times: "list_error" (a 500 for a list of every game's
                 # id), "list_short" (that list cut short of its total), "hidden" (the games "ids" left
                 # out of it, as games the user hid are), "get_error" (a 500 for one of "ids"),
-                # "upload_413" (a proxy turning a save upload away before RomM sees it). "n": 0 clears one.
+                # "upload_413" (a proxy turning a save upload away before RomM sees it), "platforms_error"
+                # (a 500 for the platform list, which every sync starts with). "n": 0 clears one.
                 b = self.json_body()
                 DB.setdefault("faults", {})[b["mode"]] = {"n": int(b.get("n", 1)), "ids": b.get("ids")}
                 return self.reply(200, {"ok": True})
@@ -567,6 +568,8 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, {"id": DB.get("user_id", 1), "username": DB.get("username", "tester")})
             if p == "/api/platforms":
                 time.sleep(DB.get("slow_platforms", 0))
+                if fault("platforms_error"):  # RomM having a moment (a 500 right after a console changed users, Dec 25)
+                    return self.reply(500, {"detail": "Internal Server Error"})
                 return self.reply(200, [platform_public(x) for x in DB["platforms"]])
             if p == "/api/play-sessions" and method == "GET":
                 rid = int(qs("rom_id", 0) or 0)

@@ -135,4 +135,15 @@ for _ in $(seq 1 90); do [[ "$(state)" == ok ]] && break; sleep 0.5; done
 n=$(count); post /api/sync >/dev/null; wait_sync $((n + 1))
 [[ -z "$(last error)" ]] || fail "a sync once RomM answers again: $(last error)"
 
+echo "5. RomM answers with a 500 once: tried again quietly, nobody's told, the next one works"
+was=$(told "couldn't sync")
+admin fault '{"mode":"platforms_error","n":1}'
+n=$(count)
+echo "PPSA00000" > "$T/data/foreground"; wait_sync $((n + 1))
+[[ "$(last error)" == *"HTTP 500"* ]] || fail "the first one must have hit the 500: $(last error)"
+wait_sync $((n + 2))   # tried again after 1 s
+[[ -z "$(last error)" ]] || fail "the one tried again: $(last error)"
+[[ "$(told "couldn't sync")" == "$was" ]] || fail "one 500 must not be a notification"
+rm "$T/data/foreground"
+
 echo "OK"

@@ -4551,6 +4551,7 @@ static int sync_states_down(scan_ctx *c, int only_rom) {
 typedef struct {
     int uploaded, downloaded, conflicts, skipped, failed, states_up, states_down, noop, deferred, cards, cards_down;
     int unreachable; /* failed because the server never answered */
+    int server_error; /* RomM answered with a 5xx: usually a hiccup, gone by the next try */
     char error[256];
 } sync_result;
 
@@ -4867,6 +4868,7 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         else if (c.server_status) snprintf(res->error, sizeof res->error, "RomM answered with an error (HTTP %ld)", c.server_status);
         else snprintf(res->error, sizeof res->error, "cannot reach RomM server");
         res->unreachable = c.server_status == 0;
+        res->server_error = c.server_status >= 500;
         scan_free(&c);
         return;
     }
@@ -4909,6 +4911,7 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         romm_error_detail(neg, d, sizeof d);
         snprintf(res->error, sizeof res->error, "negotiate failed (HTTP %ld) %s", st, d);
         res->unreachable = st == 0;
+        res->server_error = st >= 500;
         cJSON_Delete(neg);
         scan_free(&c);
         return;
@@ -5398,7 +5401,10 @@ static void *worker(void *arg) {
         run_and_record(reason, 0, &r);
 
         int retry_in = 0;
-        if (r.error[0] && r.unreachable && g_retries < MAX_RETRIES) {
+        /* A 5xx gets the same quiet tries as no answer at all. RomM throws the
+         * odd 500 for no reason it ever tells us, and it's gone a second later:
+         * not worth a "couldn't sync" on screen unless it sticks around. */
+        if (r.error[0] && (r.unreachable || r.server_error) && g_retries < MAX_RETRIES) {
             /* ROMM_SYNC_RETRY_SEC shortens the wait in tests. */
             const char *env = getenv("ROMM_SYNC_RETRY_SEC");
             retry_in = (env && atoi(env) > 0 ? atoi(env) : RETRY_FIRST_SEC) << g_retries++;
