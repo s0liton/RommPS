@@ -126,6 +126,24 @@ PSP games, from its memory stick. Saves are PPSSPP's, shared with RetroArch's PP
 |---|---|---|---|---|---|---|---|
 | psp | `{root}/memstick/PSP/GAME` | `{rom_dir}` | a zip per game (psp), from `{root}/memstick/PSP/SAVEDATA` |  | `{rom_dir}` | `.state*` |  |
 
+### PS5SXP
+
+PSP games, from its memory stick in /data/PS5SXP. Saves are PPSSPP's, the same ones the Steam Deck's PPSSPP syncs.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| psp | `{root}/games` | `{rom_dir}` | a zip per game (psp), from `{root}/PSP/SAVEDATA` |  | `{rom_dir}` | `.state*` |  |
+
+### PS5SX3
+
+RPCS3. Each game's save folders, from its savedata. RomM's PS3UPDAT.PUP comes down to its folder, and it installs that itself when it starts.
+
+`{user_dir}`: `{root}/rpcs3`, else `/data/rpcs3`, the first that's there.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| ps3 | `{user_dir}/games` | `{rom_dir}` | a zip per game (ps3), from `{user_dir}/dev_hdd0/home/00000001/savedata` |  | `{rom_dir}` | `.state*` |  |
+
 ### FBNeo PS5
 
 Arcade games, with their BIOS sets beside them. Saves (NVRAM and EEPROM) and states sync in a slot of their own: RetroArch's FBNeo keeps them in other forms.

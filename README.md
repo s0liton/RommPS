@@ -165,6 +165,8 @@ To keep up with the **insane** number of emulators that are popping up, RommPS n
 | [PS5SX2](https://github.com/Swordpdf/PS5SX2) | PS2 | Full Support | One memory card per game (the default), or its two shared cards backed up to RomM (5.3 or newer) | No save states yet |
 | [Crux2](https://github.com/Press5elect/Crux2) | PS2 | Full Support | One memory card per game, the one Crux2 picks (games that share saves share a card), or its two shared cards; states | Uses `/data/crux2` when that folder exists. Its states only load in Crux2 |
 | PSP5 | PSP | Full Support | Saves | - |
+| [PS5SXP](https://github.com/Swordpdf/PS5SXP) | PSP | Untested | Saves | Memory stick in `/data/PS5SXP` |
+| [PS5SX3](https://github.com/Swordpdf/PS5SX3) | PS3 | Untested | Saves | PS3UPDAT.PUP comes down from RomM, PS5SX3 installs it when it starts. No save states yet |
 | [PS5N64](https://github.com/Globaleliteee/PS5N64) | N64 | Full Support | Full Support | - |
 | [Mupen64Plus PS5](https://github.com/TheRealRetro/mupen64plus-ps5) | N64 | Full Support | Saves and states | - |
 | [PS5NES](https://github.com/Globaleliteee/PS5NES) | NES | Untested | Untested | Preset uses `/data/PS5NES/games` and `/data/PS5NES/saves`. GH page gone |

@@ -1,6 +1,6 @@
 {
   "format": 3,
-  "version": "2026.12.23.3",
+  "version": "2026.12.25.1",
   "console": "ps5",
   "emulators": [
   {
@@ -221,6 +221,33 @@
         "save_layout": "psp", "bundle_dirs": "{root}/memstick/PSP/SAVEDATA",
         "firmware": {"skip": true},
         "platforms": [{"romm": ["psp"], "dir": "psp"}]
+      }
+    },
+    {
+      "id": "ps5sxp", "name": "PS5SXP",
+      "title_ids": ["PPSA99403"],
+      "detect": ["/data/PS5SXP", "/data/homebrew/PPSA99403"],
+      "note": "PSP games, from its memory stick in /data/PS5SXP. Saves are PPSSPP's, the same ones the Steam Deck's PPSSPP syncs.",
+      "profile": {
+        "root": "/data/PS5SXP", "rom_dir": "{root}/games",
+        "save_layout": "psp", "bundle_dirs": "{root}/PSP/SAVEDATA",
+        "firmware": {"skip": true},
+        "platforms": [{"romm": ["psp"], "dir": "psp", "emulator": "ppsspp"}]
+      }
+    },
+    {
+      "id": "ps5sx3", "name": "PS5SX3",
+      "title_ids": ["PPSA99303"],
+      "detect": ["/data/homebrew/PPSA99303"],
+      "note": "RPCS3. Each game's save folders, from its savedata. RomM's PS3UPDAT.PUP comes down to its folder, and it installs that itself when it starts.",
+      "profile": {
+        "root": "/data/homebrew/PPSA99303", "user_dir": "{root}/rpcs3,/data/rpcs3",
+        "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}",
+        "save_layout": "ps3", "bundle_dirs": "{user_dir}/dev_hdd0/home/00000001/savedata",
+        "firmware": {"by_ext": {".pup": ""}, "installed": "{bios}/dev_flash/vsh/etc/version.txt",
+          "install": "Start PS5SX3: it installs {file} by itself",
+          "install_without": "Add PS3UPDAT.PUP to RomM's PS3 firmware: it comes down for PS5SX3 to install"},
+        "platforms": [{"romm": ["ps3"], "dir": "ps3", "emulator": "rpcs3"}]
       }
     },
     {
