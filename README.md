@@ -18,14 +18,14 @@ A [RomM](https://romm.app) companion client for jailbroken PS5 consoles and PS4 
   - Browse your RomM library from the RommPS app (or some other device via the Web UI), download games and BIOS files into the right emulator folders, and resolve save conflicts.
   - Favorites: see RomM's in the Library, and add or remove a game from its page. A console paired before 1.5.0 has to pair again once for this (Settings > Server connection). Nothing is lost.
 - **Play from RommPS**
-  - On the PS5, games start in RetroArch straight from their page, with the latest save already there. RommPS comes back when you close the game. Needs a RetroArch new enough to be told which game to open (its 4.7.0 beta 4 is).
+  - On the PS5, you can launch games directly for RetroArch based emulators (external coming asap). On RommDeck, any emulator we have a profile for works.
 - **Multiple users**
-  - Every console account gets its own RomM user and its own saves. See [Multiple Users](#multiple-users).
+  - Every console account can be linked to a RomM user and their own saves. See [Multiple Users](#multiple-users).
 - **BIOS and System File Sync**
   - Get the BIOS files and system data you need to run your emulators properly.
 - **Pluggable emulator profiles and multiple emulators per platform**
   - Fully customizable sync destinations, but includes frequently updated preset profiles for existing homebrew emulators. 
-  - Can sync games and saves and states for multiple emulators per platform (PS2 on RetroArch and PS5SX2 as an example) using hardlinks.
+  - Can sync games and saves and states for multiple emulators per platform (PS2 on RetroArch and PS5SX2 as an example) using shadowmounting/hardlinks.
 - **Beautiful and Responsive UI**
   - Based on mihawk-99's Vulkan homebrew apps and BlackBearReloaded's UI kit, we get a nice, responsive feel. So worth it, it looks 1000x better. 15+ different themes to pick from.
 - **Background Service**
@@ -34,8 +34,6 @@ A [RomM](https://romm.app) companion client for jailbroken PS5 consoles and PS4 
   - RommPS is meant to strictly stick to RomM's API and method of syncing saves and states, ensuring we don't break anything and support RomM's latest features.
 - **Secure and Human-Coded**
   - Each release is signed. RommPS checks the signature before it updates itself, and ProsperoStore checks every download against the release's checksum. This app was primarily coded by a **human**, and will be frequently updated and maintained. AI was primarily used for explaining concepts, creating documentation, and converting data. Ya know, the tedious stuff.
-- **Easter Eggs**
-  - Check in the Settings, scroll the settings list, see if you find the X. This **hint** won't be here forever.
 
 
 ## Requirements
