@@ -93,6 +93,10 @@
  * "sync" is the user's choice for the emulator: "all" (saves and states, the
  * default), "saves" (no states) or "off" (games only).
  *
+ * "wiiu_accounts" names the emulator's own list of which Cemu account each
+ * PS5 account plays as (PS5-ECAM's ps5cemu.json: accountPerUser,
+ * accountsByUser), read instead of Cemu's settings.xml (see wiiu_account).
+ *
  * "console_games": true makes the profile the console's own games (see
  * profile_map.console_games), with "ps_users" the folder its users' homes
  * are in, "ps_user" one of them by name, "image_mounts" and "manual_list".
@@ -261,6 +265,11 @@ typedef struct {
      * profile's "x360_user", else the emulator's player 1 ("x360_users", its
      * local-players.txt). */
     char xuid[20];
+    /* wiiu: the Cemu account the console's account plays as, when the
+     * emulator gives each PS5 account one of its own ("wiiu_accounts":
+     * PS5-ECAM's ps5cemu.json, accountsByUser): "" to go by Cemu's
+     * settings.xml, the account that played last, as before. */
+    char wiiu_account[16];
     /* The console's own games ("console_games": PS4 and PS5 games on a PS5):
      * each is an app, its title id the game id, and its save data the
      * console's, images only it can read. They sync as they are, only while

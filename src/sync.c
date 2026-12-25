@@ -1902,6 +1902,7 @@ static int bundle_for_rom(const local_rom *r, const char *game_id, bundle *b) {
         g_disk_busy = 1;
     }
     if (!strcmp(r->map->save_layout, "psp") || !strcmp(r->map->save_layout, "ps3")) save_ids_of(game_id, also, sizeof also);
+    if (!strcmp(r->map->save_layout, "wiiu")) str_copy(also, sizeof also, r->map->wiiu_account);
     return n ? bundle_open(b, r->map->save_layout, game_id, also, bases, n) : -1;
 }
 

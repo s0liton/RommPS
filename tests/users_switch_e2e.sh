@@ -49,8 +49,17 @@ EA=523A6CD39F970CEC2FF527E38E369863 EB=6B1C0F2E7A6D4E3C9B2F1E0D3C4B5A69
 CA=E8A8633802BAB4C1ABE83FB55503FB2F CB=1F2E3D4C5B6A79880716253443526170
 EGL="$T/eglantineps5" EDEN="$T/eden"
 ES="$EGL/user/nand/user/save/0000000000000000" CS="$EDEN/user/nand/user/save/0000000000000000"
-mkdir -p "$T/data" "$T/homebrew" "$EGL/roms" "$T/ps5cemu" "$EDEN/roms" "$ES/$EA/0100" "$ES/$EB/0100" "$CS/$CA/0100" "$CS/$CB/0100"
+mkdir -p "$T/data" "$T/homebrew" "$EGL/roms" "$T/ps5cemu" "$T/cemu" "$EDEN/roms" "$ES/$EA/0100" "$ES/$EB/0100" "$CS/$CA/0100" "$CS/$CB/0100"
 touch "$EDEN/.ecam-separated-v2"
+# ECAM's Wii U: Cemu's settings.xml names whoever played last (80000003 here),
+# ECAM's own ps5cemu.json which Cemu account each PS5 account plays as.
+CE="$T/cemu" KW="$T/cemu/mlc01/usr/save/00050000/1010ec00"
+mkdir -p "$CE/games" "$KW/user/80000001" "$KW/user/80000003" "$KW/meta"; touch "$CE/.ecam-separated-v2"
+printf 'WUX0-image' > "$CE/games/Kart (USA).wux"
+printf '{"wiiu":[{"titleId":"000500001010ec00","path":"%s"}]}' "$CE/games/Kart (USA).wux" > "$T/ps5cemu/library.json"
+printf '<content><Account><PersistentId>2147483651</PersistentId></Account></content>' > "$CE/settings.xml"
+echo ana-kart > "$KW/user/80000001/userdata.dat"; echo not-anas > "$KW/user/80000003/userdata.dat"; echo '<meta/>' > "$KW/meta/meta.xml"
+printf '{"accountPerUser": true, "accountsByUser": {"0x1cca6f81": "80000001"}}\n' > "$T/ps5cemu/ps5cemu.json"
 # An emulator that handed its only system to another one: its saves don't sync, and are still Ana's.
 HANDED="$T/handed/saves/Snes9x/Chrono Trigger (USA).srm"
 mkdir -p "$(dirname "$HANDED")" "$T/handed/roms/snes"; echo ana > "$HANDED"
@@ -70,7 +79,9 @@ cat > "$T/data/config.json" <<JSON
    "platforms":[{"romm":["switch-2"],"dir":"switch2","emulator":"eglantineps5","flat_games":true,"save_layout":"switch",
      "bundle_dirs":"{root}/user/nand/user/save/0000000000000000/{switch_user}","switch_users":"{root}/config/eglantineps5.json"}]},
   {"id":"ps5cemu","name":"PS5-ECAM","enabled":true,"root":"$T/ps5cemu",
-   "platforms":[{"romm":["switch"],"dir":"switch","emulator":"eden","user_dir":"{root}/eden,$EDEN","user_dir_has":".ecam-separated-v2",
+   "platforms":[{"romm":["wiiu"],"dir":"wiiu","emulator":"cemu","user_dir":"$CE","rom_dir":"{user_dir}/games","bios_dir":"{user_dir}",
+     "save_layout":"wiiu","bundle_dirs":"{user_dir}/mlc01/usr/save"},
+    {"romm":["switch"],"dir":"switch","emulator":"eden","user_dir":"{root}/eden,$EDEN","user_dir_has":".ecam-separated-v2",
      "rom_dir":"{user_dir}/roms","bios_dir":"{user_dir}","save_layout":"switch",
      "bundle_dirs":"{user_dir}/user/nand/user/save/0000000000000000/{switch_user}","switch_users":"{user_dir}/config/prosperoeden.json"}]},
   {"id":"handed","name":"Handed","enabled":true,"root":"$T/handed","exclude":["snes"],
@@ -78,6 +89,14 @@ cat > "$T/data/config.json" <<JSON
 JSON
 python3 "$ROOT/tests/mock_romm.py" $MOCK_PORT 2>"$T/mock.log" &
 until_ok "no mock" curl -sf "$MOCK/api/heartbeat" -o /dev/null
+admin platform '{"id":80,"slug":"wiiu","name":"Wii U"}'
+admin rom '{"id":800,"platform_id":80,"name":"Kart","fs_name":"Kart (USA).wux"}'
+kart() { # kart USER: what's in that RomM user's Kart save for the account
+  curl -sf "$MOCK/_admin/dump?user=$1" | python3 -c "
+import io,json,sys,zipfile
+for s in json.load(sys.stdin)['saves']:
+    if s.get('emulator') == 'cemu':
+        z = zipfile.ZipFile(io.BytesIO(s['content'].encode('latin1'))); print(z.read('1010ec00/user/account/userdata.dat').decode().strip())"; }
 ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/none" ROMM_SYNC_FS_ROOTS="$T" \
   ROMM_SYNC_CATALOG="$ROOT/platform/ps5/emulators.json" ROMM_SYNC_APP_INSTALLED=1 "$ROOT/build/host/romm-sync" >>"$T/daemon.log" 2>&1 &
 until_ok "the service didn't start" curl -sf "$API/api/status" -o /dev/null
@@ -94,6 +113,9 @@ idle
 [[ "$(people "sorted((e['id'],sorted((p['id'],p['name'],p['account']) for p in e['players'])) for e in d['emulators'])")" == \
   "[('eglantineps5', [('$EA', 'Ana E', ''), ('$EB', 'Ben E', '')]), ('ps5cemu', [('$CB', 'Ben C', ''), ('$CA', 'Ana C', '')])]" ]] ||
   fail "$(people "d['emulators']")"
+
+echo "1b. Wii U: Ana's own Cemu account goes up, not the one settings.xml says played last"
+until_ok "Ana's Kart save didn't go up" eval '[[ "$(kart 1)" == ana-kart ]]'
 
 echo "2. picked: Ana keeps hers, a player for two is refused"
 [[ "$(said /api/users/players '{"players":{"ps5cemu":{"1cca6f81":"'$CA'","1cca6f82":"'$CA'"}}}')" == *"same player in PS5-ECAM"* ]] || fail "a player for two"
@@ -121,4 +143,12 @@ has_file "$ES/$EA/0100/a.bin" ana && has_file "$CS/$CA/0100/a.bin" ana || fail "
 has_file "$HANDED" ana || fail "Ana's save in the emulator that handed its system over"
 [[ "$(current "$EGL/config/eglantineps5.json")" == "$EA" && "$(current "$EDEN/config/prosperoeden.json")" == "$CA" ]] || fail "doesn't open as Ana"
 [[ ! -e "$T/data/users/kept" ]] || fail "something was set aside: $(find "$T/data/users/kept" -type f)"
+
+echo "5. a newer Kart save from RomM comes into Ana's Cemu account, settings.xml still saying 80000003"
+b64=$(python3 -c "import base64,io,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr('1010ec00/user/80000001/userdata.dat','from-romm'); z.close(); print(base64.b64encode(b.getvalue()).decode())")
+admin save "{\"rom_id\":800,\"slot\":\"autosave\",\"file_name\":\"1010ec00.zip\",\"emulator\":\"cemu\",\"content_b64\":\"$b64\"}"
+post /api/sync >/dev/null
+until_ok "it didn't come into 80000001" has_file "$KW/user/80000001/userdata.dat" from-romm
+has_file "$KW/user/80000003/userdata.dat" not-anas || fail "80000003 changed: $(cat "$KW/user/80000003/userdata.dat")"
+
 echo "PASS"

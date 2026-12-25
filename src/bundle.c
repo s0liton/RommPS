@@ -528,7 +528,9 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
     } else if (!strcmp(layout, "wiiu")) {
         char hi[9], lo[9], dir[PATH_MAX_LEN], name[64];
         if (title_halves(id, hi, lo) != 0) return -1;
-        wiiu_account(base, b->account);
+        /* The account sync.c says (bundle.also, see bundle.h), else settings.xml's. */
+        if (strlen(b->also) == 8 && strspn(b->also, "0123456789abcdef") == 8) str_copy(b->account, sizeof b->account, b->also);
+        else wiiu_account(base, b->account);
         snprintf(b->dir, sizeof b->dir, "%s/%s/%s", base, hi, lo);
         snprintf(dir, sizeof dir, "%s/user/%s", b->dir, b->account);
         snprintf(name, sizeof name, "%s/user/account", lo);

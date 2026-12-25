@@ -330,7 +330,7 @@
         "platforms": [
           {"romm": ["wiiu"], "dir": "wiiu", "emulator": "cemu", "user_dir": "{root},/data/cemu", "user_dir_has": ".ecam-separated-v2",
           "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}",
-          "save_layout": "wiiu", "bundle_dirs": "{user_dir}/mlc01/usr/save",
+          "save_layout": "wiiu", "bundle_dirs": "{user_dir}/mlc01/usr/save", "wiiu_accounts": "{root}/ps5cemu.json",
           "firmware": {"only_files": ["keys.txt"]}},
           {"romm": ["3ds"], "dir": "3ds", "emulator": "azahar", "user_dir": "{root}/azahar,/data/azahar", "user_dir_has": ".ecam-separated-v2",
           "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}/sysdata",

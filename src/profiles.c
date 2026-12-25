@@ -970,6 +970,35 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
     cJSON_Delete(own);
 }
 
+/* PS5-ECAM gives every PS5 account a Cemu account of its own (accountPerUser,
+ * accountsByUser: {"0x1cca6f81": "80000001"}) and writes it into Cemu's
+ * settings.xml only as it starts. So settings.xml names whoever played last,
+ * which after an account change is the wrong person's folder. Its own list
+ * says it right. An account it hasn't given one to yet gets one the first
+ * time it opens: nothing to sync until then. */
+static void wiiu_account_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
+    const cJSON *spec = cJSON_GetObjectItemCaseSensitive(e, "wiiu_accounts");
+    if (!spec) spec = cJSON_GetObjectItemCaseSensitive(p, "wiiu_accounts");
+    if (!spec) spec = catalog_setting(p, e, "wiiu_accounts", NULL); /* set up before the key existed */
+    if (!cJSON_IsString(spec) || !g_cfg.account[0]) return;
+    char path[PATH_MAX_LEN], key[24];
+    str_template(path, sizeof path, spec->valuestring, vars);
+    cJSON *cfg = read_json(path);
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, "accountPerUser"))) {
+        snprintf(key, sizeof key, "0x%s", g_cfg.account);
+        const char *id = jget_str(cJSON_GetObjectItemCaseSensitive(cfg, "accountsByUser"), key, "");
+        if (strlen(id) == 8 && strspn(id, "0123456789abcdefABCDEF") == 8) {
+            for (int i = 0; i < 8; i++) m->wiiu_account[i] = (char)tolower((unsigned char)id[i]);
+            m->wiiu_account[8] = 0;
+        } else {
+            m->sync_saves = m->base_sync_saves = 0;
+            snprintf(m->off_note, sizeof m->off_note, "Open %s once as this account: it makes this account a Wii U user of its own then.", m->profile_name);
+            str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
+        }
+    }
+    cJSON_Delete(cfg);
+}
+
 /* A player's XUID: 16 hex digits, not all zeros, put in capitals. */
 static int x360_xuid(const char *s, size_t len, char out[20]) {
     if (len != 16 || strspn(s, "0") >= 16) return 0;
@@ -1830,6 +1859,7 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             if (!strcmp(m->save_layout, "switch") || !strcmp(m->save_layout, "ryujinx")) switch_user_for(m, p, e, vars);
             if (!strcmp(m->save_layout, "nxslot")) slot_user_for(m);
             if (!strcmp(m->save_layout, "x360")) x360_user_for(m, p, e, vars);
+            if (!strcmp(m->save_layout, "wiiu")) wiiu_account_for(m, p, e, vars);
             m->console_games = jbool(p, e, "console_games", 0);
             str_template(m->image_mounts, sizeof m->image_mounts, jstr(p, e, "image_mounts", ""), vars);
             str_template(m->manual_list, sizeof m->manual_list, jstr(p, e, "manual_list", ""), vars);

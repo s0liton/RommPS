@@ -80,7 +80,7 @@ typedef struct {
     /* psp, ps3: more title ids its save folders start with, comma-separated.
      * Re-releases love saving under the original's id: Midnight Club: LA's
      * Complete Edition (BLUS30442) writes BLUS30190MC4_SAV. */
-    char also[64];
+    char also[64]; /* wiiu: the Cemu account to use ("80000003"), "" for settings.xml's */
     bundle_file *files;
     int n, cap;
     time_t mtime;
