@@ -960,7 +960,17 @@ function emuConflicts() {
                      games: (c.dirs && c.dirs[key] && c.dirs[key].games) || 0 });
     });
   });
-  return order.filter(function (k) { return by[k].length > 1; }).map(function (k) { return { key: k, options: by[k] }; });
+  // One emulator alone still gets a row when RomM has games for it, or it's off
+  // already: Off is how you hand a system to folders of your own (#78).
+  var onServer = function (k) { return (wz.platforms || []).some(function (p) { return p.rom_count > 0 && (p.slug === k || p.fs_slug === k); }); };
+  return order.filter(function (k) { return by[k].length > 1 || onServer(k) || (wz.choices || {})[k] === ""; })
+    .map(function (k) { return { key: k, options: by[k] }; });
+}
+// The systems turned off: no emulator plays them, so they can be set up by hand.
+function offSystems() {
+  var out = {}, main = emuChoices();
+  Object.keys(main).forEach(function (k) { if (main[k] === "") out[k] = 1; });
+  return out;
 }
 function renderEmuChoices() {
   var list = emuConflicts(), prev = wz.choices || {};
@@ -972,18 +982,18 @@ function renderEmuChoices() {
     list.map(function (s) {
       /* Not picked yet: where the system's games already are (most), else RetroArch. */
       var most = s.options.reduce(function (b, o) { return o.games > (b ? b.games : 0) || (b && o.games === b.games && o.games > 0 && o.retroarch) ? o : b; }, null);
-      var pick = prev[s.key] && s.options.some(function (o) { return o.root === prev[s.key]; }) ? prev[s.key]
+      var pick = prev[s.key] === "" || (prev[s.key] && s.options.some(function (o) { return o.root === prev[s.key]; })) ? prev[s.key]
         : (most || s.options.filter(function (o) { return o.retroarch; })[0] || s.options[0]).root;
-      return '<div class="emu"><div class="head"><b>' + esc(systemName(s.key)) + "</b></div><small>Main</small>" + s.options.map(function (o) {
+      return '<div class="emu"><div class="head"><b>' + esc(systemName(s.key)) + "</b></div><small>Main</small>" + s.options.concat([{ root: "", label: "Off" }]).map(function (o) {
         return '<label class="toggle"><input type="radio" name="sys-' + esc(s.key) + '" data-sys="' + esc(s.key) + '" value="' + esc(o.root) + '"' +
           (o.root === pick ? " checked" : "") + ">" + esc(o.label) + "</label>";
-      }).join("") + "<small>Also in</small>" + s.options.map(function (o) {
+      }).join("") + (s.options.length < 2 || pick === "" ? "" : "<small>Also in</small>" + s.options.map(function (o) {
         var ticked = (also[s.key] || []).indexOf(o.root) >= 0;
         return '<label class="toggle"><input type="checkbox" data-also="' + esc(s.key) + '" value="' + esc(o.root) + '"' +
           (ticked ? " checked" : "") + (o.root === pick ? " disabled" : "") + ">" + esc(o.label) + "</label>";
-      }).join("") + "</div>";
+      }).join("")) + "</div>";
     }).join("");
-  each("#emuChoices input[data-sys]", function (x) { x.onchange = function () { wz.choices = emuChoices(); wz.also = emuAlso(); renderEmuChoices(); }; });
+  each("#emuChoices input[data-sys]", function (x) { x.onchange = function () { wz.choices = emuChoices(); wz.also = emuAlso(); renderEmuChoices(); renderOwn(); }; });
   each("#emuChoices input[data-also]", function (x) { x.onchange = function () { wz.also = emuAlso(); }; });
   $("allRetroarch").onclick = function () {
     list.forEach(function (s) {
@@ -996,11 +1006,14 @@ function renderEmuChoices() {
 }
 // Systems on the server no ticked emulator plays: off, or folders the user picks.
 function uncoveredSystems() {
-  var slugs = {};
+  var slugs = {}, off = offSystems();
   each("#emus input[data-root]", function (x) {
     if (!x.checked) return;
     var c = (wz.emus || []).filter(function (e) { return e.root === x.dataset.root; })[0];
-    ((c && c.profile && c.profile.platforms) || []).forEach(function (p) { (p.romm || []).forEach(function (s) { slugs[s] = 1; }); });
+    ((c && c.profile && c.profile.platforms) || []).forEach(function (p) {
+      if (off[(p.romm || [])[0]]) return; /* Off: RetroArch having a core for it doesn't count */
+      (p.romm || []).forEach(function (s) { slugs[s] = 1; });
+    });
   });
   return (wz.platforms || []).filter(function (p) { return p.rom_count > 0 && !slugs[p.slug] && !slugs[p.fs_slug]; });
 }
@@ -1118,6 +1131,7 @@ function loadEmus() {
         if (!key) return;
         if ((p.extra || []).indexOf(key) >= 0) (wz.also[key] = wz.also[key] || []).push(p.root);
         else if ((p.exclude || []).indexOf(key) < 0) wz.choices[key] = p.root;
+        else if (!(key in wz.choices)) wz.choices[key] = ""; /* excluded here: off, unless another emulator plays it */
       });
     });
   }) : Promise.resolve();

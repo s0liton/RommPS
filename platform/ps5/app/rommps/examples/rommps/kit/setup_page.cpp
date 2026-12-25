@@ -888,6 +888,12 @@ bool SetupPage::has_ps2_game_saves() const
 std::vector<std::string> SetupPage::uncovered() const
 {
     std::vector<std::string> out;
+    // A system turned Off isn't covered by anybody, even if RetroArch has a
+    // core for it. Otherwise you can never set it up by hand (#78).
+    std::set<std::string> off;
+    for (const Conflict &c : systems())
+        if (chosen(c).empty())
+            off.insert(c.key);
     for (const std::string &key : own_order_)
     {
         const Own &o = own_.at(key);
@@ -895,7 +901,7 @@ std::vector<std::string> SetupPage::uncovered() const
         for (const Emulator &e : emulators_)
             for (const System &sy : e.systems)
                 for (const std::string &slug : sy.slugs)
-                    if (e.ready && std::find(o.slugs.begin(), o.slugs.end(), slug) != o.slugs.end())
+                    if (e.ready && !off.count(sy.key) && std::find(o.slugs.begin(), o.slugs.end(), slug) != o.slugs.end())
                         covered = true;
         if (!covered)
             out.push_back(key);
@@ -1238,7 +1244,7 @@ std::vector<Row> SetupPage::emulator_rows(const App &app, std::vector<RowRef> *r
     {
         const Own &o = own_.at(key);
         char detail[96];
-        std::snprintf(detail, sizeof detail, "%d game%s  \xC2\xB7  no emulator found", o.games, o.games == 1 ? "" : "s");
+        std::snprintf(detail, sizeof detail, "%d game%s  \xC2\xB7  no emulator plays it", o.games, o.games == 1 ? "" : "s");
         add_own(key, detail);
     }
     Row next{RowKind::action, editing_ ? "Save" : "Continue", "", ""};
