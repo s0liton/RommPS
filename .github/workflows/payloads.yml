@@ -45,7 +45,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: platform/ps5/docker
-          tags: romm-sync-ps5sdk:v0.43
+          tags: romm-sync-ps5sdk:v0.43-crt1442
           load: true
           cache-from: type=gha,scope=ps5
           cache-to: type=gha,mode=max,scope=ps5,ignore-error=true
