@@ -1176,7 +1176,12 @@ static int smp_list_edit(const char *list, const cJSON *lines, int add) {
         int there = 0;
         cJSON_ArrayForEach(h, have) there |= !strcmp(h->valuestring, l->valuestring);
         if (there) continue;
-        o += (size_t)snprintf(out + o, room - o, "%s\n", l->valuestring);
+        /* room was sized for every line, but CodeQL can't count, so spell it out. */
+        const size_t ll = strlen(l->valuestring);
+        if (o + ll + 1 >= room) break;
+        memcpy(out + o, l->valuestring, ll);
+        o += ll;
+        out[o++] = '\n';
         changed = 1;
     }
     cJSON_Delete(have);
@@ -1254,8 +1259,11 @@ static int console_platform(const char *slug, const char *fs_slug) {
         size_t o = 0;
         mine[0] = 0;
         for (int i = 0; i < n; i++)
-            if (maps[i].console_games && o + strlen(maps[i].romm_slugs) + 2 < sizeof mine)
-                o += (size_t)snprintf(mine + o, sizeof mine - o, "%s%s", o ? "," : "", maps[i].romm_slugs);
+            if (maps[i].console_games && o + strlen(maps[i].romm_slugs) + 2 < sizeof mine) {
+                if (o) mine[o++] = ',';
+                str_copy(mine + o, sizeof mine - o, maps[i].romm_slugs);
+                o += strlen(mine + o);
+            }
         profiles_free(maps);
         pthread_mutex_lock(&lock);
         str_copy(slugs, sizeof slugs, mine);
