@@ -3,6 +3,12 @@
 FROM ubuntu:24.04
 
 ARG SDK_VERSION=v0.43
+# The SDK's startup code (crt1.o) from a later commit, like the PS4 image:
+# v0.43's crt/kernel.c stops at 13.60, so on anything newer __kernel_init()
+# returns -ENOSYS and the payload dies on a ud2 before main() even runs (#81).
+# dfcd88c knows 14.00 through 14.42. No release has all of those yet (v0.50
+# stops at 14.22), so drop this once one does.
+ARG SDK_CRT_COMMIT=dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
 ARG PACBREW_VERSION=v0.40.3
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -17,6 +23,12 @@ RUN wget -q -O /tmp/sdk.zip \
     && unzip -q /tmp/sdk.zip -d /opt \
     && rm /tmp/sdk.zip \
     && chmod +x /opt/ps5-payload-sdk/bin/*
+
+RUN git clone -q --filter=blob:none https://github.com/ps5-payload-dev/sdk /tmp/sdk-src \
+    && git -C /tmp/sdk-src checkout -q ${SDK_CRT_COMMIT} \
+    && make -C /tmp/sdk-src/crt LLVM_CONFIG=llvm-config-18 crt1.o >/dev/null \
+    && install -m 644 /tmp/sdk-src/crt/crt1.o /opt/ps5-payload-sdk/target/lib/crt1.o \
+    && rm -rf /tmp/sdk-src
 
 # The bundle carries its own SDK copy; only take the libraries and the
 # *-config scripts so the SDK stays at ${SDK_VERSION}.
