@@ -5,6 +5,7 @@
 #   shell        shellcheck on the Deck's scripts, and on the installer's .desktop (desktop-file-validate too)
 #   AppStream    the AppImage's metainfo, through appstreamcli, offline
 #   Python       a syntax check of the Deck's tools
+#   web page     no function declared twice in ui/index.html (the last one wins, silently)
 #   --tidy       also clang-tidy (.clang-tidy) on the Deck app and the C core: slower, and
 #                advisory (it reports, it doesn't fail the run)
 # Exits non-zero when a required check fails.
@@ -47,6 +48,13 @@ appstreamcli validate --no-net "$METAINFO" || fail=1
 
 echo "== python"
 python3 -m py_compile "${PYTHON[@]}" || fail=1
+
+echo "== web page"
+# Two functions with one name in ui/index.html: JavaScript keeps the last one
+# without a word, which is how the folder picker ended up calling the
+# Library's browse() and listing nothing for two months (#83).
+dups=$(grep -oE '^[[:space:]]*function [A-Za-z_$][A-Za-z0-9_$]*' ui/index.html | awk '{print $2}' | sort | uniq -d)
+[[ -z "$dups" ]] || { echo "ui/index.html declares these functions twice: $dups"; fail=1; }
 
 if [[ "${1:-}" == "--tidy" ]]; then
     echo "== clang-tidy (advisory)"

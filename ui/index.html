@@ -1066,27 +1066,29 @@ function openPicker(slug, which) {
   var o = wz.own[slug], e = ownEntries().filter(function (x) { return x.key === slug; })[0];
   $("pickTitle").textContent = "Choose the " + ["games", "saves", "save states"][which] + " folder for " + (e ? e.name : slug);
   $("picker").style.display = "";
-  browse(o.folders[which] || o.folders[0] || "");
+  browseFolders(o.folders[which] || o.folders[0] || "");
 }
-function browse(path) {
+// Not "browse": the Library has one of those (by platform or collection),
+// and the later function quietly won, so the picker never listed a thing (#83).
+function browseFolders(path) {
   api("GET", "/api/fs?path=" + encodeURIComponent(path)).then(function (r) {
     wz.pick.path = r.path; wz.pick.parent = r.parent;
     $("pickPath").textContent = r.path || "Pick where to start";
     $("pickUse").disabled = !r.path; $("pickUp").disabled = !r.path;
     $("pickList").innerHTML = r.folders.map(function (f) { return '<button class="small" style="display:block;margin:4px 0" data-f="' + esc(f) + '">' + esc(f) + "</button>"; }).join("") ||
       '<p class="muted">No folders here</p>';
-    each("#pickList button[data-f]", function (b) { b.onclick = function () { browse(!r.path ? b.dataset.f : r.path === "/" ? "/" + b.dataset.f : r.path + "/" + b.dataset.f); }; });
+    each("#pickList button[data-f]", function (b) { b.onclick = function () { browseFolders(!r.path ? b.dataset.f : r.path === "/" ? "/" + b.dataset.f : r.path + "/" + b.dataset.f); }; });
   }).catch(function () {
     // Not there (yet) or won't open: the nearest folder above it that will, then where to start.
     if (!path) return;
     var up = path === "/" ? "" : path.replace(/\/[^\/]*\/?$/, "");
     if (up === path) up = "";
     else if (!up && path !== "/") up = "/";
-    browse(up);
+    browseFolders(up);
   });
 }
 $("pickUse").onclick = function () { wz.own[wz.pick.slug].folders[wz.pick.which] = wz.pick.path; $("picker").style.display = "none"; renderOwn(); };
-$("pickUp").onclick = function () { browse(wz.pick.parent || ""); };
+$("pickUp").onclick = function () { browseFolders(wz.pick.parent || ""); };
 $("pickCancel").onclick = function () { $("picker").style.display = "none"; };
 function ownCustom() {
   return ownEntries().filter(function (e) { return wz.own[e.key] && wz.own[e.key].on; }).map(function (e) {
