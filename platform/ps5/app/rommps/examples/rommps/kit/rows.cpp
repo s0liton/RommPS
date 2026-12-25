@@ -107,7 +107,11 @@ RowEvent RowList::handle(const std::vector<Row> &rows, const hui::InputFrame &in
         int next = focus_ + step;
         while (next >= 0 && next < count && rows[static_cast<std::size_t>(next)].kind == RowKind::header)
             next += step;
-        if (next >= 0 && next < count)
+        // Off either end: round to the other one, past any headers there.
+        if ((next < 0 || next >= count) && !input.nav_repeat)
+            for (next = step > 0 ? 0 : count - 1; next >= 0 && next < count && rows[static_cast<std::size_t>(next)].kind == RowKind::header;)
+                next += step;
+        if (next >= 0 && next < count && next != focus_)
         {
             focus_ = next;
             feedback.play(Cue::focus);
@@ -186,12 +190,26 @@ void RowList::draw(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const 
         const float y = bounds.y + static_cast<float>(i) * kRowHeight - scroll_.value;
         if (y + kRowHeight < bounds.y || y > bounds.y + bounds.h)
             continue;
+        if (row.kind == RowKind::header && row.big)
+        {
+            ui::text(list, fonts.semibold, plain_text(row.label.c_str()), bounds.x + 32, y + kRowHeight - 22, 34, look.text);
+            if (!row.value.empty())
+                ui::text(list, fonts.semibold, plain_text(row.value.c_str()), bounds.x + bounds.w - 32, y + kRowHeight - 22, 22, look.muted,
+                         hui::gfx::Align::right);
+            continue;
+        }
         if (row.kind == RowKind::header)
         {
             std::string caps = plain_text(row.label.c_str());
             for (char &ch : caps)
                 ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
             ui::text(list, fonts.semibold, caps, bounds.x + 32, y + kRowHeight - 20, 18, look.muted);
+            // A second title, over what the rows say on the right.
+            caps = plain_text(row.value.c_str());
+            for (char &ch : caps)
+                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            if (!caps.empty())
+                ui::text(list, fonts.semibold, caps, bounds.x + bounds.w - 32, y + kRowHeight - 20, 18, look.muted, hui::gfx::Align::right);
             continue;
         }
         touch::zone(list, {bounds.x, y, bounds.w, kRowHeight}, this, i);
@@ -301,28 +319,33 @@ const char *step_option(std::span<const Named> options, const std::string &id, i
     return options[static_cast<std::size_t>(((at + step) % n + n) % n)].id;
 }
 
-std::string interval_label(int minutes)
+std::string sync_times(int interval, bool on_exit, bool on_start, bool on_change)
 {
-    char text[32];
-    if (minutes <= 0)
-        return "Off";
-    if (minutes < 60)
-        std::snprintf(text, sizeof text, "%d min", minutes);
-    else if (minutes % 60 == 0)
-        std::snprintf(text, sizeof text, "%d h", minutes / 60);
-    else
-        std::snprintf(text, sizeof text, "%d h %d min", minutes / 60, minutes % 60);
-    return text;
+    if (interval == 15 && on_exit && on_start && on_change)
+        return "auto";
+    if (interval == 0 && on_exit && on_start && !on_change)
+        return "games";
+    if (interval == 0 && !on_exit && !on_start && !on_change)
+        return "manual";
+    return "custom";
 }
 
-int step_interval(int minutes, int step)
+const char *sync_times_label(const std::string &id)
 {
-    constexpr int n = static_cast<int>(std::size(kIntervals));
-    int at = 0; // the nearest option at or below the current value
-    for (int i = 0; i < n; ++i)
-        if (kIntervals[i] <= minutes)
-            at = i;
-    return kIntervals[((at + step) % n + n) % n];
+    return id == "custom" ? "Custom" : label_of(kSyncTimes, id);
+}
+
+const char *sync_times_detail(const std::string &id)
+{
+    return id == "auto"     ? "While you play, when a game starts or closes, and every 15 minutes"
+           : id == "games"  ? "Nothing in between"
+           : id == "manual" ? "With Sync now on Home"
+                            : "As set on the web page";
+}
+
+std::string step_times(const std::string &id, int step)
+{
+    return id == "custom" ? kSyncTimes[0].id : step_option(kSyncTimes, id, step);
 }
 
 } // namespace rommps

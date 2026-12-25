@@ -205,7 +205,7 @@ void SyncView::load(App &app)
         break;
     case kActivity:
         title_ = "Activity";
-        subtitle_ = "Newest first";
+        subtitle_ = "";
         break;
     case kTracked:
         title_ = "Tracked saves";
@@ -213,7 +213,7 @@ void SyncView::load(App &app)
         break;
     case kGame:
         title_ = plain_text(name_.c_str());
-        subtitle_ = ROMM_BTN_CONFIRM " twice restores a version from RomM";
+        subtitle_ = "";
         break;
     }
     add({RowKind::info, "Loading", "", ""});

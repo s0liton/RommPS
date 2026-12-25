@@ -153,6 +153,16 @@ int plat_app_alive(const char *title_id) {
     return c.found;
 }
 
+/* One user, whoever is signed in. */
+int plat_account(char *id, size_t n, char *name, size_t nn) {
+    (void)id, (void)n, (void)name, (void)nn;
+    return -1;
+}
+int plat_accounts(plat_person *out, int max) {
+    (void)out, (void)max;
+    return 0;
+}
+
 int plat_running_title(char *title_id, size_t n) {
     struct appid_ctx c;
 
@@ -177,6 +187,18 @@ void plat_describe(char *buf, size_t n) {
 
 void plat_remove_old_tile(void) {}
 
+int plat_uninstall_app(const char *title_id, char *err, size_t en) {
+    (void)title_id;
+    snprintf(err, en, "nothing here uninstalls games");
+    return -1;
+}
+
+int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+    (void)path, (void)name;
+    snprintf(err, en, "packages can't be installed from here on the PS4 yet");
+    return -1;
+}
+
 int plat_is_mount(const char *path) { (void)path; return 0; }
 
 void plat_mounts_set(const plat_mount *mounts, int n) { (void)mounts; (void)n; }
@@ -189,6 +211,17 @@ void plat_app_version(char *out, size_t n) {
 
 /* Not used (can_relaunch is 0): GoldHEN's network loader (9090) crashes on
  * ELFs in 2.4b18.x, so a new version starts with the next jailbreak. */
+int plat_can_play(const plat_game *g) { return (void)g, 0; }
+int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
+    (void)g, (void)run;
+    snprintf(err, (size_t)en, "games can't be started from here on the PS4");
+    return -1;
+}
+int plat_show_app(void) { return -1; }
+int plat_close_app(void) { return 0; }
+int plat_app_place(char *out, size_t n) { (void)out; (void)n; return 0; }
+int plat_is_app(const char *title_id) { return !strcmp(title_id, "ROMM00002"); }
+
 int plat_launch_elf(const void *elf, size_t len) {
     (void)elf;
     (void)len;

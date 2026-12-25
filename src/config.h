@@ -29,7 +29,8 @@ typedef struct {
     int exit_delay_sec;
     int sync_states;          /* 0 off, 1 upload, 2 upload and download */
     int notify;
-    int update_check;         /* look for new releases once a day */
+    int update_check;         /* unused since 1.5.0: it always looks (kept so older configs still load) */
+    int update_install;       /* install new releases by itself, while nothing is being played */
     int keep_backups;         /* local copies kept per save */
     int server_versions;      /* versions RomM keeps per save, 0 keeps all */
     int download_concurrency; /* library downloads running at once */
@@ -42,8 +43,26 @@ typedef struct {
     char ps2_cards[16];       /* PS2's memory card method: "per_game", "shared" or "" (as its emulator keeps them) */
     int ps2_cards_checked;    /* memcard_keep_shared ran: from 1.4.0, one card per game is the default */
     char ui_theme[24];        /* web UI theme id (ui/themes/<id>.css) */
-    int cover_cache;          /* keep every game's cover on the console (covers.h) */
+    int esde_media;           /* give ES-DE the artwork of the games we download (esde.h) */
     char server_version[32];
+
+    /* Several people on one console (#60). token, device_id, username,
+     * user_id, client_device_identifier and romm_device_name above are always
+     * the active user's: the console account in account, "" until a second one
+     * matters. Everyone else waits in users, by account, with the same keys;
+     * one with no token plays here and has no RomM user. */
+    char account[24];
+    char account_name[64];
+    char first_account[24]; /* who had this console before there were others (users.h) */
+    int multi_user;         /* a second account has played here: each one's saves apart (users.h) */
+    cJSON *users; /* NULL or an array */
+    /* Which of an emulator's own players is whose, as the setup was told:
+     * {"<profile id>": {"<account>": "<player>"}}. NULL or an object. */
+    cJSON *players;
+    /* The same, for who has played as theirs since it was given to them. Until
+     * then it waits among the first account's. Where players are only numbers,
+     * the first account's next "player 1" is somebody else (profiles.c). */
+    cJSON *players_had;
 } config_t;
 
 extern config_t g_cfg;
@@ -66,5 +85,30 @@ const char *conflict_policy_name(conflict_policy p);
 /* The paired server is at least this version. */
 int config_server_at_least(int major, int minor, int patch);
 int config_is_paired(void);
+
+/* The three below: caller holds the lock and saves. Whoever has been using
+ * this console is that account from here on; nothing else changes. */
+void config_bind_account(const char *account, const char *name);
+/* Makes that account the active user: the one before is put away, and this
+ * one's pairing comes back, or none on its first time. 1 if it changed. The
+ * sync records go with it: state_set_user() right after saving. */
+int config_switch_account(const char *account, const char *name);
+/* Another account here is paired as this RomM user: 1, and its name. */
+int config_user_taken(const char *user_id, char *name, size_t n);
+/* Another account's record in users, made (with a device identifier of its
+ * own) when there's none. Not for the active one. NULL when out of memory. */
+cJSON *config_parked(const char *account, const char *name);
+/* The player account picked in that emulator, "" for none. */
+const char *config_player(const char *profile_id, const char *account);
+/* Everything kept for an account that isn't playing. */
+void config_forget_account(const char *account);
+/* account has had its turn as the player it was given. */
+int config_player_had(const char *profile_id, const char *account);
+/* Its turn is now: every player it was given is with it from here on. */
+void config_players_take(const char *account);
+/* The name an account had when it last played; as it was when not known. */
+void config_account_name(const char *account, char *out, size_t n);
+/* Whether anyone but the active user has a pairing here. */
+int config_others_paired(void);
 
 #endif

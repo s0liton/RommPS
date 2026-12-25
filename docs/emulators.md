@@ -126,13 +126,32 @@ PSP games, from its memory stick. Saves are PPSSPP's, shared with RetroArch's PP
 |---|---|---|---|---|---|---|---|
 | psp | `{root}/memstick/PSP/GAME` | `{rom_dir}` | a zip per game (psp), from `{root}/memstick/PSP/SAVEDATA` |  | `{rom_dir}` | `.state*` |  |
 
+### PS5SXP
+
+PSP games, from its memory stick in /data/PS5SXP. Saves are PPSSPP's, the same ones the Steam Deck's PPSSPP syncs.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| psp | `{root}/games` | `{rom_dir}` | a zip per game (psp), from `{root}/PSP/SAVEDATA` |  | `{rom_dir}` | `.state*` |  |
+
+### PS5SX3
+
+RPCS3. Each game's save folders, from its savedata. RomM's PS3UPDAT.PUP comes down to its folder, and it installs that itself when it starts.
+
+`{user_dir}`: `{root}/rpcs3`, else `/data/rpcs3`, the first that's there.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| ps3 | `{user_dir}/games` | `{rom_dir}` | a zip per game (ps3), from `{user_dir}/dev_hdd0/home/00000001/savedata` |  | `{rom_dir}` | `.state*` |  |
+
 ### FBNeo PS5
 
 Arcade games, with their BIOS sets beside them. Saves (NVRAM and EEPROM) and states sync in a slot of their own: RetroArch's FBNeo keeps them in other forms.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
-| arcade, fbneo, neogeoaes, neogeomvs, cps1, cps2, cps3 | `{root}/roms` | `{root}/saves` | `.nvram,.nv` | `{rom_stem}{ext}` | `{root}/states` | `.state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10` |  |
+| arcade, fbneo, cps1, cps2, cps3 | `{root}/roms` | `{root}/saves` | `.nvram,.nv` | `{rom_stem}{ext}` | `{root}/states` | `.state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10` |  |
+| neogeomvs, neogeoaes | `{root}/roms` | `{root}/saves` | `.nvram,.nv` | `{rom_stem}{ext}` | `{root}/states` | `.state1,.state2,.state3,.state4,.state5,.state6,.state7,.state8,.state9,.state10` |  |
 
 ### Porpoise
 
@@ -214,6 +233,14 @@ Switch 2 games (.nup), keys and saves: one user's, its first unless you pick ano
 |---|---|---|---|---|---|---|---|
 | switch-2 | `{root}/roms` | `{rom_dir}` | a zip per game (switch), from `{root}/user/nand/user/save/0000000000000000/{switch_user}` |  | `{rom_dir}` | `.state*` |  |
 
+### Mariachii
+
+Switch 2 games (.nup), no keys or firmware needed. One player's saves, its first unless you pick another, in a slot of their own: it keeps a game's saves for the player and for the console in one folder, which the other Switch emulators don't.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| switch-2 | `{root}/roms` | `{rom_dir}` | a zip per game (nxslot), from `{player_dir}/save` |  | not synced |  |  |
+
 ### Fceuxs5
 
 NES and Famicom Disk System. NES battery saves sync; a disk game's save is its whole disk (saves/FDS/<game>.fds), so only a disk image comes down for it.
@@ -284,6 +311,51 @@ Sega Saturn. Every game's saves share one backup RAM file, backup.bin, synced wh
 |---|---|---|---|---|---|---|---|
 | saturn | `{root}/games` | `{rom_dir}` | `.srm,.sav` | `{rom_stem}{ext}` | not synced |  | shared by every game. Shared cards (synced whole, while the system uses shared cards): `{root}/backup.bin`, only while the emulator is closed |
 
+### YmirStation
+
+Sega Saturn. Each game's own backup memory, named after the disc's product number, syncs as its save; the shared one (Settings > System) is backed up as a RomM memory card while YmirStation is closed. Cartridge memories and save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| saturn | `{root}/games` | `{root}/saves/backup` | `.bup` | `{game_id}{ext}` | not synced |  | one per game; can be shared by every game. One per game: Set the backup memory to each game's own in YmirStation's Settings > System (read from `{root}/YmirStation.ini`, `saturn_bup_shared`). Shared cards (synced whole, while the system uses shared cards): `{root}/saves/ymir_internal.bup`, only while the emulator is closed |
+
+### CycleStation
+
+SNES games (bsnes), .sfc and .smc, zipped or not. Saves are shared with Snes9x PS5 and RetroArch's SNES cores. Save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| snes, sfam | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+
+### TurboStation
+
+PC Engine and SuperGrafx HuCards (.pce, .sgx), CD games (.chd, .cue) and the System Cards (Geargrafx). Saves are shared with Beetle PCE PS5 and RetroArch's Beetle PCE. Save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| tg16, turbografx16--1, pce, pcengine | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| turbografx-cd, pcecd | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| supergrafx | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+
+### MegaStation
+
+Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of their own; Sega CD saves (one backup RAM per region) and save states don't sync yet.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| genesis, genesis-slash-megadrive, megadrive | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| sega32, sega-32x | `{root}/games` | `{root}/saves` | `.sav` | `{rom_stem}{ext}` | not synced |  |  |
+| segacd, sega-cd, megacd | `{root}/games` | not synced |  |  | not synced |  |  |
+
+### PS4 and PS5 games
+
+The console's own games. Packages are installed by the console; game folders and disk images go on ShadowMountPlus's list. Save data syncs as the console keeps it, in a slot of its own, only while the game is closed.
+
+| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
+|---|---|---|---|---|---|---|---|
+| ps5 | `{root}/games/PS5` | `{rom_dir}` | a zip per game (ps4), from `{ps_home}/savedata_prospero/{game_id}` |  | not synced |  |  |
+| ps4 | `{root}/games/PS4` | `{rom_dir}` | a zip per game (ps4), from `{ps_home}/savedata/{game_id}` |  | not synced |  |  |
+
 ## PS4
 
 ### pSNES
@@ -325,7 +397,8 @@ Arcade saves are the games' own memory (eeproms), backed up as they are.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|
-| arcade, fbneo, neogeoaes, neogeomvs, cps1, cps2, cps3 | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
+| arcade, fbneo, cps1, cps2, cps3 | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
+| neogeomvs, neogeoaes | `{root}/arcade` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
 | neo-geo-pocket-color, neo-geo-pocket, ngpc, ngp | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
 | colecovision | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |
 | msx | `{root}/{platform}` | `{root}/eeproms` | `.fs` | `{rom_stem}{ext}` | `{root}/saves` | `.state` |  |

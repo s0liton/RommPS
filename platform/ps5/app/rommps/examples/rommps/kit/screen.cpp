@@ -30,6 +30,7 @@
 #include "rommps_app.hpp"
 #include "rommps_look.hpp"
 #include "library_page.hpp"
+#include "notes_page.hpp"
 #include "settings_page.hpp"
 #include "setup_page.hpp"
 #include "sync_views.hpp"
@@ -38,6 +39,7 @@
 #include "ui/motion.hpp"
 
 #include <algorithm>
+#include <strings.h>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -70,7 +72,7 @@ enum Tab
     kSettings,
     kTabs
 };
-constexpr const char *kTabNames[kTabs] = {"Home", "Library", "Downloads", "Queue", "Settings"};
+constexpr const char *kTabNames[kTabs] = {"Home", "Library", "On " ROMM_MODEL, "Queue", "Settings"};
 
 constexpr const char *kTechniques[] = {
     "The background service's state, read through its local API on a worker thread",
@@ -146,7 +148,7 @@ class RommPS final : public app::Concept
         const bool calling = settings_.call().active();
         if (calling)
             settings_.call().update(input, dt, feedback);
-        if (ready && !sheet_open_ && !calling && !setup_.editing() && !view_.active())
+        if (ready && !sheet_open_ && !calling && !setup_.editing() && !view_.active() && !notes_.active())
         {
             int to = -1;
             if (input.is_pressed(Action::page_prev) || input.is_pressed(Action::page_next))
@@ -189,9 +191,20 @@ class RommPS final : public app::Concept
             collections_checked_ = true;
             app_.want_collections();
         }
-        if (ready && !pair_asked_ && app_.collections_need_pair() && !calling && !setup_.editing())
+        // RomM signed the console out (its token deleted or expired there):
+        // said once each time it happens, with the way back in.
+        if (app_.status().server_state.empty()) // not while it's merely unreachable for a moment, still signed out
+            signed_out_asked_ = false;
+        if (ready && app_.status().signed_out() && !signed_out_asked_ && !pair_open_ && !calling && !setup_.editing())
+        {
+            signed_out_asked_ = pair_open_ = pair_signed_out_ = true;
+            pair_list_.set_focus(0);
+            feedback.play(audio::Cue::modal_open);
+        }
+        if (ready && !pair_asked_ && !pair_open_ && app_.collections_need_pair() && !calling && !setup_.editing())
         {
             pair_asked_ = pair_open_ = true;
+            pair_signed_out_ = false;
             pair_list_.set_focus(0);
             feedback.play(audio::Cue::modal_open);
         }
@@ -200,16 +213,34 @@ class RommPS final : public app::Concept
             update_pair(input, dt, feedback);
             return;
         }
+        // An account nobody has seen here: whose RomM user is this? Once a launch, for each account.
+        if (ready && app_.status().accounts_ask && app_.status().account_id != who_asked_ && !calling && !sheet_open_ &&
+            !setup_.editing())
+        {
+            who_asked_ = app_.status().account_id;
+            setup_.ask_who();
+        }
         // Settings' Emulators opens that setup step on its own.
         if (settings_.take_emulators_request())
             setup_.edit_emulators();
         if (settings_.take_server_request())
-            setup_.edit_server();
+            setup_.edit_connection();
+        if (settings_.take_people_request())
+            setup_.set_up_people(app_);
+        if (settings_.take_notes_request())
+            notes_.open(app_, false);
+        // What's new, once after an update.
+        if (ready && app_.status().notes_fresh && app_.notes().known && !notes_.active() && !calling && !sheet_open_ &&
+            !setup_.editing() && !view_.active() && app_.starting().empty())
+        {
+            notes_.open(app_, true);
+            feedback.play(audio::Cue::modal_open);
+        }
         const bool setting_up = (!ready && app_.status().known && app_.status().reachable) || setup_.editing();
         if (setting_up && !setting_up_ && !setup_.editing())
             setup_.enter();
         setting_up_ = setting_up;
-        if (calling)
+        if (calling || !app_.starting().empty())
             ;
         else if (setting_up)
             setup_.update(app_, input, dt, feedback);
@@ -223,6 +254,8 @@ class RommPS final : public app::Concept
                 feedback.play(audio::Cue::focus);
             }
         }
+        else if (notes_.active())
+            notes_.update(app_, input, dt, feedback);
         else if (view_.active())
             view_.update(app_, input, dt, feedback);
         else if (tab_ == kHome)
@@ -282,12 +315,20 @@ class RommPS final : public app::Concept
             queue_scroll_.target = static_cast<float>(std::clamp(queue_row_ - 5, 0, std::max(0, qcount - 6)));
         queue_scroll_.update(dt, 14.0f);
 
-        installed_position_.target = static_cast<float>(installed_row_);
+        shelve();
+        const float at = shelf_.empty() ? 0.0f : shelf_[static_cast<std::size_t>(std::clamp(installed_row_, 0, static_cast<int>(shelf_.size()) - 1))].y;
+        installed_position_.target = at;
         installed_position_.update(dt, 20.0f);
-        const int icount = static_cast<int>(app_.installed().size());
         if (!installed_free_)
-            installed_scroll_.target = static_cast<float>(std::clamp(installed_row_ - 5, 0, std::max(0, icount - 6)));
+        {
+            // Only as far as the focus needs, its console's name in view when it's the first.
+            const float up = at - (installed_row_ == 0 || first_of_console(installed_row_) ? kHeadH : 0.0f);
+            installed_scroll_.target = std::clamp(std::clamp(installed_scroll_.target, at + 1.0f - kListRows, up), 0.0f,
+                                                  std::max(0.0f, shelf_h_ - kListRows));
+        }
         installed_scroll_.update(dt, 14.0f);
+        const rommps::Game *on = downloaded_game();
+        shelf_id_ = on ? on->id : 0;
     }
 
     void draw(app::Frame &frame) const override
@@ -312,6 +353,8 @@ class RommPS final : public app::Concept
             setup_.draw(list, context_.fonts, L, app_, clock_);
         else if (!ready)
             draw_not_ready(list);
+        else if (notes_.active())
+            notes_.draw(list, context_.fonts, L, app_);
         else if (view_.active())
             view_.draw(list, context_.fonts, L, app_, clock_);
         else if (tab_ == kHome)
@@ -336,6 +379,11 @@ class RommPS final : public app::Concept
         if (settings_.call().active())
         {
             settings_.call().draw(frame.overlay, context_.fonts, clock_);
+            return;
+        }
+        if (!app_.starting().empty())
+        {
+            draw_starting(frame.overlay);
             return;
         }
         if (move_open_)
@@ -376,12 +424,73 @@ class RommPS final : public app::Concept
         return tab_ == kLibrary && !sheet_open_ ? library_.focused(app_) : nullptr;
     }
 
+    // ---------------------------------------------------------------- the Downloads tab's order
+
+    struct Shelved
+    {
+        int index = 0; // in the app's installed()
+        std::string console;
+        int of = 0;     // the console's games
+        float y = 0.0f; // from the list's top, in rows
+    };
+
+    const rommps::Game *shelf_game(const Shelved &s) const
+    {
+        const auto &games = app_.installed();
+        return s.index < static_cast<int>(games.size()) ? &games[static_cast<std::size_t>(s.index)] : nullptr;
+    }
+
+    bool first_of_console(int row) const
+    {
+        const auto i = static_cast<std::size_t>(row);
+        return row == 0 || shelf_[i].console != shelf_[i - 1].console;
+    }
+
+    // The games by console, each by name. Made again only when they change.
+    void shelve()
+    {
+        const auto &games = app_.installed();
+        double sum = static_cast<double>(app_.platforms().size());
+        for (const rommps::Game &g : games)
+            sum = std::fmod(sum * 31.0 + g.id, 1e12);
+        if (sum == shelf_of_)
+            return;
+        shelf_of_ = sum;
+        const int focus = shelf_id_; // the game it's on keeps the focus, wherever it goes
+        shelf_.clear();
+        for (std::size_t i = 0; i < games.size(); ++i)
+        {
+            const rommps::Platform *p = app_.platform_by_id(games[i].platform_id);
+            shelf_.push_back({static_cast<int>(i), p ? p->name : "Other"});
+        }
+        std::sort(shelf_.begin(), shelf_.end(), [&games](const Shelved &a, const Shelved &b) {
+            if (a.console != b.console)
+                return a.console < b.console;
+            const int c = strcasecmp(games[static_cast<std::size_t>(a.index)].name.c_str(), games[static_cast<std::size_t>(b.index)].name.c_str());
+            return c ? c < 0 : a.index < b.index;
+        });
+        shelf_h_ = 0.0f;
+        for (std::size_t i = 0, from = 0; i < shelf_.size(); ++i)
+        {
+            if (first_of_console(static_cast<int>(i)))
+            {
+                shelf_h_ += kHeadH;
+                from = i;
+            }
+            shelf_[i].y = shelf_h_;
+            shelf_h_ += 1.0f;
+            for (std::size_t k = from; k <= i; ++k)
+                shelf_[k].of = static_cast<int>(i - from) + 1;
+            if (focus && games[static_cast<std::size_t>(shelf_[i].index)].id == focus)
+                installed_row_ = static_cast<int>(i);
+        }
+    }
+
     // The game the Downloads list's focus is on (nullptr when there is none).
     const rommps::Game *downloaded_game() const
     {
-        const auto &games = app_.installed();
-        return installed_row_ >= 0 && installed_row_ < static_cast<int>(games.size())
-                   ? &games[static_cast<std::size_t>(installed_row_)]
+        return installed_row_ >= 0 && installed_row_ < static_cast<int>(shelf_.size())
+                   ? shelf_game(shelf_[static_cast<std::size_t>(installed_row_)])
                    : nullptr;
     }
 
@@ -461,12 +570,16 @@ class RommPS final : public app::Concept
     {
         sheet_game_ = g;
         app_.check_on_console(g.id);
+        sheet_since_ = clock_;
         sheet_open_ = true;
         addons_open_ = false;
         addons_drag_ = 0.0f;
         versions_open_ = false;
         remove_hold_ = -1; // a hold from before doesn't carry over
-        action_ = 0;
+        action_ = way_ = ways_asked_ = action_count_ = 0;
+        disc_ = -1;
+        play_version_ = 0;
+        action_kind_ = -1;
         action_position_.snap(0.0f);
         summary_scroll_.snap(0.0f);
         summary_target_ = summary_hold_ = summary_max_ = 0.0f;
@@ -483,7 +596,7 @@ class RommPS final : public app::Concept
     {
         std::string label;
         bool enabled;
-        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions (Circle closes the sheet)
+        int kind; // 0 download, 1 cancel, 3 remove, 4 saves and states, 5 updates and DLC, 6 versions, 7 install, 8 favorite, 9 play (Circle closes the sheet), 10 which disc to play, 11 which version to play
     };
 
     std::vector<SheetAction> sheet_actions() const
@@ -493,6 +606,17 @@ class RommPS final : public app::Concept
         const rommps::Platform *p = app_.platform_by_id(sheet_game_.platform_id);
         const rommps::Download *d = g ? version_download() : nullptr;
         const rommps::Details &info = app_.details(sheet_game_.id);
+        if (!(d && d->active()) && !app_.ways(play_rom()).empty())
+        {
+            actions.push_back({"Play", true, 9});
+            // Versions on the console that are games of their own (Gran
+            // Turismo 2's Arcade and Simulation): which one Play starts.
+            if (play_versions().size() > 1)
+                actions.push_back({"Version", true, 11});
+            // Discs that are different games, not one game's parts: which to start.
+            if (app_.play_discs(play_rom()).size() > 1)
+                actions.push_back({"Disc", true, 10});
+        }
         if (!info.versions.empty() && !(p && p->profile.empty()))
         {
             // Every version of the game, in a list of its own, which shows
@@ -507,7 +631,11 @@ class RommPS final : public app::Concept
             actions.push_back({"Hold to cancel download", true, 1});
         else if (g && app_.on_console(*g))
         {
-            actions.push_back({"Hold to delete this game", true, 3});
+            // A package that's down and the console hasn't installed (it
+            // turned it down, or the game was deleted from the console).
+            if (g->package && !g->app_installed)
+                actions.push_back({"Install", true, 7});
+            actions.push_back({g->package && g->app_installed ? "Uninstall (hold)" : "Delete (hold)", true, 3});
             actions.push_back({"Saves and states", true, 4});
         }
         else if (p && p->profile.empty())
@@ -515,13 +643,25 @@ class RommPS final : public app::Concept
         else if (g->archived || !info.archived.empty())
             actions.push_back({"Archived: can't download", false, 0});
         else
-            actions.push_back({"Download", true, 0});
+            actions.push_back({g->package ? "Install" : "Download", true, 0}); // a package installs once it's down
         // A Switch game's update and DLC, which come with it.
         if (!info.addons.empty())
             actions.push_back({std::string(info.bundle ? "In this folder (" : "Updates and DLC (") +
                                    std::to_string(info.addons.size()) + ")",
                                true, 5});
+        actions.push_back({sheet_favorite() ? "Remove from favorites" : "Add to favorites", true, 8});
         return actions;
+    }
+
+    // Any of its versions is one of the user's favorites.
+    bool sheet_favorite() const
+    {
+        if (app_.favorite(sheet_game_.id))
+            return true;
+        for (const rommps::Details::Version &v : app_.details(sheet_game_.id).versions)
+            if (app_.favorite(v.id))
+                return true;
+        return false;
     }
 
     // A download of the sheet's game, whichever of its versions it is.
@@ -660,9 +800,9 @@ class RommPS final : public app::Concept
                 addons_top_ = std::max(addons_top_ - 1, 0);
             if (input.nav == Direction::up || input.nav == Direction::down)
             {
-                const int next = std::clamp(addons_top_ + (input.nav == Direction::down ? 1 : -1), 0,
-                                            std::max(0, n - kAddonRows));
-                if (next != addons_top_)
+                const int next = rommps::wrap_step(addons_top_, input.nav == Direction::down ? 1 : -1, std::max(0, n - kAddonRows) + 1,
+                                           input.nav_repeat);
+                if (next >= 0 && next != addons_top_)
                 {
                     addons_top_ = next;
                     feedback.play(audio::Cue::focus, 1.0f, 0.35f);
@@ -675,8 +815,20 @@ class RommPS final : public app::Concept
             }
             return;
         }
+        // A version of the game rather than the game itself: its ways to play too.
+        if (const int here = play_rom(); here && here != ways_asked_ && !app_.ways_known(here))
+            app_.check_on_console(ways_asked_ = here);
         const std::vector<SheetAction> actions = sheet_actions();
         const int count = static_cast<int>(actions.size());
+        // An action that turned up above keeps the focus where it was.
+        if (count != action_count_ && action_ > 0)
+            for (int i = 0; i < count; ++i)
+                if (actions[static_cast<std::size_t>(i)].kind == action_kind_)
+                {
+                    action_ = i;
+                    action_position_.snap(static_cast<float>(i));
+                }
+        action_count_ = count;
         if (const touch::Touch t = touch::take(&action_); t.index >= 0 && t.index < count)
         {
             action_ = t.index;
@@ -699,16 +851,49 @@ class RommPS final : public app::Concept
             summary_target_ = std::clamp(summary_target_ + held * 160.0f * dt, 0.0f, summary_max_);
         if ((input.nav == Direction::up || input.nav == Direction::down) && !(scrolling || (input.nav_repeat && summary_max_ > 0.0f)))
         {
-            const int next = std::clamp(action_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
-            if (next != action_)
+            const int next = rommps::wrap_step(action_, input.nav == Direction::down ? 1 : -1, count, input.nav_repeat);
+            if (next >= 0 && next != action_)
             {
                 action_ = next;
                 feedback.play(audio::Cue::focus, 1.0f, 0.35f);
             }
         }
         action_ = std::clamp(action_, 0, count - 1);
-        if (actions[static_cast<std::size_t>(action_)].kind != 3)
+        action_kind_ = actions[static_cast<std::size_t>(action_)].kind;
+        if (action_kind_ != 3)
             remove_hold_ = -1;
+        // Version: left and right pick which; its emulators and discs follow.
+        if (action_kind_ == 11 && (input.nav == Direction::left || input.nav == Direction::right))
+        {
+            const int n = static_cast<int>(play_versions().size());
+            if (n > 1)
+            {
+                play_version_ = (std::min(play_version_, n - 1) + (input.nav == Direction::right ? 1 : n - 1)) % n;
+                way_ = 0;
+                disc_ = -1;
+                feedback.play(audio::Cue::focus, 1.0f, 0.35f);
+            }
+        }
+        // Disc: left and right pick which, round and round.
+        if (action_kind_ == 10 && (input.nav == Direction::left || input.nav == Direction::right))
+        {
+            const int n = static_cast<int>(app_.play_discs(play_rom()).size());
+            if (n > 1)
+            {
+                disc_ = (disc_index() + (input.nav == Direction::right ? 1 : n - 1)) % n;
+                feedback.play(audio::Cue::focus, 1.0f, 0.35f);
+            }
+        }
+        // Play: left and right pick the emulator, where there's more than one.
+        if (action_kind_ == 9 && (input.nav == Direction::left || input.nav == Direction::right))
+        {
+            const int n = static_cast<int>(app_.ways(play_rom()).size());
+            if (n > 1)
+            {
+                way_ = (std::min(way_, n - 1) + (input.nav == Direction::right ? 1 : n - 1)) % n;
+                feedback.play(audio::Cue::focus, 1.0f, 0.35f);
+            }
+        }
         if (actions[static_cast<std::size_t>(action_)].kind == 1)
         {
             if (hold_to_cancel(input, dt, version_download(), feedback))
@@ -732,12 +917,49 @@ class RommPS final : public app::Concept
                 feedback.rumble(0.7f, 0.18f);
                 sheet_open_ = false;
             }
+            else if ((a.kind == 9 || a.kind == 10 || a.kind == 11) && g)
+            {
+                const int id = play_rom();
+                const std::vector<rommps::App::Way> &ways = app_.ways(id);
+                const std::vector<rommps::App::Disc> &discs = app_.play_discs(id);
+                const std::size_t w = static_cast<std::size_t>(way_);
+                const int di = disc_index();
+                starting_game_ = *g;
+                starting_way_ = w < ways.size() ? ways[w].name : "";
+                app_.play(id, g->name, w > 0 && w < ways.size() ? ways[w].id : "",
+                          di >= 0 && di < static_cast<int>(discs.size()) ? discs[static_cast<std::size_t>(di)].id : "");
+                feedback.play(audio::Cue::launch);
+                feedback.rumble(0.7f, 0.18f);
+            }
+            else if (a.kind == 7 && g)
+            {
+                app_.install(g->id, g->name);
+                feedback.play(audio::Cue::launch);
+                feedback.rumble(0.7f, 0.18f);
+                sheet_open_ = false;
+            }
             else if (a.kind == 4 && g)
             {
                 feedback.play(audio::Cue::select);
                 sheet_open_ = false;
                 const int id = version_on_console();
                 view_.open(app_, rommps::SyncView::kGame, id ? id : g->id, g->name);
+            }
+            else if (a.kind == 8)
+            {
+                const bool on = !sheet_favorite();
+                feedback.play(audio::Cue::toggle);
+                if (on)
+                    app_.set_favorite(g->id, true);
+                else
+                {
+                    const std::vector<rommps::Details::Version> versions = app_.details(g->id).versions;
+                    if (app_.favorite(g->id))
+                        app_.set_favorite(g->id, false);
+                    for (const rommps::Details::Version &v : versions)
+                        if (v.id != g->id && app_.favorite(v.id))
+                            app_.set_favorite(v.id, false);
+                }
             }
             else if (a.kind == 5)
             {
@@ -1056,11 +1278,11 @@ class RommPS final : public app::Concept
                         clock_);
     }
 
-    // ---------------------------------------------------------------- collections need pairing again
+    // ---------------------------------------------------------------- pairing again: for collections, or signed out
 
-    static std::vector<rommps::Row> pair_rows()
+    std::vector<rommps::Row> pair_rows() const
     {
-        return {{rommps::RowKind::action, "Open Settings"}, {rommps::RowKind::action, "Not now"}};
+        return {{rommps::RowKind::action, "Pair again"}, {rommps::RowKind::action, "Not now"}};
     }
 
     void update_pair(const InputFrame &pad, float dt, app::Feedback &feedback)
@@ -1080,9 +1302,7 @@ class RommPS final : public app::Concept
         {
             feedback.play(audio::Cue::select);
             pair_open_ = false;
-            tab_ = kSettings;
-            tab_age_ = 0.0f;
-            settings_.enter(app_);
+            setup_.pair_again(app_);
         }
     }
 
@@ -1096,10 +1316,14 @@ class RommPS final : public app::Concept
         solid.a = 1.0f;
         list.rounded_rect(box, L.radius, solid);
         draw_panel(list, box);
-        ui::text(list, context_.fonts.display, "Collections are here", box.x + 48, box.y + 84, 40, L.panel_text);
+        ui::text(list, context_.fonts.display, pair_signed_out_ ? "Signed out of RomM" : "Collections are here", box.x + 48,
+                 box.y + 84, 40, L.panel_text);
         ui::paragraph(list, context_.fonts.regular,
-                      "RomM's collections now show in the Library. To see them, pair with RomM again: in Settings, "
-                      "Unpair from RomM, then pair. Your games and saves stay.",
+                      pair_signed_out_
+                          ? "RomM no longer accepts this " ROMM_HERE "'s pairing, so nothing syncs or downloads. Pair again to "
+                            "carry on. Your games and saves stay."
+                          : "RomM's collections now show in the Library. To see them, pair with RomM again. "
+                            "Your games and saves stay.",
                       box.x + 48, box.y + 146, 26, box.w - 96, 36, L.muted, 4);
         pair_list_.draw(list, context_.fonts, L, pair_rows(), {box.x + 16, box.y + 300, box.w - 32, 2 * rommps::RowList::kRowHeight},
                         clock_);
@@ -1115,8 +1339,8 @@ class RommPS final : public app::Concept
         input = touch_list(input, &queue_row_, queue_scroll_, queue_free_, count, feedback);
         if ((input.nav == Direction::up || input.nav == Direction::down) && count > 0)
         {
-            const int next = std::clamp(queue_row_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
-            if (next != queue_row_)
+            const int next = rommps::wrap_step(queue_row_, input.nav == Direction::down ? 1 : -1, count, input.nav_repeat);
+            if (next >= 0 && next != queue_row_)
             {
                 queue_row_ = next;
                 feedback.play(audio::Cue::focus);
@@ -1155,14 +1379,61 @@ class RommPS final : public app::Concept
     void update_downloads(const InputFrame &pad, float dt, app::Feedback &feedback)
     {
         InputFrame input = pad;
-        const int count = static_cast<int>(app_.installed().size());
+        shelve();
+        const int count = static_cast<int>(shelf_.size());
         // The list can get shorter at any tick (a game removed on its sheet).
         installed_row_ = std::clamp(installed_row_, 0, std::max(0, count - 1));
-        input = touch_list(input, &installed_row_, installed_scroll_, installed_free_, count, feedback);
+        const touch::Touch t = touch::take(&installed_row_);
+        if (touch::scroll(installed_scroll_, t, kListRowH, shelf_h_ - kListRows))
+            installed_free_ = true;
+        if (t.index >= 0 && t.index < count)
+        {
+            installed_row_ = t.index;
+            installed_free_ = false;
+            input = touch::with(input, t);
+        }
+        else if (installed_free_ && input.nav != Direction::none && count > 0)
+        {
+            // Back on the pad: from the last row in view.
+            installed_free_ = false;
+            installed_row_ = 0;
+            while (installed_row_ + 1 < count &&
+                   shelf_[static_cast<std::size_t>(installed_row_ + 1)].y + 1.0f <= installed_scroll_.value + kListRows)
+                ++installed_row_;
+            feedback.play(audio::Cue::focus);
+            input.nav = Direction::none;
+        }
+        // Left and right go from console to console.
+        if ((input.nav == Direction::left || input.nav == Direction::right) && count > 0)
+        {
+            int next = installed_row_;
+            if (input.nav == Direction::right)
+            {
+                do
+                    ++next;
+                while (next < count && !first_of_console(next));
+            }
+            else
+            {
+                while (next > 0 && !first_of_console(next))
+                    --next;
+                if (next == installed_row_ && next > 0)
+                    do
+                        --next;
+                    while (next > 0 && !first_of_console(next));
+            }
+            if (next != installed_row_ && next < count)
+            {
+                installed_row_ = next;
+                feedback.play(audio::Cue::focus);
+            }
+            else if (!input.nav_repeat)
+                refuse(feedback, 0.0f);
+        }
         if ((input.nav == Direction::up || input.nav == Direction::down) && count > 0)
         {
-            const int next = std::clamp(installed_row_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
-            if (next != installed_row_)
+            const int next = rommps::wrap_step(installed_row_, input.nav == Direction::down ? 1 : -1, count, input.nav_repeat);
+            if (next >= 0 && next != installed_row_)
             {
                 installed_row_ = next;
                 feedback.play(audio::Cue::focus);
@@ -1179,11 +1450,13 @@ class RommPS final : public app::Concept
 
     // ---------------------------------------------------------------- touch
 
-    // Downloads' and Queue's lists (six rows in view, kListRowH apart): a row
+    // The Queue's list (six rows in view, kListRowH apart): a row
     // tapped takes the focus and Cross; a drag scrolls the list, and Up or
     // Down then picks up from the bottom row in view, where the focus sits
     // when the pad scrolls them.
     static constexpr float kListRowH = 110.0f;
+    static constexpr float kListRows = 6.0f; // in view
+    static constexpr float kHeadH = 0.62f;   // a console's name in Downloads, in rows
 
     InputFrame touch_list(InputFrame input, int *row, tween::Spring &scroll, bool &free, int count, app::Feedback &feedback)
     {
@@ -1244,7 +1517,23 @@ class RommPS final : public app::Concept
         const bool old_payload = s.reachable && app_.payload_too_old();
         const bool connected = s.known && s.reachable && !old_payload && s.paired;
         float left = 1824; // where the line starts, for the dot
-        if (connected)
+        // Downloads under way take the server's place: how fast, and how many.
+        double speed = 0;
+        int running = 0, waiting = 0;
+        for (const rommps::Download &d : app_.queue())
+            if (d.running())
+                speed += d.speed, ++running;
+            else if (d.status == "queued")
+                ++waiting;
+        if (connected && (running || waiting))
+        {
+            char count[48];
+            std::snprintf(count, sizeof count, running ? "  \xC2\xB7  %d downloading" : "%d waiting", running ? running : waiting);
+            left -= ui::text(list, fonts.regular, count, left, 90, 22, L.muted, gfx::Align::right);
+            if (running)
+                left -= ui::text(list, fonts.semibold, rommps::human_size(speed) + "/s", left, 90, 22, accent(), gfx::Align::right);
+        }
+        else if (connected)
         {
             // "<user> @ host:port", the user in bold, and a lock when it's HTTPS.
             const std::size_t scheme = s.server.find("://");
@@ -1267,6 +1556,7 @@ class RommPS final : public app::Concept
             const std::string where = !s.known       ? "Connecting"
                                       : !s.reachable ? "The background service isn't running"
                                       : old_payload  ? "Updating the background service " + s.version
+                                      : s.accounts_on && !s.account.empty() ? s.account + " has no RomM user linked"
                                                      : "Not paired";
             left -= ui::text(list, fonts.regular, context_.fonts.regular.font->fit(where, 22, 640), left, 90, 22, L.muted,
                              gfx::Align::right);
@@ -1281,8 +1571,13 @@ class RommPS final : public app::Concept
                     : s.reachable ? L.warning
                                   : L.danger);
         if (trouble)
-            ui::text(list, fonts.semibold, "Difficulties connecting to server", 1824, 122, 20, L.warning.with_alpha(pulse),
-                     gfx::Align::right);
+            ui::text(list, fonts.semibold,
+                     s.server_state == "offline"      ? "No network connection"
+                     : s.server_state == "no_answer"  ? "RomM isn't answering"
+                     : s.server_state == "not_romm"   ? "No RomM at the server's address"
+                     : s.signed_out()                 ? "Signed out of RomM"
+                                                      : "Difficulties connecting to server",
+                     1824, 122, 20, L.warning.with_alpha(pulse), gfx::Align::right);
         list.pop_opacity();
     }
 
@@ -1308,9 +1603,7 @@ class RommPS final : public app::Concept
                  !s.known ? "Connecting to the background service" : starting ? "Starting the background service" : "The background service isn't running", x,
                  panel.y + 120, 56, L.panel_text);
         ui::paragraph(list, fonts.regular,
-                      starting ? ROMM_APP " syncs through a background service, and starts it for you. "
-                                 "This takes a few seconds."
-                               : ROMM_SERVICE_DOWN,
+                      starting ? "" : ROMM_SERVICE_DOWN,
                       x, panel.y + 190, 28, 1060, 42, L.panel_muted, 4);
         if (!starting && !app_.payload_error().empty())
             ui::text(list, fonts.regular, fonts.regular.font->fit(rommps::plain_text(app_.payload_error().c_str()), 22, 1060), x,
@@ -1533,47 +1826,54 @@ class RommPS final : public app::Concept
     {
         const ui::Fonts &fonts = context_.fonts;
         const rommps::Look &L = look();
-        const auto &games = app_.installed();
         const float in = tween::stagger(tab_age_, 1, 0.08f, 0.6f);
         list.push_opacity(in);
         ui::text(list, fonts.display, "Downloads", kMargin, 240, 64, L.text);
         // Top right: how many games this console keeps.
-        if (!games.empty())
+        if (!shelf_.empty())
         {
             char count[48];
-            std::snprintf(count, sizeof count, games.size() == 1 ? "1 game" : "%d games",
-                          static_cast<int>(games.size()));
+            std::snprintf(count, sizeof count, shelf_.size() == 1 ? "1 game" : "%d games",
+                          static_cast<int>(shelf_.size()));
             ui::text(list, fonts.regular, count, 1824, 240, 24, L.muted, gfx::Align::right);
         }
-        if (games.empty())
+        if (shelf_.empty())
         {
             ui::text(list, fonts.regular, "Nothing on this " ROMM_HERE " yet.", kMargin, 310, 28, L.muted);
-            ui::text(list, fonts.regular, "Games you download from your library land here.", kMargin, 348, 22,
-                     L.muted.with_alpha(0.7f));
             list.pop_opacity();
             return;
         }
-        constexpr float kRowH = 110.0f;
+        constexpr float kRowH = kListRowH;
         const float top = 300.0f;
         const float scroll = installed_scroll_.value;
-        // One row past the band on each side, hidden by the clip below.
-        const int first = std::max(0, static_cast<int>(std::floor(scroll)) - 1);
+        list.push_clip({0, top, kScreenW, kListRows * kRowH});
         list.rounded_rect(
             {kMargin - 24, top + (installed_position_.value - scroll) * kRowH, 1776, kRowH - 14}, 26,
             L.text.with_alpha(0.1f));
-        list.push_clip({0, top, kScreenW, 6 * kRowH});
-        touch::zone(list, {0, top, kScreenW, 6 * kRowH}, &installed_row_, -1);
-        for (int i = first; i < static_cast<int>(games.size()) && i < first + 9; ++i)
+        touch::zone(list, {0, top, kScreenW, kListRows * kRowH}, &installed_row_, -1);
+        for (int i = 0; i < static_cast<int>(shelf_.size()); ++i)
         {
-            const rommps::Game &g = games[static_cast<std::size_t>(i)];
-            const float y = top + (static_cast<float>(i) - scroll) * kRowH;
+            const Shelved &row = shelf_[static_cast<std::size_t>(i)];
+            const rommps::Game *game = shelf_game(row);
+            // (one past the band on each side, hidden by the clip)
+            if (!game || row.y < scroll - 1.0f)
+                continue;
+            if (row.y - kHeadH > scroll + kListRows)
+                break;
+            const rommps::Game &g = *game;
+            const float y = top + (row.y - scroll) * kRowH;
+            if (first_of_console(i))
+            {
+                const float hy = y - kHeadH * kRowH + 44;
+                const float w = ui::text(list, fonts.semibold, ui::upper(row.console), kMargin, hy, 20, L.accent, gfx::Align::left, 3.0f);
+                ui::text(list, fonts.regular, std::to_string(row.of), kMargin + w + 18, hy, 20, L.muted);
+            }
             touch::zone(list, {kMargin - 24, y, 1776, kRowH - 14}, &installed_row_, i);
             const Rect thumb{kMargin, y + 8, 66, 88};
             rommps::draw_cover(list, fonts, L, app_, &g, thumb, 1.0f, 10, false);
             ui::text(list, fonts.semibold, context_.fonts.semibold.font->fit(g.name, 28, 1160), kMargin + 96, y + 42,
                      28, L.text);
-            const rommps::Platform *p = app_.platform_by_id(g.platform_id);
-            std::string meta = (p ? p->name + "  \xC2\xB7  " : std::string()) + rommps::human_size(g.size);
+            std::string meta = rommps::human_size(g.size);
             if (!g.addon.empty()) // an update or DLC whose game isn't here, not a game of its own
                 meta = std::string(g.addon == "dlc" ? "DLC" : "Update") + "  \xC2\xB7  " + meta;
             Color meta_colour = L.muted;
@@ -1581,7 +1881,7 @@ class RommPS final : public app::Concept
             {
                 char pct[16];
                 std::snprintf(pct, sizeof pct, "%d%%", static_cast<int>(d->progress() * 100.0f));
-                meta = (p ? p->name + "  \xC2\xB7  " : std::string()) + "Downloading " + pct;
+                meta = std::string("Downloading ") + pct;
                 meta_colour = L.text;
             }
             ui::text(list, fonts.regular, context_.fonts.regular.font->fit(meta, 22, 1200), kMargin + 96, y + 80, 22,
@@ -1695,12 +1995,33 @@ class RommPS final : public app::Concept
         if (!about.empty() || rating[0])
         {
             float w = about.empty() ? -24.0f
-                                    : ui::text(list, fonts.semibold, fonts.semibold.font->fit(about, 22, 660 - rating_w - 24),
-                                               x, y, 22, acc);
+                                    : rommps::marquee(list, fonts.semibold, about, x, y, 22, 660 - rating_w - 24, acc, clock_ - sheet_since_);
             if (rating[0])
             {
                 list.star(x + w + 24 + 9, y - 8, 10, acc);
                 ui::text(list, fonts.semibold, rating, x + w + 24 + 26, y, 22, L.panel_text.with_alpha(0.85f));
+            }
+            y += 40;
+        }
+        // The download's size, and the achievements RomM knows of, after a cup.
+        {
+            std::string size = rommps::human_size(g->size) + (g->multi ? ", several files" : "");
+            if (info.updates || info.dlc)
+                size += " + " + std::string(info.updates ? "update" : "") + (info.updates && info.dlc ? " and " : "") +
+                        (info.dlc ? std::to_string(info.dlc) + " DLC" : "");
+            const float w = ui::text(list, fonts.semibold, size, x, y, 22, L.panel_text);
+            if (info.achievements > 0)
+            {
+                const float cx = x + w + 24 + 9, top = y - 17;
+                list.ring(cx - 7, top + 5, 5, 2, acc);
+                list.ring(cx + 7, top + 5, 5, 2, acc);
+                list.rounded_rect({cx - 7, top, 14, 8}, 1, acc);
+                list.circle(cx, top + 7, 7, acc);
+                list.rounded_rect({cx - 1.5f, top + 12, 3, 5}, 0, acc);
+                list.rounded_rect({cx - 6, top + 16, 12, 3}, 1, acc);
+                ui::text(list, fonts.semibold,
+                         std::to_string(info.achievements_earned) + "/" + std::to_string(info.achievements) + " achievements",
+                         cx + 17, y, 22, L.panel_text.with_alpha(0.85f));
             }
             y += 52;
         }
@@ -1737,13 +2058,17 @@ class RommPS final : public app::Concept
         std::string line;
         for (const std::string &f : facts)
             line += (line.empty() ? "" : "  \xC2\xB7  ") + f;
-        // The file and emulator, last; for an archive, why it can't come down.
-        std::string file = rommps::human_size(g->size) + (g->multi ? ", several files" : "");
-        if (info.updates || info.dlc)
-            file += " + " + std::string(info.updates ? "update" : "") + (info.updates && info.dlc ? " and " : "") +
-                    (info.dlc ? std::to_string(info.dlc) + " DLC" : "");
-        if (p && !p->profile.empty())
-            file += "  \xC2\xB7  plays with " + p->profile;
+        // The emulator, last; for an archive, why it can't come down.
+        std::string file;
+        if (p && !p->native && !p->profile.empty())
+        {
+            // "Playable in A", "A and B", "A, B and C".
+            const std::vector<std::string> one{p->profile};
+            const std::vector<std::string> &in = p->profiles.empty() ? one : p->profiles;
+            file = "Playable in ";
+            for (std::size_t i = 0; i < in.size(); ++i)
+                file += (i == 0 ? "" : i + 1 == in.size() ? " and " : ", ") + in[i];
+        }
         const bool archived = g->archived || !info.archived.empty();
         if (archived)
             file = info.archived.empty() ? "This download is archived. Decompress it on your RomM server first."
@@ -1791,7 +2116,102 @@ class RommPS final : public app::Concept
                 list.triangle({label_x, y + 31, 16, 10}, ink, 0.0f, 3.14159f);
                 label_x += 30;
             }
+            if (a.kind == 8)
+            {
+                rommps::draw_heart(list, label_x + 11, y + 36, 11, sheet_favorite() ? Color::rgb(0xff5c7a) : focused ? gfx::mix(L.highlight, L.on_highlight, 0.45f) : gfx::mix(L.panel, L.panel_text, 0.45f).with_alpha(1.0f));
+                label_x += 36;
+            }
+            if (a.kind == 11)
+            {
+                // The version under it, by what sets it apart, between arrows.
+                ui::text(list, fonts.regular, context_.fonts.regular.font->fit(play_version_name(), 18, 350), label_x, y + 57, 18,
+                         ink.with_alpha(0.75f));
+                if (focused)
+                {
+                    list.triangle({ax + 460 - 62, y + 31, 10, 10}, ink, 0.0f, -1.5708f);
+                    list.triangle({ax + 460 - 42, y + 31, 10, 10}, ink, 0.0f, 1.5708f);
+                }
+                ui::text(list, fonts.semibold, a.label, label_x, y + 34, 26, ink);
+                continue;
+            }
+            if (a.kind == 10)
+            {
+                // The disc under it, between arrows.
+                const std::vector<rommps::App::Disc> &discs = app_.play_discs(play_rom());
+                const int di = disc_index();
+                if (di >= 0 && di < static_cast<int>(discs.size()))
+                    ui::text(list, fonts.regular, context_.fonts.regular.font->fit(discs[static_cast<std::size_t>(di)].name, 18, 350),
+                             label_x, y + 57, 18, ink.with_alpha(0.75f));
+                if (focused)
+                {
+                    list.triangle({ax + 460 - 62, y + 31, 10, 10}, ink, 0.0f, -1.5708f);
+                    list.triangle({ax + 460 - 42, y + 31, 10, 10}, ink, 0.0f, 1.5708f);
+                }
+                ui::text(list, fonts.semibold, a.label, label_x, y + 34, 26, ink);
+                continue;
+            }
+            if (a.kind == 9)
+            {
+                // The emulator under it, between arrows when there are others.
+                const std::vector<rommps::App::Way> &ways = app_.ways(play_rom());
+                const std::size_t w = static_cast<std::size_t>(way_);
+                const bool more = ways.size() > 1;
+                if (!ways.empty())
+                    ui::text(list, fonts.regular,
+                             context_.fonts.regular.font->fit(ways[w < ways.size() ? w : 0].name, 18, more ? 350 : 400),
+                             label_x, y + 57, 18, ink.with_alpha(0.75f));
+                if (more && focused)
+                {
+                    list.triangle({ax + 460 - 62, y + 31, 10, 10}, ink, 0.0f, -1.5708f);
+                    list.triangle({ax + 460 - 42, y + 31, 10, 10}, ink, 0.0f, 1.5708f);
+                }
+                ui::text(list, fonts.semibold, a.label, label_x, y + 34, 26, ink);
+                continue;
+            }
             ui::text(list, fonts.semibold, context_.fonts.semibold.font->fit(a.label, 26, 400), label_x, y + 46, 26, ink);
+        }
+    }
+
+    // A game on its way: nothing else to do until it's here.
+    // The game on its way: its cover, big, in its own colours, and what's
+    // happening, which is mostly waiting on its saves and then the console.
+    void draw_starting(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const rommps::Look &L = look();
+        const bool known = starting_game_.name == app_.starting();
+        const rommps::Game *g = known ? &starting_game_ : nullptr;
+        const rommps::Palette palette = g ? app_.cover(g->cover).palette : rommps::Palette{};
+        list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0,
+                          g && L.covers ? gfx::mix(palette.dark, kInk, 0.55f).with_alpha(0.94f) : L.page.with_alpha(0.94f));
+        if (!g)
+        {
+            // Started from somewhere without the game at hand: the old, plain way.
+            ui::text(list, fonts.display, fonts.display.font->fit("Starting " + app_.starting(), 54, 1600), kScreenW / 2,
+                     gfx::kVirtualHeight / 2 - 20, 54, L.text, gfx::Align::center);
+            ui::text(list, fonts.regular, "Getting its latest saves first", kScreenW / 2, gfx::kVirtualHeight / 2 + 40, 26, L.muted,
+                     gfx::Align::center);
+            return;
+        }
+        const rommps::Platform *p = app_.platform_by_id(g->platform_id);
+        const Color acc = cover_accent(palette);
+        // The cover on the left, as large as its shape allows; the words beside it.
+        const Rect space{300, 220, 520, 640};
+        const Rect cover = rommps::fit_cover(rommps::cover_shape(app_, g), space);
+        list.shadow({cover.x, cover.y + 24, cover.w, cover.h}, 30, 70, Color::rgb(0x000000, 0.55f));
+        rommps::draw_cover(list, fonts, L, app_, g, cover, 1.0f, 30);
+        const float x = space.x + space.w + 90, mid = space.y + space.h / 2;
+        ui::text(list, fonts.semibold, ui::upper(p ? p->name : ""), x, mid - 110, 22, acc, gfx::Align::left, 4.0f);
+        const float bottom = ui::paragraph(list, fonts.display, g->name, x - 3, mid - 40, 68, 820, 76, L.text, 2);
+        // What it's doing, with three dots that take turns.
+        const bool opening = app_.starting_step() == "opening";
+        const std::string step = opening ? (starting_way_.empty() ? "Opening it" : "Opening in " + starting_way_) : "Getting your saves";
+        const float sy = bottom + 30;
+        const float w = ui::text(list, fonts.regular, fonts.regular.font->fit(step, 28, 760), x, sy, 28, L.muted);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float on = 0.5f + 0.5f * std::sin(static_cast<float>(clock_) * 5.0f - static_cast<float>(i) * 0.9f);
+            list.circle(x + w + 22 + static_cast<float>(i) * 18, sy - 9, 4.5f, acc.with_alpha(0.25f + 0.75f * on));
         }
     }
 
@@ -1871,6 +2291,12 @@ class RommPS final : public app::Concept
             hint_row(list, fonts, style, scroll ? hints : hints + 1, scroll ? 3 : 2);
             return;
         }
+        if (notes_.active())
+        {
+            const std::vector<ui::Hint> hints = notes_.hints(app_);
+            hint_row(list, fonts, style, hints.data(), static_cast<int>(hints.size()));
+            return;
+        }
         if (view_.active())
         {
             const std::vector<ui::Hint> hints = view_.hints();
@@ -1929,6 +2355,7 @@ class RommPS final : public app::Concept
     App &app_;
     int tab_ = kLibrary;
     int home_focus_ = 0;     // Home's button with the focus
+    rommps::NotesPage notes_; // the release notes, over any tab
     rommps::SyncView view_;  // a list opened from Home or a game's sheet
     float tab_age_ = 0.0f;
     tween::Spring tab_position_;
@@ -1940,6 +2367,7 @@ class RommPS final : public app::Concept
     float nudge_direction_ = 0.0f;
     mutable float hints_left_ = kScreenW; // where this frame's button hints start, for the toast
     bool sheet_open_ = false;
+    double sheet_since_ = 0.0; // when it opened: its long lines scroll from then
     bool addons_open_ = false; // the sheet lists the game's update and DLC
     int addons_top_ = 0;       // the first of them shown
     float addons_drag_ = 0.0f; // a touch drag on them, not yet a row's worth
@@ -1963,7 +2391,54 @@ class RommPS final : public app::Concept
     tween::Spring queue_position_;
     tween::Spring queue_scroll_; // the window's first row, eased
     bool queue_free_ = false;    // scrolled by touch, away from the focus
-    int installed_row_ = 0;    // the Downloads list's focus
+    int way_ = 0;              // the sheet's Play: which emulator, 0 the best
+    int disc_ = -1;            // and which disc: -1 the one picked last time
+    int play_version_ = 0;     // and which version on the console, an index into play_versions()
+    // Every version of the sheet's game that's on the console, the game first.
+    std::vector<int> play_versions() const
+    {
+        std::vector<int> out;
+        if (app_.on_console(sheet_game_.id))
+            out.push_back(sheet_game_.id);
+        for (const rommps::Details::Version &v : app_.details(sheet_game_.id).versions)
+            if (app_.on_console(v.id) && std::find(out.begin(), out.end(), v.id) == out.end())
+                out.push_back(v.id);
+        return out;
+    }
+    // The version Play starts.
+    int play_rom() const
+    {
+        const std::vector<int> all = play_versions();
+        return all.empty() ? 0 : all[static_cast<std::size_t>(std::min(play_version_, static_cast<int>(all.size()) - 1))];
+    }
+    std::string play_version_name() const
+    {
+        const int id = play_rom();
+        for (const rommps::Details::Version &v : app_.details(sheet_game_.id).versions)
+            if (v.id == id)
+                return !v.label.empty() ? v.label : v.name;
+        return sheet_game_.name;
+    }
+    rommps::Game starting_game_; // the game on its way, for the Starting screen
+    std::string starting_way_;   // and what it opens in
+    // disc_, or the disc picked last time (else the first) before one's chosen here.
+    int disc_index() const
+    {
+        if (disc_ >= 0)
+            return disc_;
+        const std::vector<rommps::App::Disc> &discs = app_.play_discs(play_rom());
+        for (std::size_t i = 0; i < discs.size(); ++i)
+            if (discs[i].picked)
+                return static_cast<int>(i);
+        return discs.empty() ? -1 : 0;
+    }
+    int ways_asked_ = 0;       // the version whose ways were asked for
+    int action_count_ = 0, action_kind_ = -1; // the sheet's actions as they last were, and the focused one
+    std::vector<Shelved> shelf_; // the Downloads tab: this console's games, by console and name
+    double shelf_of_ = -1;       // what it was made from
+    float shelf_h_ = 0.0f;       // its height, in rows
+    int shelf_id_ = 0;           // the game under the focus
+    int installed_row_ = 0;    // the Downloads list's focus, in shelf_
     tween::Spring installed_position_;
     tween::Spring installed_scroll_;
     bool installed_free_ = false; // scrolled by touch, away from the focus
@@ -1977,7 +2452,10 @@ class RommPS final : public app::Concept
     rommps::RowList move_list_;
     bool collections_checked_ = false; // asked RomM for them, this launch
     bool pair_asked_ = false;          // this launch
-    bool pair_open_ = false;           // saying collections need pairing again
+    bool pair_open_ = false;           // saying collections need pairing again, or that RomM signed the console out
+    bool pair_signed_out_ = false;     // which of the two
+    bool signed_out_asked_ = false;    // this time it's signed out
+    std::string who_asked_;            // the account asked this launch whether the RomM user is theirs
     rommps::RowList pair_list_;
 };
 

@@ -40,6 +40,18 @@ jobs:
         run: make host tools EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
       - run: tests/e2e.sh
       - run: tests/ps2_e2e.sh
+      - run: tests/psgames_e2e.sh
+      - run: tests/link_e2e.sh
+      - run: tests/neogeo_e2e.sh
+      - run: tests/favorites_e2e.sh
+      - run: tests/launch_e2e.sh
+      - run: tests/update_e2e.sh
+      - run: tests/users_e2e.sh
+      - run: tests/users_ask_e2e.sh
+      - run: tests/users_setup_e2e.sh
+      - run: tests/users_switch_e2e.sh
+      - run: tests/dolphin_mount_e2e.sh
+      - run: tests/users_share_e2e.sh
       - run: tests/autostart.sh
       - name: No sanitizer reports
         if: always()

@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <pthread.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,7 +59,7 @@ static void set_defaults(void) {
     g_cfg.sync_states = 1;
     g_cfg.notify = 1;
     g_cfg.update_check = 1;
-    g_cfg.cover_cache = 1;
+    g_cfg.esde_media = 1;
     g_cfg.keep_backups = 5;
     g_cfg.server_versions = 10;
     g_cfg.download_concurrency = 3;
@@ -90,6 +91,141 @@ static void set_device_name(const char *name) {
     }
 }
 
+/* What a user keeps in the config, by its key in config.json. */
+static const struct { const char *key; size_t off, size; } user_keys[] = {
+#define USER_KEY(k) {#k, offsetof(config_t, k), sizeof g_cfg.k}
+    USER_KEY(account), USER_KEY(account_name), USER_KEY(token), USER_KEY(device_id), USER_KEY(username),
+    USER_KEY(user_id), USER_KEY(client_device_identifier), USER_KEY(romm_device_name),
+#undef USER_KEY
+};
+#define USER_KEYS (sizeof user_keys / sizeof user_keys[0])
+
+void config_bind_account(const char *account, const char *name) {
+    str_copy(g_cfg.account, sizeof g_cfg.account, account);
+    str_copy_utf8(g_cfg.account_name, sizeof g_cfg.account_name, name);
+}
+
+int config_switch_account(const char *account, const char *name) {
+    if (!account[0] || !g_cfg.account[0] || !strcmp(account, g_cfg.account)) return 0;
+    cJSON *was = cJSON_CreateObject(), *u, *mine = NULL;
+    if (!g_cfg.users) g_cfg.users = cJSON_CreateArray();
+    if (!was || !g_cfg.users) {
+        cJSON_Delete(was);
+        return 0;
+    }
+    for (size_t i = 0; i < USER_KEYS; i++) {
+        if (!cJSON_AddStringToObject(was, user_keys[i].key, (char *)&g_cfg + user_keys[i].off)) {
+            cJSON_Delete(was); /* out of memory: a pairing half put away would be lost */
+            return 0;
+        }
+    }
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) mine = u;
+    }
+    if (mine) cJSON_DetachItemViaPointer(g_cfg.users, mine);
+    cJSON_AddItemToArray(g_cfg.users, was);
+    for (size_t i = 0; i < USER_KEYS; i++) {
+        char *dst = (char *)&g_cfg + user_keys[i].off;
+        dst[0] = 0;
+        get_str(mine, user_keys[i].key, dst, user_keys[i].size);
+    }
+    cJSON_Delete(mine);
+    config_bind_account(account, name);
+    /* RomM takes one identifier for one device: each user's is their own. */
+    if (!g_cfg.client_device_identifier[0]) random_uuid(g_cfg.client_device_identifier);
+    return 1;
+}
+
+int config_user_taken(const char *user_id, char *name, size_t n) {
+    const cJSON *u;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(u, "user_id"), *t = cJSON_GetObjectItemCaseSensitive(u, "token");
+        if (!user_id[0] || !cJSON_IsString(id) || strcmp(id->valuestring, user_id) != 0 || !cJSON_IsString(t) || !t->valuestring[0]) continue;
+        name[0] = 0;
+        get_str(u, "account_name", name, n);
+        return 1;
+    }
+    return 0;
+}
+
+cJSON *config_parked(const char *account, const char *name) {
+    cJSON *u;
+    if (!account[0] || !strcmp(account, g_cfg.account)) return NULL;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) return u;
+    }
+    if (!g_cfg.users) g_cfg.users = cJSON_CreateArray();
+    char uuid[sizeof g_cfg.client_device_identifier];
+    random_uuid(uuid);
+    u = cJSON_CreateObject();
+    for (size_t i = 0; u && i < USER_KEYS; i++) {
+        const char *k = user_keys[i].key;
+        const char *v = !strcmp(k, "account") ? account : !strcmp(k, "account_name") ? name : !strcmp(k, "client_device_identifier") ? uuid : "";
+        if (cJSON_AddStringToObject(u, k, v)) continue;
+        cJSON_Delete(u);
+        u = NULL;
+    }
+    if (u && !cJSON_AddItemToArray(g_cfg.users, u)) {
+        cJSON_Delete(u);
+        u = NULL;
+    }
+    return u;
+}
+
+const char *config_player(const char *profile_id, const char *account) {
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(g_cfg.players, profile_id), account);
+    return cJSON_IsString(p) ? p->valuestring : "";
+}
+
+void config_forget_account(const char *account) {
+    cJSON *u, *e;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) break;
+    }
+    if (u) cJSON_Delete(cJSON_DetachItemViaPointer(g_cfg.users, u));
+    cJSON_ArrayForEach(e, g_cfg.players) cJSON_DeleteItemFromObjectCaseSensitive(e, account);
+    cJSON_ArrayForEach(e, g_cfg.players_had) cJSON_DeleteItemFromObjectCaseSensitive(e, account);
+}
+
+int config_player_had(const char *profile_id, const char *account) {
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(g_cfg.players_had, profile_id), account);
+    return cJSON_IsString(p) && !strcmp(p->valuestring, config_player(profile_id, account));
+}
+
+void config_players_take(const char *account) {
+    const cJSON *e;
+    cJSON_ArrayForEach(e, g_cfg.players) {
+        const char *p = config_player(e->string, account);
+        if (!p[0]) continue;
+        if (!g_cfg.players_had) g_cfg.players_had = cJSON_CreateObject();
+        cJSON *had = cJSON_GetObjectItemCaseSensitive(g_cfg.players_had, e->string);
+        if (!had) had = cJSON_AddObjectToObject(g_cfg.players_had, e->string);
+        cJSON_DeleteItemFromObjectCaseSensitive(had, account);
+        cJSON_AddStringToObject(had, account, p);
+    }
+}
+
+void config_account_name(const char *account, char *out, size_t n) {
+    const cJSON *u;
+    if (!strcmp(account, g_cfg.account)) str_copy(out, n, g_cfg.account_name);
+    else cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *a = cJSON_GetObjectItemCaseSensitive(u, "account");
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, account)) get_str(u, "account_name", out, n);
+    }
+}
+
+int config_others_paired(void) {
+    const cJSON *u;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        const cJSON *t = cJSON_GetObjectItemCaseSensitive(u, "token");
+        if (cJSON_IsString(t) && t->valuestring[0]) return 1;
+    }
+    return 0;
+}
+
 void config_apply_json(const cJSON *j) {
     char pol[16] = "";
     get_str(j, "server_url", g_cfg.server_url, sizeof g_cfg.server_url);
@@ -113,7 +249,8 @@ void config_apply_json(const cJSON *j) {
     else if (!strcmp(states, "sync")) g_cfg.sync_states = 2;
     get_int(j, "notify", &g_cfg.notify);
     get_int(j, "update_check", &g_cfg.update_check);
-    get_int(j, "cover_cache", &g_cfg.cover_cache);
+    get_int(j, "update_install", &g_cfg.update_install);
+    get_int(j, "esde_media", &g_cfg.esde_media);
     get_int(j, "keep_backups", &g_cfg.keep_backups);
     get_int(j, "server_versions", &g_cfg.server_versions);
     if (g_cfg.server_versions < 0) g_cfg.server_versions = 0;
@@ -170,6 +307,16 @@ int config_load(void) {
             get_str(j, "romm_device_name", g_cfg.romm_device_name, sizeof g_cfg.romm_device_name);
             get_str(j, "client_device_identifier", g_cfg.client_device_identifier,
                     sizeof g_cfg.client_device_identifier);
+            get_str(j, "account", g_cfg.account, sizeof g_cfg.account);
+            get_str(j, "account_name", g_cfg.account_name, sizeof g_cfg.account_name);
+            get_str(j, "first_account", g_cfg.first_account, sizeof g_cfg.first_account);
+            get_int(j, "multi_user", &g_cfg.multi_user);
+            const cJSON *users = cJSON_GetObjectItemCaseSensitive(j, "users");
+            if (cJSON_IsArray(users)) g_cfg.users = cJSON_Duplicate(users, 1);
+            const cJSON *players = cJSON_GetObjectItemCaseSensitive(j, "players");
+            if (cJSON_IsObject(players)) g_cfg.players = cJSON_Duplicate(players, 1);
+            const cJSON *had = cJSON_GetObjectItemCaseSensitive(j, "players_had");
+            if (cJSON_IsObject(had)) g_cfg.players_had = cJSON_Duplicate(had, 1);
             /* Installs paired before the wizard existed are already set up. */
             const cJSON *sc = cJSON_GetObjectItemCaseSensitive(j, "setup_complete");
             g_cfg.setup_complete = sc ? cJSON_IsTrue(sc) : (g_cfg.token[0] && g_cfg.device_id[0]);
@@ -203,6 +350,16 @@ cJSON *config_to_json(int include_secrets) {
     cJSON_AddStringToObject(j, "user_id", g_cfg.user_id);
     cJSON_AddStringToObject(j, "client_device_identifier", g_cfg.client_device_identifier);
     if (include_secrets) cJSON_AddStringToObject(j, "token", g_cfg.token);
+    /* Only once accounts matter: a console with one user keeps the file it had. */
+    if (g_cfg.account[0]) {
+        cJSON_AddStringToObject(j, "account", g_cfg.account);
+        cJSON_AddStringToObject(j, "account_name", g_cfg.account_name);
+        cJSON_AddStringToObject(j, "first_account", g_cfg.first_account);
+        cJSON_AddBoolToObject(j, "multi_user", g_cfg.multi_user);
+        if (g_cfg.players) cJSON_AddItemToObject(j, "players", cJSON_Duplicate(g_cfg.players, 1));
+        if (g_cfg.players_had) cJSON_AddItemToObject(j, "players_had", cJSON_Duplicate(g_cfg.players_had, 1));
+    }
+    if (include_secrets && g_cfg.users) cJSON_AddItemToObject(j, "users", cJSON_Duplicate(g_cfg.users, 1));
     cJSON_AddBoolToObject(j, "tls_verify", g_cfg.tls_verify);
     cJSON_AddStringToObject(j, "client_cert", g_cfg.client_cert);
     if (include_secrets) cJSON_AddStringToObject(j, "client_cert_password", g_cfg.client_cert_password);
@@ -216,7 +373,8 @@ cJSON *config_to_json(int include_secrets) {
     cJSON_AddStringToObject(j, "states", g_cfg.sync_states == 2 ? "sync" : g_cfg.sync_states ? "upload" : "off");
     cJSON_AddBoolToObject(j, "notify", g_cfg.notify);
     cJSON_AddBoolToObject(j, "update_check", g_cfg.update_check);
-    cJSON_AddBoolToObject(j, "cover_cache", g_cfg.cover_cache);
+    cJSON_AddBoolToObject(j, "update_install", g_cfg.update_install);
+    cJSON_AddBoolToObject(j, "esde_media", g_cfg.esde_media);
     cJSON_AddNumberToObject(j, "keep_backups", g_cfg.keep_backups);
     cJSON_AddNumberToObject(j, "server_versions", g_cfg.server_versions);
     cJSON_AddNumberToObject(j, "download_concurrency", g_cfg.download_concurrency);

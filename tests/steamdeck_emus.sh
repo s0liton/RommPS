@@ -18,6 +18,8 @@ fail() { echo "FAIL: $*" >&2; echo "--- daemon log" >&2; tail -40 "$T/daemon.log
 API="http://127.0.0.1:$API_PORT"
 MURL="http://127.0.0.1:$MOCK_PORT"
 post() { curl -sf -X POST "$API$1" -d "${2:-{\}}"; }
+# A download, once the games are matched after the pairing: refused until then.
+download() { for _ in $(seq 1 40); do post /api/download "$1" >/dev/null 2>&1 && return 0; sleep 0.25; done; fail "download refused: $1"; }
 wait_file() { for _ in $(seq 1 60); do [[ -e "$1" ]] && return 0; sleep 0.5; done; fail "missing: ${1#"$T"/}"; }
 # One candidate's value, by name and a Python expression on it ("c": the candidate).
 found() { curl -sf "$API/api/setup/detect" | python3 -c '
@@ -136,8 +138,8 @@ import json,sys
 print(json.dumps({"roots":[c["root"] for c in json.load(sys.stdin)]}))')
 post /api/setup/emulators "$body" >/dev/null
 post /api/setup/finish '{"conflict_policy":"ask"}' >/dev/null
-post /api/download '{"rom_id":310,"name":"Scud Race"}' >/dev/null
-post /api/download '{"rom_id":320,"name":"Daytona USA"}' >/dev/null
+download '{"rom_id":310,"name":"Scud Race"}'
+download '{"rom_id":320,"name":"Daytona USA"}'
 wait_file "$EM/roms/model3/scud.zip"
 wait_file "$EM/roms/model2/roms/daytona.zip"
 up=""

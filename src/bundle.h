@@ -23,6 +23,9 @@
  *         (argosy-sigil's yuzu unit). Its base is the user's folder.
  *         Switch 2 saves (Lichii, a yuzu fork too) are the same unit:
  *         sigil has none for them yet, and Lichii is the one emulator.
+ *   nxslot  save/<title id>/ in a numbered player's folder (Mariachii), as
+ *         "<title id>/...". The game's device save is mixed in with the
+ *         user's, so it's not the unit the other Switch emulators share.
  *   ryujinx  bis/user/save/<save id>/0/ (Ryujinx, Ryubing), the same unit:
  *         which folder is the user's save and which the device's, the save
  *         index says (bis/system/save/8000000000000000/0/imkvdb.arc). Its base
@@ -52,6 +55,7 @@
 #ifndef ROMM_BUNDLE_H
 #define ROMM_BUNDLE_H
 
+#include <strings.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -76,7 +80,7 @@ typedef struct {
     /* psp, ps3: more title ids its save folders start with, comma-separated.
      * Re-releases love saving under the original's id: Midnight Club: LA's
      * Complete Edition (BLUS30442) writes BLUS30190MC4_SAV. */
-    char also[64];
+    char also[64]; /* wiiu: the Cemu account to use ("80000003"), "" for settings.xml's */
     bundle_file *files;
     int n, cap;
     time_t mtime;
@@ -84,6 +88,10 @@ typedef struct {
 } bundle;
 
 int bundle_supported(const char *layout);
+/* xbox: TitleMeta.xbx and the like, the game's own and nobody's save. */
+static inline int bundle_xbox_title_file(const char *name) {
+    return !strcasecmp(name, "TitleMeta.xbx") || !strcasecmp(name, "TitleImage.xbx") || !strcasecmp(name, "SaveImage.xbx");
+}
 
 /* Picks the game's folder from candidate base folders (.../PSP/SAVEDATA,
  * .../User/GC, .../User/Wii, the 3DS SD card's .../title or Cemu's

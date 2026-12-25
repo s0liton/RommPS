@@ -8,6 +8,9 @@ ARG SDK_VERSION=v0.9
 # The SDK's startup code (crt1.o) from a later commit: v0.9 can't start on
 # firmware 13.52 or 14.00, whose kernel offsets came after it (crt/kernel.c,
 # crt/patch.c). Drop this once a release has them.
+# 14.02 isn't in the SDK at all yet: crt-14.02.patch adds its addresses, the
+# ones proposed there (ps4-payload-dev/sdk pull request 29) and nothing else
+# from it. Not tried on a 14.02 console here; no other firmware's path changes.
 ARG SDK_CRT_COMMIT=573b4a0d0d5fa8695cfeee5f5e2f0447c550035d
 ARG PACBREW_VERSION=v0.3.3
 ARG OPENORBIS_VERSION=v0.5.4
@@ -25,8 +28,10 @@ RUN wget -q -O /tmp/sdk.zip \
     && rm /tmp/sdk.zip \
     && chmod +x /opt/ps4-payload-sdk/bin/*
 
+COPY crt-14.02.patch /tmp/crt-14.02.patch
 RUN git clone -q --filter=blob:none https://github.com/ps4-payload-dev/sdk /tmp/sdk-src \
     && git -C /tmp/sdk-src checkout -q ${SDK_CRT_COMMIT} \
+    && git -C /tmp/sdk-src apply /tmp/crt-14.02.patch \
     && make -C /tmp/sdk-src/crt LLVM_CONFIG=llvm-config-18 >/dev/null \
     && install -m 644 /tmp/sdk-src/crt/crt1.o /opt/ps4-payload-sdk/target/lib/crt1.o \
     && rm -rf /tmp/sdk-src

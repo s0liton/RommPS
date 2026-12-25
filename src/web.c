@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "autostart.h"
@@ -23,6 +25,8 @@
 #include "detect.h"
 #include "events.h"
 #include "http.h"
+#include "favorites.h"
+#include "launch.h"
 #include "library.h"
 #include "memcard.h"
 #include "pair.h"
@@ -34,7 +38,9 @@
 #include "state.h"
 #include "sync.h"
 #include "ui_index.h" /* generated from ui/index.html */
+#include "notes.h"
 #include "update.h"
+#include "users.h"
 #include "util.h"
 #include "zip.h"
 
@@ -61,6 +67,7 @@ typedef struct {
     size_t body_len;
     /* For telling our own pages from other sites' (cross_site). */
     char host[256], origin[256], fetch_site[32];
+    char range[64];
 } request;
 
 
@@ -234,6 +241,7 @@ static int read_request(int fd, request *r) {
     for (char *h = strstr(buf, "\r\n"); h && h < hdr_end; h = strstr(h + 2, "\r\n")) {
         if (!strncasecmp(h + 2, "Content-Length:", 15)) clen = (size_t)strtoul(h + 17, NULL, 10);
         else if (!strncasecmp(h + 2, "Host:", 5)) header_value(h + 7, r->host, sizeof r->host);
+        else if (!strncasecmp(h + 2, "Range:", 6)) header_value(h + 8, r->range, sizeof r->range);
         else if (!strncasecmp(h + 2, "Origin:", 7)) header_value(h + 9, r->origin, sizeof r->origin);
         else if (!strncasecmp(h + 2, "Sec-Fetch-Site:", 15)) header_value(h + 17, r->fetch_site, sizeof r->fetch_site);
     }
@@ -272,6 +280,7 @@ static cJSON *status_json(void) {
     cJSON_AddNumberToObject(j, "uptime", (double)(time(NULL) - g_started));
     config_lock();
     cJSON_AddBoolToObject(j, "paired", config_is_paired());
+    cJSON_AddBoolToObject(j, "notes_fresh", notes_fresh());
     cJSON_AddBoolToObject(j, "setup_complete", g_cfg.setup_complete);
     cJSON_AddBoolToObject(j, "save_sync", g_cfg.save_sync);
     cJSON_AddStringToObject(j, "server_url", g_cfg.server_url);
@@ -280,7 +289,7 @@ static cJSON *status_json(void) {
     cJSON_AddStringToObject(j, "device_id", g_cfg.device_id);
     cJSON_AddNumberToObject(j, "web_port", g_cfg.web_port);
     config_unlock();
-    /* RomM not answering: the clients say so (it's checked again meanwhile). */
+    /* RomM can't be used: the clients say why (it's checked again meanwhile). */
     char trouble[256];
     config_lock();
     char server[sizeof g_cfg.server_url];
@@ -294,15 +303,20 @@ static cJSON *status_json(void) {
             asked = time(NULL);
             romm_check_back();
         }
-    } else if (romm_no_answer(trouble, sizeof trouble)) {
-        cJSON_AddStringToObject(j, "server_trouble", trouble);
-        romm_check_back();
+    } else {
+        const romm_link link = romm_trouble(trouble, sizeof trouble);
+        if (link != LINK_OK) {
+            cJSON_AddStringToObject(j, "server_trouble", trouble);
+            cJSON_AddStringToObject(j, "server_state", romm_link_name(link));
+            romm_check_back();
+        }
     }
     pthread_mutex_lock(&g_fg_lock);
     cJSON_AddStringToObject(j, "foreground", g_foreground);
     pthread_mutex_unlock(&g_fg_lock);
     cJSON_AddItemToObject(j, "sync", sync_status_json());
     cJSON_AddBoolToObject(j, "busy", pair_move_busy()); /* syncing or downloading: no server move for now */
+    cJSON_AddItemToObject(j, "users", users_status());
     cJSON_AddItemToObject(j, "pairing", pair_status());
     cJSON_AddItemToObject(j, "covers", covers_status());
     cJSON_AddNumberToObject(j, "installed_sig", library_installed_sig());
@@ -478,7 +492,7 @@ static size_t redactions(redaction *r, size_t max) {
     size_t n = 0;
     config_lock();
     const struct { const char *v; const char *to; } src[] = {
-        {g_cfg.token, "<token>"}, {g_cfg.server_url, "<server>"}, {g_cfg.username, "<user>"},
+        {g_cfg.token, "<token>"}, {g_cfg.server_url, "<server>"}, {g_cfg.username, "<user>"}, {g_cfg.account_name, "<user>"},
         {g_cfg.device_name, "<device>"}, {g_cfg.device_id, "<device-id>"},
         {g_cfg.client_device_identifier, "<device-id>"}, {g_cfg.client_cert_password, "<password>"}};
     for (size_t i = 0; i < sizeof src / sizeof src[0] && n < max; i++)
@@ -486,6 +500,17 @@ static size_t redactions(redaction *r, size_t max) {
             str_copy(r[n].from, sizeof r[n].from, src[i].v);
             r[n++].to = src[i].to;
         }
+    const cJSON *u;
+    cJSON_ArrayForEach(u, g_cfg.users) {
+        static const char *const keys[][2] = {{"token", "<token>"}, {"username", "<user>"}, {"account_name", "<user>"}, {"account", "<account>"},
+                                              {"device_id", "<device-id>"}, {"client_device_identifier", "<device-id>"}};
+        for (size_t i = 0; i < sizeof keys / sizeof keys[0] && n < max; i++) {
+            const cJSON *v = cJSON_GetObjectItemCaseSensitive(u, keys[i][0]);
+            if (!cJSON_IsString(v) || strlen(v->valuestring) < 3) continue;
+            str_copy(r[n].from, sizeof r[n].from, v->valuestring);
+            r[n++].to = keys[i][1];
+        }
+    }
     /* The server's host alone, as it shows in errors. */
     const char *h = strstr(g_cfg.server_url, "://");
     if (h && n < max) {
@@ -692,9 +717,11 @@ static void emulator_logs(const char *dir, const redaction *r, size_t nr, zip_me
 
 /* Builds the bundle at zip_path. 0 on success. */
 static int diagnostics_bundle(const char *zip_path) {
-    enum { kMax = 48 };
-    redaction r[10];
-    size_t nr = redactions(r, 10);
+    /* The active user's, and six of everyone else's: 16 accounts at most. */
+    enum { kMax = 48, kRedactions = 10 + 16 * 6 };
+    redaction *r = malloc(kRedactions * sizeof *r);
+    if (!r) return -1;
+    size_t nr = redactions(r, kRedactions);
     char dir[PATH_MAX_LEN], path[PATH_MAX_LEN];
     path_join(dir, sizeof dir, plat_data_dir(), "diagnostics.tmp");
     remove_tree(dir);
@@ -702,7 +729,10 @@ static int diagnostics_bundle(const char *zip_path) {
     zip_member mem[kMax];
     char (*paths)[PATH_MAX_LEN] = malloc(kMax * sizeof *paths); /* console threads have small stacks */
     int n = 0;
-    if (!paths) return -1;
+    if (!paths) {
+        free(r);
+        return -1;
+    }
 
     char *txt = diagnostics_text();
     bundle_add(dir, "report.txt", txt, r, nr, mem, paths, &n, kMax);
@@ -734,6 +764,7 @@ static int diagnostics_bundle(const char *zip_path) {
     int rc = zip_write(zip_path, mem, n);
     remove_tree(dir);
     free(paths);
+    free(r);
     LOGI("diagnostic bundle %s: %d files%s", zip_path, n, rc ? ", failed" : "");
     return rc;
 }
@@ -932,8 +963,136 @@ static cJSON *fs_folders(const char *path, char *err, int en) {
     return j;
 }
 
+/* Packages on their way to the console's installer. It takes a package from
+ * a web address and refuses the same file by path, so it gets it from us,
+ * over loopback, in the ranges it asks for. The fetch starts after the
+ * install call has returned and can run for an hour: an offer stays until
+ * newer ones push it out. */
+static int g_port, g_srv = -1;
+#define OFFERS 8
+static struct { char key[20], path[PATH_MAX_LEN]; long long sent; time_t last; } g_offers[OFFERS];
+static int g_offer_next;
+static pthread_mutex_t g_offer_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int web_offer_file(const char *path, char *url, size_t n) {
+    uint64_t rnd = (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)path;
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (f) {
+        if (fread(&rnd, sizeof rnd, 1, f) != 1) rnd ^= (uint64_t)clock();
+        fclose(f);
+    }
+    if (g_srv < 0) return -1;
+    pthread_mutex_lock(&g_offer_lock);
+    int at = -1;
+    for (int i = 0; i < OFFERS; i++)
+        if (!strcmp(g_offers[i].path, path)) at = i;
+    if (at < 0) {
+        at = g_offer_next;
+        g_offer_next = (g_offer_next + 1) % OFFERS;
+        str_copy(g_offers[at].path, sizeof g_offers[at].path, path);
+        g_offers[at].sent = 0;
+        g_offers[at].last = time(NULL);
+        snprintf(g_offers[at].key, sizeof g_offers[at].key, "%016llx", (unsigned long long)rnd);
+    }
+    snprintf(url, n, "http://127.0.0.1:%d/pkg/%s/package.pkg", g_port, g_offers[at].key);
+    pthread_mutex_unlock(&g_offer_lock);
+    return 0;
+}
+
+int web_offer_progress(const char *path, long long *sent, time_t *last) {
+    int rc = -1;
+    pthread_mutex_lock(&g_offer_lock);
+    for (int i = 0; i < OFFERS; i++)
+        if (g_offers[i].key[0] && !strcmp(g_offers[i].path, path)) {
+            *sent = g_offers[i].sent;
+            *last = g_offers[i].last;
+            rc = 0;
+        }
+    pthread_mutex_unlock(&g_offer_lock);
+    return rc;
+}
+
+static void offer_sent(const char *key, long long n) {
+    pthread_mutex_lock(&g_offer_lock);
+    for (int i = 0; i < OFFERS; i++)
+        if (!strcmp(g_offers[i].key, key)) {
+            g_offers[i].sent += n;
+            g_offers[i].last = time(NULL);
+        }
+    pthread_mutex_unlock(&g_offer_lock);
+}
+
+static int from_this_machine(int fd) {
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    if (getpeername(fd, (struct sockaddr *)&a, &al) != 0 || a.sin_family != AF_INET) return 0;
+    return (ntohl(a.sin_addr.s_addr) >> 24) == 127;
+}
+
+static void send_offer(const request *r) {
+    char path[PATH_MAX_LEN] = "", key[20] = "";
+    sscanf(r->path, "/pkg/%19[0-9a-f]/", key);
+    pthread_mutex_lock(&g_offer_lock);
+    for (int i = 0; i < OFFERS && key[0]; i++)
+        if (!strcmp(g_offers[i].key, key)) str_copy(path, sizeof path, g_offers[i].path);
+    pthread_mutex_unlock(&g_offer_lock);
+    struct stat st;
+    int file = path[0] && from_this_machine(r->fd) ? open(path, O_RDONLY) : -1;
+    if (file < 0 || fstat(file, &st) != 0) {
+        if (file >= 0) close(file);
+        send_error(r->fd, 404, "not found");
+        return;
+    }
+    long long size = (long long)st.st_size, from = 0, to = size - 1;
+    int part = 0;
+    if (!strncmp(r->range, "bytes=", 6)) {
+        char *end = NULL;
+        const char *v = r->range + 6;
+        if (*v == '-') {
+            from = size - strtoll(v + 1, NULL, 10);
+            if (from < 0) from = 0;
+        } else {
+            from = strtoll(v, &end, 10);
+            if (end && *end == '-' && end[1]) to = strtoll(end + 1, NULL, 10);
+        }
+        if (to >= size) to = size - 1;
+        part = 1;
+    }
+    char hdr[400];
+    int n;
+    if (part && (from < 0 || from > to)) {
+        n = snprintf(hdr, sizeof hdr, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%lld\r\n"
+                                      "Content-Length: 0\r\nConnection: close\r\n\r\n", size);
+        send_all(r->fd, hdr, (size_t)n);
+        close(file);
+        return;
+    }
+    n = snprintf(hdr, sizeof hdr, "HTTP/1.1 %s\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
+                                  "Content-Length: %lld\r\nConnection: close\r\n",
+                 part ? "206 Partial Content" : "200 OK", to - from + 1);
+    if (part) n += snprintf(hdr + n, sizeof hdr - (size_t)n, "Content-Range: bytes %lld-%lld/%lld\r\n", from, to, size);
+    n += snprintf(hdr + n, sizeof hdr - (size_t)n, "\r\n");
+    const size_t cap = 256 * 1024;
+    char *buf = malloc(cap);
+    if (buf && send_all(r->fd, hdr, (size_t)n) == 0 && strcmp(r->method, "HEAD") && lseek(file, (off_t)from, SEEK_SET) >= 0) {
+        long long left = to - from + 1;
+        while (left > 0) {
+            ssize_t got = read(file, buf, left < (long long)cap ? (size_t)left : cap);
+            if (got <= 0 || send_all(r->fd, buf, (size_t)got) != 0) break;
+            left -= got;
+            offer_sent(key, got);
+        }
+    }
+    free(buf);
+    close(file);
+}
+
 static void route(request *r) {
     int fd = r->fd;
+    if ((!strcmp(r->method, "GET") || !strcmp(r->method, "HEAD")) && !strncmp(r->path, "/pkg/", 5)) {
+        send_offer(r);
+        return;
+    }
     int is_get = !strcmp(r->method, "GET"), is_post = !strcmp(r->method, "POST");
     /* Only our own pages and apps change anything: a page on another site
      * could otherwise post here from any browser on the network. */
@@ -1026,6 +1185,37 @@ static void route(request *r) {
         else send_ok(fd);
         return;
     }
+    if (is_get && !strcmp(r->path, "/api/users/people")) {
+        send_json(fd, 200, users_people());
+        return;
+    }
+    if (is_post && (!strcmp(r->path, "/api/users/owner") || !strcmp(r->path, "/api/users/unlink") ||
+                    !strcmp(r->path, "/api/users/players"))) { /* {"account", "players"} (users.h) */
+        cJSON *j = body_json(r);
+        const char *what = r->path + strlen("/api/users/"), *account = jget_str(j, "account", "");
+        const int rc = !strcmp(what, "owner")    ? users_owner(account, err, sizeof err)
+                       : !strcmp(what, "unlink") ? users_unlink(account, err, sizeof err)
+                                                 : users_players(cJSON_GetObjectItemCaseSensitive(j, "players"), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
+        else send_ok(fd);
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/users/pair")) { /* {"account": "<id>", "name"} */
+        cJSON *j = body_json(r);
+        const int rc = pair_start_for(jget_str(j, "account", ""), jget_str(j, "name", ""), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
+        else send_json(fd, 200, pair_status());
+        return;
+    }
+    /* The pairing in place is still someone else's. */
+    if (is_post && (!strcmp(r->path, "/api/pair/start") || !strcmp(r->path, "/api/pair/code") ||
+                    !strcmp(r->path, "/api/pair/forget") || !strcmp(r->path, "/api/server/move")) &&
+        users_waiting(err, sizeof err)) {
+        send_error(fd, 409, err);
+        return;
+    }
     if (is_post && !strcmp(r->path, "/api/pair/start")) {
         cJSON *j = body_json(r);
         int rc = pair_start(jget_str(j, "server_url", ""), err, sizeof err);
@@ -1052,6 +1242,11 @@ static void route(request *r) {
         else send_ok(fd);
         return;
     }
+    if (is_post && !strcmp(r->path, "/api/pair/cancel")) {
+        pair_cancel();
+        send_ok(fd);
+        return;
+    }
     if (is_post && !strcmp(r->path, "/api/pair/forget")) {
         pair_forget();
         send_ok(fd);
@@ -1069,6 +1264,15 @@ static void route(request *r) {
     if (is_post && !strcmp(r->path, "/api/update/install")) {
         if (update_install(err, sizeof err) != 0) send_error(fd, 409, err);
         else send_json(fd, 200, update_status());
+        return;
+    }
+    if (is_get && !strcmp(r->path, "/api/notes")) {
+        send_json(fd, 200, notes_status());
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/notes/seen")) {
+        notes_seen();
+        send_json(fd, 200, notes_status());
         return;
     }
     if (is_get && !strcmp(r->path, "/api/presets")) {
@@ -1452,6 +1656,22 @@ static void route(request *r) {
         else send_error(fd, refused ? 403 : 502, err); /* 403: pair again */
         return;
     }
+    if (!strcmp(r->path, "/api/favorites") && (is_get || is_post)) {
+        long st = 0;
+        if (is_get) {
+            cJSON *j = favorites_list(&st, err, sizeof err);
+            if (j) send_json(fd, 200, j);
+            else send_error(fd, st == 403 ? 403 : 502, err); /* 403: pair again */
+            return;
+        }
+        cJSON *j = body_json(r);
+        const int id = (int)jget_num(j, "rom_id", 0), on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "on"));
+        cJSON_Delete(j);
+        if (id <= 0) send_error(fd, 400, "rom_id required");
+        else if (favorites_set(id, on, &st, err, sizeof err) != 0) send_error(fd, st == 403 ? 403 : 502, err);
+        else send_ok(fd);
+        return;
+    }
     if (is_get && !strcmp(r->path, "/api/roms")) {
         /* platform_id narrows to a platform (0 or none: every one); collection_id
          * to a collection, of collection_kind (regular unless said). */
@@ -1487,6 +1707,8 @@ static void route(request *r) {
         cJSON_AddBoolToObject(j, "installed", library_on_console(id));
         cJSON *discs = library_discs_here(id);
         if (discs) cJSON_AddItemToObject(j, "discs", discs);
+        cJSON_AddItemToObject(j, "play", launch_ways(id));
+        cJSON_AddItemToObject(j, "play_discs", launch_discs(id));
         send_json(fd, 200, j);
         return;
     }
@@ -1512,7 +1734,9 @@ static void route(request *r) {
     }
     if (is_get && !strcmp(r->path, "/api/installed")) {
         int limit = qint(r, "limit", 20);
-        send_json(fd, 200, library_installed(limit < 1 ? 20 : limit > 5000 ? 5000 : limit));
+        cJSON *games = library_installed(limit < 1 ? 20 : limit > 5000 ? 5000 : limit);
+        if (qint(r, "play", 0)) launch_mark(games);
+        send_json(fd, 200, games);
         return;
     }
     if (is_post && !strcmp(r->path, "/api/download")) {
@@ -1547,6 +1771,27 @@ static void route(request *r) {
             rc = library_queue_firmware((int)jget_num(j, "platform_id", 0), err, sizeof err);
         cJSON_Delete(j);
         if (rc) send_error(fd, 400, err);
+        else send_ok(fd);
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/install")) {
+        cJSON *j = body_json(r);
+        const int rc = library_install_rom((int)jget_num(j, "rom_id", 0), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 400, err);
+        else send_ok(fd);
+        return;
+    }
+    if (is_get && !strcmp(r->path, "/api/launch")) {
+        send_json(fd, 200, launch_status());
+        return;
+    }
+    if (is_post && !strcmp(r->path, "/api/launch")) { /* {"rom_id", "with": a way of on_console's "play", "disc": one of its "play_discs", "back"} */
+        cJSON *j = body_json(r);
+        const int rc = launch_start((int)jget_num(j, "rom_id", 0), jget_str(j, "with", ""), jget_str(j, "disc", ""),
+                                    cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "back")), err, sizeof err);
+        cJSON_Delete(j);
+        if (rc) send_error(fd, 409, err);
         else send_ok(fd);
         return;
     }
@@ -1721,7 +1966,7 @@ static int open_listener(int port) {
     return srv;
 }
 
-static int g_port, g_srv = -1, g_reopened;
+static int g_reopened;
 
 int web_take_reopened(void) {
     return __atomic_exchange_n(&g_reopened, 0, __ATOMIC_SEQ_CST);

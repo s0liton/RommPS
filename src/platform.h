@@ -5,6 +5,8 @@
 
 #include <stddef.h>
 
+#include "cJSON.h"
+
 /* What the shared code needs to know about the console it runs on. */
 typedef struct {
     const char *name;     /* "ps5", "ps4" or "host" */
@@ -53,9 +55,15 @@ typedef struct {
     int can_mount;
     int detach;   /* main() must return to the loader: the app runs on a thread */
     int can_relaunch; /* plat_launch_elf works, so an update can restart in place */
-    /* The payload updates itself from GitHub releases. Off on the PS5, where
-     * RommPS carries the payload and its updates bring the new one. */
+    /* The payload updates itself from GitHub releases. Off where the app
+     * carries the payload (PS5, Steam Deck): there the app is what's updated,
+     * and the new one brings its payload along. */
     int self_update;
+    /* The app in a release, "PPSA76677.zip", or with its version between
+     * app_asset and app_asset_end ("RommDeck-", "-x86_64.AppImage"), and its
+     * signed manifest. NULL where the app isn't updated from here. */
+    const char *app_asset, *app_asset_end;
+    const char *app_manifest, *app_manifest_sig;
     /* Fills a placeholder of the emulator catalog ("{rdhome}": where
      * RetroDECK keeps its games, which moves with it to the SD card) with
      * this machine's folder. 1 if it knows the name, 0 if not (the
@@ -80,6 +88,13 @@ typedef struct {
      * syncs with ("devices"); NULL: "console" and "consoles". */
     const char *here;
     const char *peers;
+    /* The ES-DE installs here: each one's ROMs folder and the media folder
+     * it shows artwork from (downloaded_media), up to max of them. Returns
+     * how many. NULL: no ES-DE on this machine. */
+    int (*esde_dirs)(char (*roms)[1024], char (*media)[1024], int max);
+    /* The app runs the emulators, not this service: a systemd unit has no
+     * screen to put them on (plat_play fills in what to run). */
+    int app_plays;
 } plat_info_t;
 
 const plat_info_t *plat_info(void);
@@ -109,6 +124,16 @@ int plat_running_title(char *title_id, size_t n);
  * one does, 0 if none, -1 if unknown. */
 int plat_app_alive(const char *title_id);
 
+/* The console account in front: its id, the same as long as the account
+ * exists, and its name. 1 if there's one, 0 while there's none (signing in, or
+ * one account giving way to another), -1 where accounts aren't told apart. */
+int plat_account(char *id, size_t n, char *name, size_t nn);
+
+/* Every account on the console, signed in or not: up to max of them, "" for a
+ * name it doesn't give. How many; 0 where accounts aren't told apart. */
+typedef struct { char id[24], name[64]; } plat_person;
+int plat_accounts(plat_person *out, int max);
+
 /* Where config, state and logs are kept. */
 const char *plat_data_dir(void);
 
@@ -125,11 +150,50 @@ int plat_app_installed(void);
 /* That app's version ("1.1.0"), or "" if it isn't installed or doesn't say. */
 void plat_app_version(char *out, size_t n);
 
+/* Hands a package on the console's own storage (a .pkg, by its full path) to
+ * the console's installer, named as its downloads list will show it. 0 once
+ * the console took it: it installs in the background from then on, and the
+ * file has to stay until it's done. -1 with why in err, also where there's
+ * no installer to hand it to (anything but the PS5).
+ * Host: adds the path to <data>/installs, or fails with what <data>/install_fail says. */
+int plat_install_package(const char *path, const char *name, char *err, size_t en);
+
+/* Uninstalls one of the console's own games by its title id ("CUSA01728"):
+ * the game goes, its saves stay. 0, or -1 with why in err (also where there's
+ * nothing to ask: anything but the PS5).
+ * Host: adds the id to <data>/uninstalls and removes its folder from ROMM_SYNC_APP_DIRS. */
+int plat_uninstall_app(const char *title_id, char *err, size_t en);
+
 /* Starts a payload through the console's loader on loopback, if can_relaunch.
  * The new copy
  * stops this one when it starts (plat_init). -1 with errno set on failure.
  * Host: writes <data>/launched.elf. */
 int plat_launch_elf(const void *elf, size_t len);
+
+/* A game to start (launch.h). */
+typedef struct {
+    const char *emulator, *name; /* the profile's id and its name */
+    const char *root;
+    const char *core, *cores_dir; /* RetroArch's core ("snes9x"), "" for other emulators */
+    const char *system;           /* ES-DE's name for it ("snes") */
+    const char *path;
+    const char *title_id;         /* a PS Vita game's */
+} plat_game;
+
+/* Whether this emulator can be handed a game here; NULL: whether any can. */
+int plat_can_play(const plat_game *g);
+/* Starts it. 0 on success, with "argv" and "cwd" in run when the app has to
+ * (app_plays); -1 with why in err. Host: writes <data>/played.json. */
+int plat_play(const plat_game *g, cJSON *run, char *err, int en);
+/* RommPS, back in front, unless something else is (-1). Host: writes <data>/app_shown. */
+int plat_show_app(void);
+/* Closes the app if it's the one open: 1 if it was, 0 if not. */
+int plat_close_app(void);
+/* The installed app, for an update to replace: its folder, or its AppImage.
+ * 1, or 0 when there's none we can replace. */
+int plat_app_place(char *out, size_t n);
+/* Whether a running title is RommPS. */
+int plat_is_app(const char *title_id);
 
 /* A folder shown inside an app's sandbox while the app runs: "from" (a real
  * folder) mounted on "into" (relative to the sandbox: "app0/games" is what

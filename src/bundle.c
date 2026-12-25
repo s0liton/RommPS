@@ -21,7 +21,7 @@ int bundle_supported(const char *layout) {
                       !strcmp(layout, "3ds") || !strcmp(layout, "wiiu") || !strcmp(layout, "ps2") ||
             !strcmp(layout, "switch") || !strcmp(layout, "xbox") || !strcmp(layout, "x360") || !strcmp(layout, "psvita") ||
             !strcmp(layout, "ps4") || !strcmp(layout, "folder") || !strcmp(layout, "scummvm") ||
-            !strcmp(layout, "ryujinx"));
+            !strcmp(layout, "ryujinx") || !strcmp(layout, "nxslot"));
 }
 
 /* psvita, ps4, folder: a game's saves are the one folder its id names. */
@@ -273,6 +273,9 @@ static void xbox_folders(bundle *b, const char *hdd) {
     }
     path_join(b->dir, sizeof b->dir, udata, name);
     add_tree(b, b->dir, name, 0);
+    int saved = 0;
+    for (int i = 0; i < b->n && !saved; i++) saved = !bundle_xbox_title_file(path_basename(b->files[i].name));
+    if (!saved) b->n = 0, b->size = 0, b->mtime = 0; /* played, nothing saved */
     /* The copy an image needed (xbox_copy_out) is just clutter from here on,
      * and so is its folder once the last one's gone. */
     snprintf(copy, sizeof copy, "%s/xbox/%s", plat_data_dir(), b->game_id);
@@ -486,6 +489,15 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
             snprintf(name, sizeof name, "device/%s", id);
             add_tree(b, b->dir2, name, 0);
         }
+    } else if (!strcmp(layout, "nxslot")) {
+        /* <player>/save/<title id>. Mariachii swaps a save by moving the old one
+         * to <title id>.previous first: cut short there, it puts it back the
+         * next time it starts, and it's no time to have an opinion. */
+        char left[PATH_MAX_LEN];
+        snprintf(b->dir, sizeof b->dir, "%s/%s", base, id);
+        snprintf(left, sizeof left, "%s.previous", b->dir);
+        if (!dir_exists(b->dir) && dir_exists(left)) b->dir[0] = 0;
+        else add_tree(b, b->dir, id, 0);
     } else if (!strcmp(layout, "ryujinx")) {
         uint64_t account = 0, device = 0;
         char root[PATH_MAX_LEN], name[64];
@@ -516,7 +528,9 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
     } else if (!strcmp(layout, "wiiu")) {
         char hi[9], lo[9], dir[PATH_MAX_LEN], name[64];
         if (title_halves(id, hi, lo) != 0) return -1;
-        wiiu_account(base, b->account);
+        /* The account sync.c says (bundle.also, see bundle.h), else settings.xml's. */
+        if (strlen(b->also) == 8 && strspn(b->also, "0123456789abcdef") == 8) str_copy(b->account, sizeof b->account, b->also);
+        else wiiu_account(base, b->account);
         snprintf(b->dir, sizeof b->dir, "%s/%s/%s", base, hi, lo);
         snprintf(dir, sizeof dir, "%s/user/%s", b->dir, b->account);
         snprintf(name, sizeof name, "%s/user/account", lo);
@@ -535,6 +549,15 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
         wii_title_hex(id, hex);
         snprintf(b->dir, sizeof b->dir, "%s/title/00010000/%s", base, hex);
         add_tree(b, b->dir, hex, 0);
+        /* The save is data/. content/title.tmd is Dolphin writing down which
+         * game this is, so a folder with only that in it (its data/ put away
+         * for another account, or a game that never saved) is no save. Ask me
+         * how I know: Lucas got a GoldenEye "save" that was just a .tmd. */
+        char saved[16];
+        snprintf(saved, sizeof saved, "%s/data/", hex);
+        int has = 0;
+        for (int i = 0; i < b->n && !has; i++) has = !strncmp(b->files[i].name, saved, strlen(saved));
+        if (!has) b->n = 0, b->size = 0, b->mtime = 0;
     }
     return 0;
 }
@@ -546,7 +569,7 @@ void bundle_free(bundle *b) {
 }
 
 int bundle_waits(const bundle *b) {
-    return !b->dir[0] && (!strcmp(b->layout, "ryujinx") || (one_folder(b->layout) && game_in_base(b->base)));
+    return !b->dir[0] && (!strcmp(b->layout, "ryujinx") || !strcmp(b->layout, "nxslot") || (one_folder(b->layout) && game_in_base(b->base)));
 }
 
 static int cmp_lines(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -664,16 +687,59 @@ static int not_placed(const char *path) {
 }
 
 /* Puts the folder from where to (replacing to), across drives too. */
+/* The permissions a folder and the files right in it had, to give back to
+ * what replaces them: a console's own save files aren't all alike (0600 for
+ * one, 0777 for the next), and who reads them isn't ours to change. */
+#define MODES_MAX 64
+typedef struct {
+    int n, had;
+    mode_t dir;
+    struct { char name[128]; mode_t mode; } f[MODES_MAX];
+} modes;
+
+static void modes_take(modes *m, const char *dir) {
+    struct stat st;
+    m->n = 0;
+    m->had = stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
+    if (!m->had) return;
+    m->dir = st.st_mode & 07777;
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    while (d && (de = readdir(d)) && m->n < MODES_MAX) {
+        char p[PATH_MAX_LEN];
+        path_join(p, sizeof p, dir, de->d_name);
+        if (de->d_name[0] == '.' || strlen(de->d_name) >= sizeof m->f[0].name || stat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        str_copy(m->f[m->n].name, sizeof m->f[m->n].name, de->d_name);
+        m->f[m->n++].mode = st.st_mode & 07777;
+    }
+    if (d) closedir(d);
+}
+
+static void modes_give(const modes *m, const char *dir) {
+    if (!m->had) return;
+    chmod(dir, m->dir);
+    for (int i = 0; i < m->n; i++) {
+        char p[PATH_MAX_LEN];
+        path_join(p, sizeof p, dir, m->f[i].name);
+        chmod(p, m->f[i].mode); /* not in the new save: nothing to do */
+    }
+}
+
 static int put_folder(const char *from, const char *to) {
     struct stat st;
+    modes *was = malloc(sizeof *was);
+    if (was) modes_take(was, to);
     remove_tree(to);
     if (lstat(to, &st) == 0) {
+        free(was);
         errno = EACCES; /* what's left of it is someone else's */
         return not_placed(to);
     }
-    if (mkdir_parent(to) != 0) return not_placed(to);
-    if (rename_over(from, to) == 0) return 0;
-    return link_or_copy(from, to) == 0 ? 0 : not_placed(to);
+    int rc = mkdir_parent(to) != 0 ? not_placed(to) : 0;
+    if (!rc && rename_over(from, to) != 0 && link_or_copy(from, to) != 0) rc = not_placed(to);
+    if (!rc && was) modes_give(was, to);
+    free(was);
+    return rc;
 }
 
 /* Moves every file under from to the same place under to, over what's there,
@@ -837,7 +903,7 @@ static int place_unpacked(bundle *b, const char *tmp) {
         if (d) closedir(d);
         return got ? rc : -2;
     }
-    if (!strcmp(b->layout, "switch") || !strcmp(b->layout, "ryujinx")) {
+    if (!strcmp(b->layout, "switch") || !strcmp(b->layout, "ryujinx") || !strcmp(b->layout, "nxslot")) {
         /* "<title id>/..." and "device/<title id>/...", or the folder's contents.
          * A device save with no folder here (Ryujinx made none) stays out. */
         char dev[PATH_MAX_LEN], devs[PATH_MAX_LEN];

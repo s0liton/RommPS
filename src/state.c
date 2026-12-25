@@ -55,6 +55,46 @@ int state_save(void) {
     return rc;
 }
 
+/* What was synced, and with which device: one user's. */
+static const char *const user_sections[] = {"saves", "states", "conflicts", "memcards", "too_big", "unplaced",
+                                            "save_parts", "states_seen", "states_skipped", "history"};
+
+int state_set_user(const char *account) {
+    const cJSON *a = cJSON_GetObjectItemCaseSensitive(g_state, "account");
+    const char *was = cJSON_IsString(a) ? a->valuestring : "";
+    if (!account[0] || !strcmp(was, account)) return 0;
+    const int first = !was[0];
+    if (!first) {
+        cJSON *users = state_section("users"), *server = state_section("server"), *put = cJSON_CreateObject(), *id;
+        if (!put) return 0;
+        cJSON *back = cJSON_DetachItemFromObjectCaseSensitive(users, account);
+        for (size_t i = 0; i < sizeof user_sections / sizeof *user_sections; i++) {
+            const char *name = user_sections[i];
+            cJSON *s = cJSON_DetachItemFromObjectCaseSensitive(g_state, name);
+            if (s) cJSON_AddItemToObject(put, name, s);
+            s = cJSON_DetachItemFromObjectCaseSensitive(back, name);
+            if (s) cJSON_AddItemToObject(g_state, name, s);
+        }
+        /* The server and device they were synced with. */
+        id = cJSON_DetachItemFromObjectCaseSensitive(server, "id");
+        if (id) cJSON_AddItemToObject(put, "server_id", id);
+        id = cJSON_DetachItemFromObjectCaseSensitive(back, "server_id");
+        if (id) cJSON_AddItemToObject(server, "id", id);
+        cJSON_Delete(back);
+        cJSON_AddItemToObject(users, was, put);
+    }
+    cJSON *now = cJSON_CreateString(account);
+    if (first) cJSON_AddItemToObject(g_state, "account", now);
+    else cJSON_ReplaceItemInObjectCaseSensitive(g_state, "account", now);
+    g_lock_epoch++;
+    return !first;
+}
+
+void state_user(char *out, size_t n) {
+    const cJSON *a = cJSON_GetObjectItemCaseSensitive(g_state, "account");
+    str_copy(out, n, cJSON_IsString(a) ? a->valuestring : "");
+}
+
 cJSON *state_section(const char *name) {
     cJSON *s = cJSON_GetObjectItemCaseSensitive(g_state, name);
     if (!s) {

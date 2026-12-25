@@ -11,6 +11,9 @@ void sync_init(void);                    /* starts the worker thread */
 void sync_request(const char *reason);   /* queued; repeats are merged */
 /* After pairing: forgets the game and save ids of any server before. */
 void sync_new_pairing(void);
+/* Paired again, or the server moved: the next failed sync is one worth a
+ * notification again (they're told once an outage). */
+void sync_outage_over(void);
 /* Whether the games here are still being matched after one: until that's
  * done, a game not reached yet looks like it isn't here. */
 int sync_matching(void);
@@ -20,6 +23,11 @@ int sync_matching(void);
 int sync_server_moved(const char *base, const char *username, const char *user_id);
 int sync_is_running(void);
 /* Waits for a sync running and holds the next back while files move. */
+/* While on, a sync running moves no more saves after the one it's on. */
+void sync_stop(int on);
+/* The last sync of an account whose saves are about to be put away: it only
+ * sends. */
+#define SYNC_LEAVING "account leaving"
 void sync_pause(void);
 void sync_resume(void);
 time_t sync_last_run(void);
@@ -49,6 +57,8 @@ int sync_app_closed(const char *app_title);
 typedef struct {
     int saves, states, conflicts, failed;
 } sync_game_result;
+/* The same just before it's started from the app, without a word about it. */
+void sync_before_game(int rom_id);
 /* problem: what's wrong with the game's file (game_file_problem), said in
  * the notification instead of how its saves went; NULL when nothing is. */
 int sync_game(int rom_id, const char *name, const char *system, const char *problem, sync_game_result *out);

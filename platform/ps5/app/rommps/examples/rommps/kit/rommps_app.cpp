@@ -3,6 +3,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rommps_app.hpp"
+#include "launch.hpp"
 
 #include "ui/fonts.hpp"
 
@@ -17,6 +18,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <strings.h>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
@@ -25,6 +27,7 @@
 #include <cctype>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 // The payload's own rules (src/version.c, built in by ps5/CMakeLists.txt), so
 // RommPS and RomM Sync agree on which copy is newer: -1, 0 or 1, and "1.4.3"
@@ -38,6 +41,7 @@ namespace
 {
 
 constexpr float kStatusEvery = 3.0f;
+constexpr float kPlatformsEvery = 15.0f;
 constexpr float kQueueEvery = 1.0f;     // while one is running
 constexpr float kQueueIdleEvery = 5.0f; // otherwise
 constexpr int kCoverRetries = 3;            // a failed cover is tried again after 15, 30, 60 s
@@ -444,6 +448,13 @@ void App::say(const std::string &message)
     // The console's own notification, through RomM Sync (an app can't send
     // one): "Couldn't cancel: <why>" shows "Couldn't cancel" in bold with the
     // reason above it. Drawn in the app when RomM Sync can't be reached.
+    // The console queues its notifications and shows each for seconds, so
+    // one said over and over outlasts its cause by minutes: the same words
+    // aren't said twice in a row within ten seconds.
+    if (message == said_ && clock_ - said_at_ < 10.0)
+        return;
+    said_ = message;
+    said_at_ = clock_;
     if (status_.reachable)
     {
         std::string text = message;
@@ -469,7 +480,9 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
 {
     clock_ += dt;
     api_.poll();
+    watch_play();
     slow_api_.poll();
+    quick_api_.poll();
     for (Api &a : covers_api_)
         a.poll();
     for (Api &a : pages_api_)
@@ -517,9 +530,20 @@ void App::tick(float dt, hui::gfx::Renderer *renderer)
     status_timer_ += dt;
     if (status_timer_ >= kStatusEvery && !status_busy_)
         refresh_status();
+    platforms_wait_ -= dt;
     update_timer_ += dt;
+    // Every launch looks for a new version, once the service is up and new
+    // enough to answer. Quietly: only a new version gets a word in.
+    if (!launch_checked_ && status_.known && status_.reachable && !payload_too_old())
+    {
+        launch_checked_ = true;
+        check_update(true);
+    }
     if (update_.busy() && !update_busy_ && update_timer_ >= 1.0f)
         refresh_update();
+    notes_timer_ += dt;
+    if (!notes_busy_ && ((status_.notes_fresh && !notes_.known) || notes_.loading) && notes_timer_ >= 1.0f)
+        refresh_notes();
     queue_timer_ += dt;
     if (status_.paired && !queue_busy_ &&
         queue_timer_ >= (active_queue_ ? kQueueEvery : kQueueIdleEvery))
@@ -768,9 +792,24 @@ void App::refresh_status()
         status_.port = static_cast<int>(num(j.get(), "web_port", 8780));
         status_.paired = flag(j.get(), "paired");
         status_.setup_complete = flag(j.get(), "setup_complete");
+        status_.notes_fresh = flag(j.get(), "notes_fresh");
         status_.server = str(j.get(), "server_url");
         status_.user = plain(str(j.get(), "username"));
         status_.server_trouble = plain(str(j.get(), "server_trouble"));
+        // RomM can be used again (or can't, another way): the platforms are asked for now.
+        if (const std::string state = str(j.get(), "server_state"); state != status_.server_state)
+        {
+            status_.server_state = state;
+            platforms_wait_ = 0;
+        }
+        const cJSON *users = cJSON_GetObjectItemCaseSensitive(j.get(), "users");
+        status_.accounts_supported = flag(users, "supported");
+        status_.accounts_on = flag(users, "on");
+        status_.accounts_waiting = flag(users, "waiting");
+        status_.account = plain(str(users, "account"));
+        status_.account_id = str(users, "id");
+        status_.accounts_ask = flag(users, "ask");
+        status_.people = static_cast<int>(num(users, "people"));
         status_.uptime = num(j.get(), "uptime");
         const cJSON *sync = cJSON_GetObjectItemCaseSensitive(j.get(), "sync");
         status_.syncing = flag(sync, "running");
@@ -799,6 +838,7 @@ void App::refresh_status()
         status_.covers_state = str(covers, "state");
         status_.covers_done = static_cast<int>(num(covers, "done"));
         status_.covers_total = static_cast<int>(num(covers, "total"));
+        status_.covers_kept = static_cast<int>(num(covers, "kept"));
         // A game came or went (deleted by hand included): the lists load again.
         const double sig = num(j.get(), "installed_sig", -1);
         if (sig != installed_sig_ && installed_sig_ >= 0 && sig >= 0)
@@ -815,13 +855,26 @@ void App::refresh_status()
         if (pairing)
         {
             status_.pairing_message = plain(str(pairing, "message"));
+            status_.pairing_for = str(pairing, "account");
             status_.user_code = str(pairing, "user_code");
             status_.verification_url = str(pairing, "verification_url");
         }
         if (!config_.known)
             refresh_config();
         const bool ready = status_.paired && status_.setup_complete;
-        if (ready && (!was_paired_ || platforms_.empty()) && !platforms_busy_)
+        // Someone else plays now: their RomM user's library, not the last one's.
+        if (const std::string who = status_.accounts_on ? status_.account : ""; who != was_account_)
+        {
+            if (!who.empty() && !was_account_.empty())
+            {
+                was_paired_ = false;
+                config_.known = false;
+                platforms_.clear();
+                refresh_config();
+            }
+            was_account_ = who;
+        }
+        if (ready && (!was_paired_ || (platforms_.empty() && platforms_wait_ <= 0)) && !platforms_busy_)
         {
             refresh_platforms();
             refresh_installed();
@@ -833,6 +886,9 @@ void App::refresh_status()
             collections_.clear();
             collections_error_.clear();
             collections_loaded_ = false;
+            favorites_.clear();
+            favorites_id_.clear();
+            refresh_favorites();
         }
         was_paired_ = ready;
     });
@@ -841,13 +897,15 @@ void App::refresh_status()
 void App::refresh_platforms()
 {
     platforms_busy_ = true;
+    // None came (RomM away, or no games in it yet): asked for again in a
+    // while, not at every look at the status. The Library says why; a
+    // notification each time would queue up on the console.
+    platforms_wait_ = kPlatformsEvery;
     api_.get("/api/platforms", [this](const Response &r) {
         platforms_busy_ = false;
+        platforms_error_ = r.ok() ? "" : plain(r.message().c_str());
         if (!r.ok())
-        {
-            say("Couldn't load your platforms: " + r.message());
             return;
-        }
         std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
         std::vector<Platform> list;
         const cJSON *p;
@@ -858,18 +916,45 @@ void App::refresh_platforms()
             plat.name = plain(str(p, "name"));
             plat.slug = str(p, "slug");
             plat.profile = plain(str(p, "profile"));
+            plat.native = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "native"));
+            const cJSON *e;
+            cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(p, "profiles"))
+                if (cJSON_IsString(e))
+                    plat.profiles.push_back(plain(e->valuestring));
             plat.rom_count = static_cast<int>(num(p, "rom_count"));
             if (plat.rom_count > 0)
                 list.push_back(std::move(plat));
         }
-        // Platforms with an emulator first, then by name.
+        // By name, whatever the case.
         std::stable_sort(list.begin(), list.end(), [](const Platform &a, const Platform &b) {
-            if (a.profile.empty() != b.profile.empty())
-                return !a.profile.empty();
-            return a.name < b.name;
+            return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
         });
+        // A platform with more (or fewer) games than last time: its lists
+        // were loaded before, so they'd show the old ones, and a new game's
+        // card stays blank until the app restarts. Asked for again instead.
+        for (const Platform &now : list)
+            for (const Platform &was : platforms_)
+                if (now.id == was.id && now.rom_count != was.rom_count)
+                    stale_lists(now.id);
         platforms_ = std::move(list);
     });
+}
+
+void App::stale_lists(int platform_id)
+{
+    for (auto &[key, entry] : lists_)
+    {
+        if (!entry.list)
+            continue;
+        GameList &l = *entry.list;
+        // Collections can hold any platform's games: those go too.
+        if (l.scope.platform_id != platform_id && !l.scope.in_collection())
+            continue;
+        for (unsigned char &page : l.pages)
+            if (page != 1) // one on its way brings the new total anyway
+                page = 0;
+        l.raw_letters.clear();
+    }
 }
 
 void App::refresh_collections()
@@ -906,6 +991,59 @@ void App::refresh_collections()
                 collections_.push_back(std::move(coll));
         }
     });
+}
+
+Collection App::favorites_collection() const
+{
+    Collection c;
+    c.kind = "regular";
+    c.id = favorites_id_;
+    c.name = "Favorites";
+    c.rom_count = static_cast<int>(favorites_.size());
+    return c;
+}
+
+void App::refresh_favorites()
+{
+    api_.get("/api/favorites", [this](const Response &r) {
+        if (!r.ok() || favorites_out_)
+            return; // (an older payload doesn't know them)
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
+        favorites_id_ = str(j.get(), "collection");
+        favorites_.clear();
+        const cJSON *id;
+        cJSON_ArrayForEach(id, cJSON_GetObjectItemCaseSensitive(j.get(), "ids"))
+            favorites_.insert(id->valueint);
+    });
+}
+
+void App::set_favorite(int rom_id, bool on)
+{
+    if (on)
+        favorites_.insert(rom_id);
+    else
+        favorites_.erase(rom_id);
+    ++favorites_out_;
+    api_.post("/api/favorites", "{\"rom_id\":" + std::to_string(rom_id) + ",\"on\":" + (on ? "true" : "false") + "}",
+              [this, rom_id, on](const Response &r) {
+                  --favorites_out_;
+                  if (!r.ok())
+                  {
+                      if (on)
+                          favorites_.erase(rom_id);
+                      else
+                          favorites_.insert(rom_id);
+                      say(plain(r.message().c_str()));
+                      return;
+                  }
+                  // Its list and its tile, as they are now.
+                  for (auto &[key, entry] : lists_)
+                      if (entry.list && entry.list->scope.in_collection())
+                          std::fill(entry.list->pages.begin(), entry.list->pages.end(), 0);
+                  refresh_favorites();
+                  if (collections_loaded_)
+                      refresh_collections();
+              });
 }
 
 const Platform *App::platform_by_id(int id) const
@@ -1053,6 +1191,16 @@ void App::send_page(const std::string &key, int page)
             const int total = static_cast<int>(num(j.get(), "total"));
             if (!l.ready() || total != static_cast<int>(l.games.size()))
             {
+                // Games came or went since the other pages were loaded: every
+                // one after them moved, so the pages are asked for again. The
+                // letters moved with them.
+                if (l.ready())
+                {
+                    for (unsigned char &other : l.pages)
+                        if (other != 1)
+                            other = 0;
+                    l.raw_letters.clear();
+                }
                 l.games.resize(static_cast<std::size_t>(total));
                 l.total = total; // until reindex() below takes out what isn't a game
                 l.pages.resize(static_cast<std::size_t>((total + GameList::kPage - 1) / GameList::kPage), 0);
@@ -1083,6 +1231,8 @@ void App::send_page(const std::string &key, int page)
                 game.multi = flag(g, "multi");
                 game.not_game = flag(g, "not_game");
                 game.archived = flag(g, "archived");
+                game.package = flag(g, "package");
+                game.app_installed = flag(g, "app_installed");
                 game.version = plain(str(g, "version"));
                 game.versions = static_cast<int>(num(g, "versions"));
                 game.siblings.clear();
@@ -1128,6 +1278,8 @@ const Details &App::details(int rom_id)
         out.sessions = static_cast<int>(num(j.get(), "sessions"));
         out.completion = static_cast<int>(num(j.get(), "completion"));
         out.my_rating = static_cast<int>(num(j.get(), "my_rating"));
+        out.achievements = static_cast<int>(num(j.get(), "achievements"));
+        out.achievements_earned = static_cast<int>(num(j.get(), "achievements_earned"));
         out.archived = plain(str(j.get(), "archived"));
         out.updates = static_cast<int>(num(j.get(), "updates"));
         out.dlc = static_cast<int>(num(j.get(), "dlc"));
@@ -1198,7 +1350,7 @@ void App::check_on_console(int rom_id)
 {
     char path[64];
     std::snprintf(path, sizeof path, "/api/roms/%d/on_console", rom_id);
-    api_.get(path, [this, rom_id](const Response &r) {
+    quick_api_.get(path, [this, rom_id](const Response &r) {
         std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
         if (!r.ok() || !j) // an older payload doesn't know it
             return;
@@ -1212,6 +1364,19 @@ void App::check_on_console(int rom_id)
         }
         else
             discs_here_.erase(rom_id);
+        if (const cJSON *play = cJSON_GetObjectItemCaseSensitive(j.get(), "play"); cJSON_IsArray(play))
+        {
+            std::vector<Way> &ways = ways_[rom_id];
+            const cJSON *w;
+            ways.clear();
+            cJSON_ArrayForEach(w, play)
+                ways.push_back({str(w, "id"), str(w, "name")});
+        }
+        std::vector<Disc> &starts = play_discs_[rom_id];
+        starts.clear();
+        const cJSON *d;
+        cJSON_ArrayForEach(d, cJSON_GetObjectItemCaseSensitive(j.get(), "play_discs"))
+            starts.push_back({str(d, "id"), plain(str(d, "name")), flag(d, "picked")});
         if (!installed_known_)
             return;
         const bool here = flag(j.get(), "installed");
@@ -1443,6 +1608,117 @@ void App::remove_game(int rom_id, bool quiet, int disc)
     });
 }
 
+void App::install(int rom_id, const std::string &name)
+{
+    char body[64];
+    std::snprintf(body, sizeof body, "{\"rom_id\":%d}", rom_id);
+    api_.post("/api/install", body, [this, name](const Response &r) {
+        say(r.ok() ? "Installing " + name + ". The console's downloads show it." : "Couldn't install: " + r.message());
+        refresh_lists();
+    });
+}
+
+namespace
+{
+Launch g_launch; // main() and the screen are on one thread
+bool g_launch_over = false, g_launch_failed = false;
+bool g_restart = false;
+} // namespace
+
+bool take_launch(Launch &out)
+{
+    if (g_launch.argv.empty())
+        return false;
+    out = std::move(g_launch);
+    g_launch = {};
+    return true;
+}
+
+bool take_restart()
+{
+    return std::exchange(g_restart, false);
+}
+
+void launch_over(bool failed)
+{
+    g_launch_over = true;
+    g_launch_failed = failed;
+}
+
+void App::play(int rom_id, const std::string &name, const std::string &with, const std::string &disc)
+{
+    if (!starting_.empty())
+        return;
+    starting_ = name;
+    starting_step_ = "saves";
+    starting_at_ = starting_asked_ = clock_;
+    std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
+    cJSON_AddNumberToObject(body.get(), "rom_id", rom_id);
+    cJSON_AddStringToObject(body.get(), "with", with.c_str());
+    if (!disc.empty())
+        cJSON_AddStringToObject(body.get(), "disc", disc.c_str());
+    cJSON_AddTrueToObject(body.get(), "back");
+    char *json = cJSON_PrintUnformatted(body.get());
+    // The fast lane: with a page of games queued ahead, Play would sit there
+    // for a second doing nothing, and that's the second people notice.
+    quick_api_.post("/api/launch", json ? json : "{}", [this, name](const Response &r) {
+        if (r.ok())
+            return;
+        starting_.clear();
+        say("Couldn't start " + name + ": " + r.message());
+    });
+    cJSON_free(json);
+}
+
+// The service gets the saves first, for up to 25 seconds. On the consoles it
+// then closes this app to make room, so most of the time there's no after.
+void App::watch_play()
+{
+    if (g_launch_over)
+    {
+        g_launch_over = false;
+        if (g_launch_failed)
+            say(starting_in_ + " closed right after it started");
+        starting_.clear();
+        starting_in_.clear();
+        refresh_status();
+        refresh_lists();
+    }
+    if (starting_.empty() || !starting_in_.empty() || clock_ - starting_asked_ < 0.4)
+        return;
+    starting_asked_ = clock_;
+    if (clock_ - starting_at_ > 60)
+    {
+        say("Couldn't start " + starting_);
+        starting_.clear();
+        return;
+    }
+    quick_api_.get("/api/launch", [this](const Response &r) {
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.json(), cJSON_Delete);
+        if (starting_.empty() || !r.ok() || !j)
+            return;
+        const std::string state = str(j.get(), "state");
+        if (state == "ready" || state == "started")
+            starting_step_ = "opening";
+        if (state == "failed")
+        {
+            say("Couldn't start " + starting_ + ": " + str(j.get(), "error"));
+            starting_.clear();
+        }
+        else if (state == "ready")
+        {
+            const cJSON *a;
+            Launch l;
+            cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(j.get(), "argv"))
+                if (cJSON_IsString(a))
+                    l.argv.push_back(a->valuestring);
+            l.cwd = str(j.get(), "cwd");
+            l.emulator = starting_in_ = str(j.get(), "name");
+            g_launch = std::move(l);
+        }
+    });
+}
+
 void App::sync_now()
 {
     api_.post("/api/sync", "{}", [this](const Response &r) {
@@ -1470,10 +1746,11 @@ void App::refresh_config()
         c.save_sync = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(j.get(), "save_sync")); // older payloads: on
         c.notify = flag(j.get(), "notify");
         c.update_check = flag(j.get(), "update_check");
+        c.update_install = flag(j.get(), "update_install");
         c.states = str(j.get(), "states", "off");
         c.conflict_policy = str(j.get(), "conflict_policy", "ask");
         c.ps2_cards = str(j.get(), "ps2_cards", "per_game");
-        c.cover_cache = flag(j.get(), "cover_cache");
+        c.esde_media = flag(j.get(), "esde_media");
         c.download_concurrency = static_cast<int>(num(j.get(), "download_concurrency", 1));
         config_ = c;
     });
@@ -1490,6 +1767,21 @@ void App::set_config(const std::string &fields, const std::function<void(Config 
             refresh_config();
         }
     });
+}
+
+void App::set_sync_times(const std::string &id)
+{
+    const bool around = id != "manual", always = id == "auto";
+    set_config(std::string("\"sync_interval_min\":") + (always ? "15" : "0") + ",\"sync_on_game_exit\":" + (around ? "true" : "false") +
+                   ",\"sync_on_game_start\":" + (around ? "true" : "false") + ",\"sync_on_change\":" + (always ? "true" : "false"),
+               [id](Config &c) { c.set_times(id); });
+}
+
+void Config::set_times(const std::string &id)
+{
+    sync_interval_min = id == "auto" ? 15 : 0;
+    sync_on_game_exit = sync_on_game_start = id != "manual";
+    sync_on_change = id == "auto";
 }
 
 void App::refresh_update()
@@ -1520,7 +1812,20 @@ void App::refresh_update()
         u.done = num(j.get(), "done");
         u.total = num(j.get(), "total");
         update_ = u;
-        if (was_busy && !u.busy())
+#if defined(ROMMPS_DECK)
+        if (u.state == "pending" && std::exchange(update_asked_, false))
+        {
+            g_restart = true;
+            return;
+        }
+#endif
+        if (was_busy && !u.busy() && std::exchange(quiet_check_, false))
+        {
+            if (u.available)
+                say(u.self_update ? ROMM_APP " " + u.latest + " is available"
+                                  : ROMM_APP " " + u.latest + " is available " ROMM_UPDATE_IN);
+        }
+        else if (was_busy && !u.busy())
         {
             if (u.state == "error")
                 say("Update: " + (u.error.empty() ? u.message : u.error));
@@ -1535,10 +1840,12 @@ void App::refresh_update()
     });
 }
 
-void App::check_update()
+void App::check_update(bool quiet)
 {
-    api_.post("/api/update/check", "{}", [this](const Response &r) {
-        if (!r.ok())
+    quiet_check_ = quiet;
+    api_.post("/api/update/check", "{}", [this, quiet](const Response &r) {
+        // A 409 at launch is the service's own check already running: same result.
+        if (!r.ok() && !quiet)
             say("Couldn't look for updates: " + r.message());
         update_.state = "checking";
         refresh_update();
@@ -1547,11 +1854,41 @@ void App::check_update()
 
 void App::install_update()
 {
+    update_asked_ = true;
     api_.post("/api/update/install", "{}", [this](const Response &r) {
         if (!r.ok())
             say("Couldn't install the update: " + r.message());
         refresh_update();
     });
+}
+
+void App::refresh_notes()
+{
+    notes_timer_ = 0;
+    notes_busy_ = true;
+    api_.get("/api/notes", [this](const Response &r) {
+        notes_busy_ = false;
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.ok() ? r.json() : nullptr, cJSON_Delete);
+        if (!j)
+            return;
+        Notes n;
+        n.known = true;
+        n.loading = flag(j.get(), "loading");
+        n.error = str(j.get(), "error");
+        n.current = str(j.get(), "current");
+        const cJSON *e;
+        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j.get(), "releases"))
+            n.releases.push_back({str(e, "version"), str(e, "date"), str(e, "notes")});
+        notes_ = std::move(n);
+    });
+}
+
+void App::notes_seen()
+{
+    if (!status_.notes_fresh)
+        return;
+    status_.notes_fresh = false;
+    api_.post("/api/notes/seen", "{}", [](const Response &) {});
 }
 
 void App::pair_start(const std::string &server_url, bool tls_verify)
@@ -1582,6 +1919,30 @@ void App::pair_start(const std::string &server_url, bool tls_verify)
     });
 }
 
+void App::pair_start_for(const std::string &account, const std::string &name, Api::Callback done)
+{
+    std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
+    cJSON_AddStringToObject(body.get(), "account", account.c_str());
+    cJSON_AddStringToObject(body.get(), "name", name.c_str());
+    char *text = cJSON_PrintUnformatted(body.get());
+    const std::string json = text ? text : "{}";
+    cJSON_free(text);
+    status_.pairing = "starting"; // what the last one came to isn't about this one
+    status_.pairing_message.clear();
+    api_.post("/api/users/pair", json, [this, done = std::move(done)](const Response &r) {
+        std::unique_ptr<cJSON, void (*)(cJSON *)> j(r.ok() ? r.json() : nullptr, cJSON_Delete);
+        status_.pairing = j ? str(j.get(), "status") : "error";
+        status_.pairing_message = plain(j ? str(j.get(), "message") : r.message().c_str());
+        if (j)
+        {
+            status_.pairing_for = str(j.get(), "account");
+            status_.user_code = str(j.get(), "user_code");
+            status_.verification_url = str(j.get(), "verification_url");
+        }
+        done(r);
+    });
+}
+
 void App::server_move(const std::string &server_url, bool tls_verify, Api::Callback done)
 {
     std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_CreateObject(), cJSON_Delete);
@@ -1600,20 +1961,19 @@ void App::server_move(const std::string &server_url, bool tls_verify, Api::Callb
     });
 }
 
+void App::pair_cancel()
+{
+    api_.post("/api/pair/cancel", "{}", [this](const Response &) {
+        status_.pairing.clear();
+        refresh_status();
+    });
+}
+
 void App::pair_forget()
 {
     api_.post("/api/pair/forget", "{}", [this](const Response &) {
         platforms_.clear();
         config_.known = false;
-        refresh_status();
-    });
-}
-
-void App::setup_restart()
-{
-    api_.post("/api/setup/restart", "{}", [this](const Response &r) {
-        if (!r.ok())
-            say("Couldn't restart the setup: " + r.message());
         refresh_status();
     });
 }

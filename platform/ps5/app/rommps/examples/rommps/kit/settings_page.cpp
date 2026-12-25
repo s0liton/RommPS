@@ -22,7 +22,6 @@ namespace tween = hui::tween;
 using hui::gfx::Rect;
 
 constexpr float kMargin = 96.0f;
-constexpr float kArmedFor = 4.0f; // seconds a first press waits for the second
 const Rect kRows{kMargin - 32, 290, 1150, 640};
 const Rect kAbout{1300, 290, 524, 690};
 
@@ -47,7 +46,6 @@ void SettingsPage::enter(App &app)
 {
     app.refresh_config();
     app.refresh_update();
-    armed_ = -1;
     on_credits_ = false;
 }
 
@@ -61,36 +59,19 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
                     c.save_sync};
     r[kLook] = {RowKind::choice, "Theme", l.name, l.family};
     r[kSounds] = {RowKind::choice, "Interface sounds", sounds_name(ui_sounds()), ""};
-    r[kInterval] = {RowKind::choice, "Sync every", interval_label(c.sync_interval_min), ""};
-    r[kOnExit] = {RowKind::toggle, "Sync when a game closes", "", "", c.sync_on_game_exit};
-    r[kOnStart] = {RowKind::toggle, "Sync when a game starts", "", "",
-                   c.sync_on_game_start};
-    r[kOnChange] = {RowKind::toggle, "Upload saves as they change", "", "While you play", c.sync_on_change};
+    const std::string times = sync_times(c.sync_interval_min, c.sync_on_game_exit, c.sync_on_game_start, c.sync_on_change);
+    r[kTimes] = {RowKind::choice, "When to sync", sync_times_label(times), sync_times_detail(times)};
     r[kStates] = {RowKind::choice, "Save states", label_of(rommps::kStates, c.states), ""};
     r[kPolicy] = {RowKind::choice, "Resolving save conflicts", label_of(kPolicies, c.conflict_policy),
-                  "What " ROMM_APP " will do by default whenever a save conflict exists between this " ROMM_MODEL " and your RomM Server"};
+                  "When a save changed both on this " ROMM_HERE " and on RomM"};
     r[kConcurrency] = {RowKind::choice, "Concurrent Game Downloads", std::to_string(c.download_concurrency), ""};
     r[kNotify] = {RowKind::toggle, "Notifications", "", "", c.notify};
-    r[kUpdateCheck] = {RowKind::toggle, "Check for updates daily", "", "", c.update_check};
-    {
-        const Status &s = app.status();
-        char detail[96];
-        if (!c.cover_cache)
-            std::snprintf(detail, sizeof detail, "Covers come from RomM as you browse");
-        else if (s.covers_state == "paused")
-            std::snprintf(detail, sizeof detail, "Paused while you play or download (%d of %d saved)", s.covers_done,
-                          s.covers_total);
-        else if (s.covers_state == "full")
-            std::snprintf(detail, sizeof detail, "The cover space is nearly full (%d of %d saved)", s.covers_done,
-                          s.covers_total);
-        else if (s.covers_total > 0 && s.covers_done < s.covers_total)
-            std::snprintf(detail, sizeof detail, "Saving covers: %d of %d", s.covers_done, s.covers_total);
-        else if (s.covers_total > 0)
-            std::snprintf(detail, sizeof detail, "All %d covers are on the " ROMM_HERE, s.covers_total);
-        else
-            std::snprintf(detail, sizeof detail, "%s", "");
-        r[kCovers] = {RowKind::toggle, "Keep all covers on the " ROMM_HERE, "", detail, c.cover_cache};
-    }
+    r[kUpdateCheck] = {RowKind::toggle, "Install updates automatically", "",
+                       c.update_install ? "While " ROMM_APP " is closed and nothing is being played" : "You'll be told, and you choose when",
+                       c.update_install};
+    r[kNotes] = {RowKind::action, "Release notes", "", ""};
+    r[kEsde] = {RowKind::toggle, "Artwork for ES-DE", "", "Covers, boxes and logos of the games you download",
+                c.esde_media};
 
     Row &update = r[kUpdate];
     update.kind = RowKind::action;
@@ -120,45 +101,48 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
     else if (u.available)
     {
         update.value = "Install " + u.latest;
-        update.detail = ROMM_APP " restarts with the new version";
+        update.detail = ROMM_APP " closes for a moment and comes back";
     }
     else
     {
         update.value = "Check for updates";
         update.detail = u.state == "error" ? (u.error.empty() ? u.message : u.error)
-                        : u.state == "pending" ? "Restart the " ROMM_HERE " to finish installing"
+                        : u.state == "pending" ? u.message
                         : u.latest.empty()   ? ""
                                                : "Up to date";
     }
 
     r[kEmulators] = {RowKind::action, "Configure Emulators", "", ""};
-    r[kMove] = {RowKind::action, "Update Server Connection", "", app.status().server};
-    r[kSetup] = {RowKind::action, "Re-run setup wizard", "", ""};
-    r[kForget] = {RowKind::action, "Unpair from RomM", "", "Files on this " ROMM_HERE " are kept"};
-    r[kForget].danger = true;
+    r[kConnection] = {RowKind::action, "Server connection", app.status().signed_out() ? "Signed out" : "",
+                      app.status().signed_out() ? "RomM signed this " ROMM_HERE " out. Pair again" : app.status().server};
     r[kDiagnostics] = {RowKind::action, "Diagnostic bundle", diag_ == 1 ? "Making" : "",
                        diag_ == 2 ? "Saved to " + diag_where_
                        : diag_ == 3 ? "Couldn't make it"
                                     : "Gather logs to report an issue. The bundle does not collect any personally identifiable information."};
     r[kDiagnostics].enabled = diag_ != 1;
-    if (armed_ == kSetup || armed_ == kForget)
-        r[static_cast<std::size_t>(armed_)].value = "Press again to confirm";
+    {
+        const Status &s = app.status();
+        r[kAccounts] = {RowKind::action, "Manage Users", s.account, s.accounts_waiting ? "Close any open emulator to change user" : ""};
+    }
     if (!c.known)
-        for (int i = kInterval; i <= kCovers; ++i)
+        for (int i = kTimes; i <= kEsde; ++i)
             r[static_cast<std::size_t>(i)].enabled = false;
 
     // In sections.
     static const struct
     {
         const char *name;
-        int ids[7];
+        int ids[5];
     } kSections[] = {
-        {"Sync", {kSaveSync, kInterval, kOnExit, kOnStart, kOnChange, kPolicy, kStates}},
-        {"Downloads", {kConcurrency, kCovers, -1}},
-        {"Theme, sounds and notifications", {kLook, kSounds, kNotify, -1}},
-        {"Emulators", {kEmulators, -1}},
-        {"Updates", {kUpdate, kUpdateCheck, -1}},
-        {"RomM", {kMove, kSetup, kForget, -1}},
+        {"RomM", {kConnection, kAccounts, -1}},
+        {"Saves", {kSaveSync, kTimes, kPolicy, kStates, -1}},
+#if defined(ROMMPS_DECK)
+        {"Games", {kEmulators, kConcurrency, kEsde, -1}},
+#else
+        {"Games", {kEmulators, kConcurrency, -1}},
+#endif
+        {"App", {kLook, kSounds, kNotify, -1}},
+        {"Updates", {kUpdate, kUpdateCheck, kNotes, -1}},
         {"Help", {kDiagnostics, -1}},
     };
     std::vector<Row> out;
@@ -174,7 +158,9 @@ std::vector<Row> SettingsPage::rows(const App &app, std::vector<int> *ids) const
             if (id < 0)
                 break;
             // Save sync off: just the switch to turn it back on.
-            if (!c.save_sync && id >= kInterval && id <= kPolicy)
+            if (!c.save_sync && id >= kTimes && id <= kPolicy)
+                continue;
+            if (id == kAccounts && !app.status().accounts_supported)
                 continue;
             out.push_back(r[static_cast<std::size_t>(id)]);
             if (ids)
@@ -208,7 +194,6 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
     std::vector<int> ids;
     const std::vector<Row> r = rows(app, &ids);
     const int count = static_cast<int>(r.size());
-    armed_age_ += dt;
     // The portrait touched: its call. A row touched instead: back to the rows.
     if (const touch::Touch t = touch::take(&on_credits_); t.pressed)
     {
@@ -226,6 +211,13 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
             on_credits_ = false;
             feedback.play(hui::audio::Cue::focus);
         }
+        else if (input.nav == hui::Direction::down && !input.nav_repeat)
+        {
+            // The very end: round to the top, like every other list.
+            on_credits_ = false;
+            list_.set_focus(0);
+            feedback.play(hui::audio::Cue::focus);
+        }
         else if (input.is_pressed(hui::Action::confirm))
         {
             call_.start();
@@ -241,9 +233,6 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         feedback.play(hui::audio::Cue::focus);
         return;
     }
-    const int focused_id = ids[static_cast<std::size_t>(std::clamp(list_.focus(), 0, count - 1))];
-    if (armed_ >= 0 && (armed_age_ > kArmedFor || focused_id != armed_))
-        armed_ = -1;
     input = list_.touch(input, r);
     const RowEvent e = list_.handle(r, input, feedback);
     list_.update(dt, count, kRows.h);
@@ -270,23 +259,8 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         feedback.play(hui::audio::Cue::select);
         break;
     }
-    case kInterval:
-    {
-        const int minutes = step_interval(c.sync_interval_min, e.step);
-        app.set_config(int_json("sync_interval_min", minutes), [minutes](Config &k) { k.sync_interval_min = minutes; });
-        break;
-    }
-    case kOnExit:
-        app.set_config(flag_json("sync_on_game_exit", !c.sync_on_game_exit),
-                       [](Config &k) { k.sync_on_game_exit = !k.sync_on_game_exit; });
-        break;
-    case kOnStart:
-        app.set_config(flag_json("sync_on_game_start", !c.sync_on_game_start),
-                       [](Config &k) { k.sync_on_game_start = !k.sync_on_game_start; });
-        break;
-    case kOnChange:
-        app.set_config(flag_json("sync_on_change", !c.sync_on_change),
-                       [](Config &k) { k.sync_on_change = !k.sync_on_change; });
+    case kTimes:
+        app.set_sync_times(step_times(sync_times(c.sync_interval_min, c.sync_on_game_exit, c.sync_on_game_start, c.sync_on_change), e.step));
         break;
     case kStates:
     {
@@ -310,10 +284,18 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
         app.set_config(flag_json("notify", !c.notify), [](Config &k) { k.notify = !k.notify; });
         break;
     case kUpdateCheck:
-        app.set_config(flag_json("update_check", !c.update_check), [](Config &k) { k.update_check = !k.update_check; });
+        // Checking is always on now (every launch, and daily in the background):
+        // update_check gets set too, so a service from before this doesn't stay off.
+        app.set_config(flag_json("update_check", true) + "," + flag_json("update_install", !c.update_install), [](Config &k) {
+            k.update_check = true;
+            k.update_install = !k.update_install;
+        });
         break;
-    case kCovers:
-        app.set_config(flag_json("cover_cache", !c.cover_cache), [](Config &k) { k.cover_cache = !k.cover_cache; });
+    case kNotes:
+        notes_asked_ = true;
+        break;
+    case kEsde:
+        app.set_config(flag_json("esde_media", !c.esde_media), [](Config &k) { k.esde_media = !k.esde_media; });
         break;
     case kUpdate:
         if (app.update().available && app.update().self_update)
@@ -324,11 +306,11 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
     case kEmulators:
         emulators_asked_ = true;
         break;
-    case kMove:
-        if (app.status().busy)
-            app.say(App::kMoveBusy);
-        else
-            server_asked_ = true;
+    case kConnection:
+        server_asked_ = true;
+        break;
+    case kAccounts:
+        people_asked_ = true;
         break;
     case kDiagnostics:
         diag_ = 1;
@@ -340,20 +322,6 @@ void SettingsPage::update(App &app, const hui::InputFrame &pad, float dt, hui::u
             diag_ = cJSON_IsString(at) ? 2 : 3;
             diag_where_ = cJSON_IsString(at) ? at->valuestring : "";
         });
-        break;
-    case kSetup:
-    case kForget:
-        if (armed_ != id)
-        {
-            armed_ = id;
-            armed_age_ = 0.0f;
-            break;
-        }
-        armed_ = -1;
-        if (id == kSetup)
-            app.setup_restart();
-        else
-            app.pair_forget();
         break;
     default:
         break;

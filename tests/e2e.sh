@@ -1499,7 +1499,7 @@ post /api/config '{"save_sync":true}' >/dev/null
 syncnow
 [[ "$(cat "$sdir/No Sync Game (USA).srm" 2>/dev/null)" == "stays-on-romm" ]] || fail "turned back on, the save must come down"
 grep -A1 "\[NOTIFY\] RommPS: No Sync Game$" "$T/daemon.log" | grep -qE "^Downloaded for [A-Za-z]" || fail "a download with save sync off must still say it's done, and for what system"
-grep -qE "^(\[NOTIFY\] RommPS: )?([0-9]+ (saves?|states?) (up|down)(, )?)+$" "$T/daemon.log" || fail "a sync's notification must say what moved"
+grep -qE "^(\[NOTIFY\] RommPS: )?([0-9]+ (saves?|states?) (uploaded|downloaded)(, )?)+$" "$T/daemon.log" || fail "a sync's notification must say what moved"
 ! grep -qE "^(\[NOTIFY\] RommPS: )?0 " "$T/daemon.log" || fail "a notification must not count nothing"
 grep -B1 -E "^[0-9]+ saves? (up|down)" "$T/daemon.log" | grep -q "\[NOTIFY\] RommPS: .*No Sync Game" || fail "a sync's notification must name the games"
 # RommPS's own messages become the console's notifications.
@@ -1787,7 +1787,7 @@ print(s['file_size_bytes'] < 1048576, {i.filename: (i.compress_type, hashlib.md5
 [[ "$(swzip 0100ABCD12340000/Snap.bin)" == "True (8, '$(md5sum < "$SW/Snap.bin" | cut -c1-32)')" ]] \
   || fail "a big save that's mostly zeros must go up deflated: $(swzip 0100ABCD12340000/Snap.bin)"
 refused() { curl -skf "$SV/_admin/dump" | python3 -c "import json,sys; print(json.load(sys.stdin)['refused_uploads'])"; }
-told() { echo "$(grep -c "over RomM's 1 MB upload limit (MAX_ASSET_UPLOAD_SIZE_BYTES)" "$T/daemon.log")/$(curl -sf "$API/api/events?rom_id=905" | grep -o "Too big for RomM" | wc -l)"; }
+told() { echo "$(grep -c "over RomM's 1 MB upload limit" "$T/daemon.log")/$(curl -sf "$API/api/events?rom_id=905" | grep -o "Too big for RomM" | wc -l)"; }
 head -c 1500000 /dev/urandom > "$SW/Noise.bin"
 syncnow
 [[ "$(refused) $(told) $(last failed)" == "1 1/1 0" ]] || fail "a save RomM refuses as too big must be said once: $(refused) refused, $(told) said, $(last failed) failed"
@@ -2456,6 +2456,10 @@ for s in sorted(d['saves'], key=lambda s: s['updated_at']):
     z=zipfile.ZipFile(io.BytesIO(urllib.request.urlopen('$SV/_admin/save_content?id=%d' % s['id'], context=tls).read()))
     out[s['slot']] = (s['emulator'], sorted((n, z.read(n).decode()) for n in z.namelist()))
 print(sorted(out.items()))"; }
+mv "$OS" "$OD/held"   # started once, nothing saved: its name and pictures are no save
+syncnow
+[[ "$(ogunits)" != *autosave-ogbox* ]] || fail "a game's title files alone went up as a save: $(ogunits)"
+mv "$OD/held" "$OS"
 syncnow
 units=$(ogunits)
 [[ "$units" == *"('autosave-ogbox', ('ogbox', [('4d530004/0123456789AB/SaveMeta.xbx', 'meta'), ('4d530004/0123456789AB/savegame.bin', 'og-halo-1'), ('4d530004/TitleMeta.xbx', 'title')]))"* ]] \
@@ -3445,14 +3449,13 @@ dl_wait "$EG/roms/Two Files/Two Files Update.nup"
 post /api/delete '{"rom_id":948}' >/dev/null || fail "deleting the flat game refused"
 [[ ! -e "$EG/roms/Flat Game + Update 2.0.1.nup" && -f "$EG/roms/Two Files/Two Files.nup" ]] || fail "deleting the flat game must remove its file and nothing else: $(ls -R "$EG/roms")"
 
-echo "36. RomM at another address (#69): setup run again pairs with it, without unpairing first"
+echo "36. RomM at another address (#69): paired with without unpairing first, and its setup is gone through again"
 st() { curl -sf "$API/api/status" | python3 -c "import json,sys; s=json.load(sys.stdin); print($1)"; }
 was=$(st "s['server_url']"); to="http://127.0.0.1:$MOCK_PORT"
 [[ "$was" != "$to" ]] || to="https://127.0.0.1:$TLS_PORT"
 pairings=$(grep -c "new pairing: the games are matched again" "$T/daemon.log")
 n=$(st "s['sync']['sync_count']")
 post /api/config '{"tls_verify":false}' >/dev/null
-post /api/setup/restart >/dev/null
 r=$(post /api/pair/start "{\"server_url\":\"$to\"}"); [[ "$r" == *pending* ]] || fail "pairing while paired refused: $r"
 [[ "$(st "s['paired'], s['server_url']")" == "True $was" ]] || fail "the old pairing must stay until the new one is approved: $(st "s['paired'], s['server_url']")"
 for _ in $(seq 1 20); do [[ "$(st "s['server_url']")" == "$to" ]] && break; sleep 0.5; done

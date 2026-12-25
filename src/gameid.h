@@ -28,6 +28,10 @@ int gameid_from_library(const char *library_json, const char *system, const char
  * .chd or a one-track image (not .cdi). */
 int gameid_dreamcast(const char *path, char *out, size_t n);
 
+/* Saturn product number ("MK-81086") from the disc's system ID, as
+ * YmirStation names a game's backup memory: .chd, .cue, .bin or .iso. */
+int gameid_saturn(const char *path, char *out, size_t n);
+
 /* The id a front end keeps for a game file in a "<path>\t<id>" per line list
  * (PSFlyCast's data/game-ids.txt), /app0/ standing for its app_root. */
 int gameid_from_list(const char *list, const char *app_root, const char *path, char *out, size_t n);
@@ -68,9 +72,15 @@ int gameid_x360(const char *path, char *out, size_t n);
  * save folder is a guess until it is), -1 for none. */
 int gameid_vita(const char *path, const char *apps, char *title_id, size_t tn, char *save_dir, size_t sn);
 
-/* A PS4 game's title id ("CUSA00001", shadPS4's save folder): a .pkg's
- * content id, or an installed game folder's sce_sys/param.sfo TITLE_ID. */
+/* A PS4 or PS5 game's title id ("CUSA00001", "PPSA01234": shadPS4's save
+ * folder, and the console's own): a PS4 .pkg's content id, a game folder's
+ * sce_sys/param.sfo TITLE_ID or param.json titleId, else the one its name
+ * carries ("Game [CUSA00001].pkg"). */
 int gameid_ps4(const char *path, char *out, size_t n);
+/* A disk image's (.ffpkg, .exfat), from where the console has it mounted: a
+ * folder named after the image in one of mounts (comma separated), with the
+ * game's sce_sys in it. -1 while it isn't mounted. */
+int gameid_ps_image(const char *path, const char *mounts, char *out, size_t n);
 
 /* A ScummVM game's target, what it names its saves after ("monkey2" for
  * monkey2.000): the first line of ES-DE's .scummvm file (the file itself, or

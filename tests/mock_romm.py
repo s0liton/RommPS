@@ -45,6 +45,10 @@ DB = {
         10: {"id": 10, "platform_id": 1, "name": "Chrono Trigger", "fs_name": "Chrono Trigger (USA).sfc"},
         11: {"id": 11, "platform_id": 1, "name": "Super Metroid", "fs_name": "Super Metroid (USA).sfc",
              "summary": "A test summary.",
+             # What RomM keeps of ScreenScraper's pictures, and its screenshots.
+             "ss_metadata": {"box3d_path": "roms/1/11/box3d/box3d.png", "logo_path": "roms/1/11/logo/logo.png",
+                             "box2d_url": "https://screenscraper.example/media.php?ssid=secret"},
+             "merged_screenshots": ["/assets/romm/resources/roms/1/11/screenshots/0.jpg"],
              "metadatum": {"first_release_date": 764553600000, "publishers": ["Nintendo"], "developers": ["Nintendo R&D1"],
                            "genres": ["Platform", "Adventure"], "player_count": "1", "average_rating": 92.5},
              "hltb_metadata": {"main_story": 28800, "release_year": 1994},
@@ -115,6 +119,10 @@ DB = {
 }
 TOKEN = os.environ.get("MOCK_TOKEN", "rmm_" + "a" * 64)  # another token: another server
 DEVICE_ID = "3f0e8c1a-0000-4000-8000-000000000001"
+PER_USER = ("saves", "states", "cards", "sessions", "username", "user_id", "device_user_id", "device_name")
+USERS = {1: {"token": TOKEN, "device": DEVICE_ID, "username": "tester", "user_id": 1},
+         2: {"token": "rmm_" + "b" * 64, "device": "22222222-2222-4222-8222-222222222222", "saves": {}, "states": {}, "cards": {},
+             "sessions": {}, "username": "ben", "user_id": 2, "device_user_id": 2, "device_name": None}}
 
 
 def next_id():
@@ -137,6 +145,7 @@ def rom_public(r):
     stem = r["fs_name"].rsplit(".", 1)[0] if "." in r["fs_name"] else r["fs_name"]
     cover = "/assets/romm/resources/roms/%d/%d/cover/small.png?ts=%s" % (
         r["platform_id"], r["id"], DB["cover_ts"].get(r["id"], "2026-01-01 00:00:00"))
+    large = cover.replace("/small.png", "/big.png")
     fs_path = r.get("fs_path", p["fs_slug"])
     if r.get("files"):
         # file_path is the file's folder: the game's own, or one inside it ("sub").
@@ -148,13 +157,13 @@ def rom_public(r):
                 "platform_slug": p["slug"], "platform_fs_slug": p["fs_slug"], "platform_display_name": p["name"],
                 "has_multiple_files": len(files) > 1, "files": files,
                 "md5_hash": hashlib.md5(b"".join(f["content"] for f in r["files"])).hexdigest(),
-                "path_cover_small": cover}
+                "path_cover_small": cover, "path_cover_large": large}
     content = ("ROM:" + r["fs_name"]).encode()
     return {**r, "fs_name_no_ext": stem, "fs_path": fs_path, "fs_size_bytes": len(content), "platform_slug": p["slug"],
             "platform_fs_slug": p["fs_slug"], "platform_display_name": p["name"], "has_multiple_files": False, "files": [],
             "md5_hash": hashlib.md5(content).hexdigest(),
             # Like RomM's: the cover's path carries a stamp that changes with it.
-            "path_cover_small": cover}
+            "path_cover_small": cover, "path_cover_large": large}
 
 
 def save_public(s):
@@ -306,8 +315,28 @@ class H(BaseHTTPRequestHandler):
                 return part.get_filename(), part.get_payload(decode=True)
         return None, None
 
+    def as_user(self, p, qs):
+        # Two people on this RomM (tests/users_e2e.sh): each token is one's, with
+        # saves of their own. /_admin calls say whose with ?user=2, and
+        # _admin/next_user says who approves the pairings from there on.
+        global TOKEN, DEVICE_ID
+        who = 2 if self.headers.get("Authorization") == "Bearer " + USERS[2]["token"] else 1
+        if p.startswith("/_admin/"):
+            who = int(qs("user", 1))
+        elif p == "/api/auth/device/token":
+            who = DB.get("next_user", 1)
+        was = USERS[DB.get("user_now", 1)]
+        if DB.get("user_now", 1) != who:
+            for k in PER_USER:
+                was[k] = DB.get(k, was.get(k))  # never set: still what they started with
+                DB[k] = USERS[who][k]
+            DB["user_now"] = who
+        TOKEN, DEVICE_ID = USERS[who]["token"], USERS[who]["device"]
+
     def authed(self):
-        if self.headers.get("Authorization") != "Bearer " + TOKEN:
+        # After _admin/sign_out the token is one RomM no longer knows (deleted,
+        # expired, its device removed) until the next pairing hands out another.
+        if DB.get("signed_out") or self.headers.get("Authorization") != "Bearer " + TOKEN:
             self.reply(401, {"detail": "Not authenticated"})
             return False
         return True
@@ -321,6 +350,21 @@ class H(BaseHTTPRequestHandler):
         if SLOW["path"] and p.startswith(SLOW["path"]):
             time.sleep(SLOW["seconds"])
         with LOCK:
+            self.as_user(p, qs)
+            if p == "/_admin/next_user" and method == "POST":
+                b = self.json_body()
+                DB["next_user"], DB["hold_pairing"] = b["user"], b.get("hold", False)
+                return self.reply(200, {"ok": True})
+            if p == "/_admin/sign_out" and method == "POST":
+                DB["signed_out"] = bool(self.json_body().get("on", True))
+                return self.reply(200, {"ok": True})
+            if p == "/_admin/stranger" and method == "POST":
+                # Something else answers at the address from now on, as a router's own page does.
+                DB["stranger"] = bool(self.json_body().get("on", True))
+                return self.reply(200, {"ok": True})
+            if DB.get("stranger") and not p.startswith("/_admin/"):
+                self.body()
+                return self.reply(401, {"error": {"code": 401, "message": "Unauthorized"}})
             # no auth needed
             n = int(self.headers.get("Content-Length") or 0)
             if DB["max_upload"] and p in ("/api/saves", "/api/states") and method == "POST" and n > DB["max_upload"]:
@@ -352,8 +396,9 @@ class H(BaseHTTPRequestHandler):
                 if not pend:
                     return self.reply(400, {"detail": "expired_token"})
                 pend["polls"] += 1
-                if pend["polls"] < 2:
+                if pend["polls"] < 2 or DB.get("hold_pairing"):
                     return self.reply(400, {"detail": "authorization_pending"})
+                DB["signed_out"] = False
                 return self.reply(200, {"access_token": TOKEN, "device_id": DEVICE_ID, "scopes": [], "expires_at": None})
             if parts[0] == "_github":
                 d = os.environ.get("MOCK_RELEASE_DIR", "")
@@ -406,7 +451,8 @@ class H(BaseHTTPRequestHandler):
                 # What goes wrong, the next "n" times: "list_error" (a 500 for a list of every game's
                 # id), "list_short" (that list cut short of its total), "hidden" (the games "ids" left
                 # out of it, as games the user hid are), "get_error" (a 500 for one of "ids"),
-                # "upload_413" (a proxy turning a save upload away before RomM sees it). "n": 0 clears one.
+                # "upload_413" (a proxy turning a save upload away before RomM sees it), "platforms_error"
+                # (a 500 for the platform list, which every sync starts with). "n": 0 clears one.
                 b = self.json_body()
                 DB.setdefault("faults", {})[b["mode"]] = {"n": int(b.get("n", 1)), "ids": b.get("ids")}
                 return self.reply(200, {"ok": True})
@@ -455,6 +501,12 @@ class H(BaseHTTPRequestHandler):
                 # Its games' list fails with a 500 until set back to "".
                 DB["fail_collection"], DB["collection_fails"] = self.json_body().get("id", ""), 0
                 return self.reply(200, {"ok": True})
+            if p == "/_admin/favorites" and method == "POST":  # none made yet, or a pairing from before they could be changed
+                b = self.json_body()
+                if b.get("none"):
+                    DB["collections"] = [c for c in DB["collections"] if c["id"] != 7]
+                DB["collections_read_only"] = bool(b.get("read_only"))
+                return self.reply(200, {})
             if p == "/_admin/collections_scope" and method == "POST":
                 # A token from a pairing that didn't ask for collections.read.
                 DB["no_collections"] = not self.json_body().get("granted", True)
@@ -516,6 +568,8 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, {"id": DB.get("user_id", 1), "username": DB.get("username", "tester")})
             if p == "/api/platforms":
                 time.sleep(DB.get("slow_platforms", 0))
+                if fault("platforms_error"):  # RomM having a moment (a 500 right after a console changed users, Dec 25)
+                    return self.reply(500, {"detail": "Internal Server Error"})
                 return self.reply(200, [platform_public(x) for x in DB["platforms"]])
             if p == "/api/play-sessions" and method == "GET":
                 rid = int(qs("rom_id", 0) or 0)
@@ -524,6 +578,21 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, platform_public(next(x for x in DB["platforms"] if x["id"] == int(parts[2]))))
             if p.startswith("/api/collections") and DB.get("no_collections"):
                 return self.reply(403, {"detail": "Forbidden"})
+            if p == "/api/collections" and method == "POST":  # a form, as RomM takes it
+                f = {k: v[0] for k, v in parse_qs(self.body().decode()).items()}
+                if any(c["name"] == f.get("name") for c in DB["collections"]):
+                    return self.reply(500, {"detail": "Collection already exists"})
+                c = {"id": max([0] + [c["id"] for c in DB["collections"]]) + 1, "name": f.get("name", ""), "description": "", "rom_ids": [],
+                     "user_id": 1, "owner_username": "tester", "is_public": False, "is_favorite": qs("is_favorite") == "true"}
+                DB["collections"].append(c)
+                return self.reply(200, c | {"rom_count": 0})
+            if p.startswith("/api/collections/") and p.endswith("/roms") and method in ("POST", "DELETE"):
+                if DB.get("collections_read_only"):
+                    return self.reply(403, {"detail": "Forbidden"})
+                c = next(c for c in DB["collections"] if c["id"] == int(parts[2]))
+                ids = self.json_body()["rom_ids"]
+                c["rom_ids"] = [i for i in c["rom_ids"] if i not in ids] + (ids if method == "POST" else [])
+                return self.reply(200, c)
             if p == "/api/collections":
                 return self.reply(200, [c | {"rom_count": len(c["rom_ids"])} for c in DB["collections"]])
             if p == "/api/collections/smart":
@@ -761,6 +830,9 @@ class H(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
 
 
 SERVER = {}

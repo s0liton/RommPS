@@ -253,10 +253,29 @@ void draw_cover(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Loo
                       rect.w > 160 ? 30.0f : 25.0f, look.panel_text.with_alpha(0.75f * alpha), 4);
 }
 
+void draw_heart(hui::gfx::DrawList &list, float cx, float cy, float r, Color color)
+{
+    const float lobe = r * 0.54f;
+    list.circle(cx - r * 0.47f, cy - r * 0.28f, lobe, color);
+    list.circle(cx + r * 0.47f, cy - r * 0.28f, lobe, color);
+    // Down to the point, filled from the outside in.
+    for (float w = 1.0f; w > 0.0f; w -= 0.2f)
+    {
+        const float x = r * 0.8f * w, top = cy + r * (0.12f - 0.25f * (1.0f - w)), tip = cy + r * (0.12f + 0.68f * w);
+        list.line(cx - x, top, cx, tip, r * 0.34f, color);
+        list.line(cx + x, top, cx, tip, r * 0.34f, color);
+    }
+}
+
 void draw_badge(hui::gfx::DrawList &list, const Look &look, App &app, const Game *g, const Rect &rect, Color accent)
 {
     if (!g)
         return;
+    if (app.favorite(g->id))
+    {
+        list.circle(rect.x + 24, rect.y + 24, 14, Color::rgb(0x0b0d16, 0.78f));
+        draw_heart(list, rect.x + 24, rect.y + 25, 8.5f, Color::rgb(0xff5c7a));
+    }
     const Download *d = app.download_for(g->id);
     if (d && d->active())
     {
@@ -346,16 +365,21 @@ std::vector<LibraryPage::Tile> LibraryPage::tiles(App &app) const
 {
     std::vector<Tile> out;
     if (browse_ == kByPlatform)
+    {
+        const Collection fav = app.favorites_collection();
+        if (fav.rom_count > 0 && !fav.id.empty() && !app.platforms().empty())
+            out.push_back({Scope::collection(fav), fav.name, "", "", false, fav.rom_count, true, ""});
         for (const Platform &p : app.platforms())
             out.push_back({Scope::platform(p.id), p.name, p.slug, p.profile.empty() ? "No emulator" : p.profile,
-                           !p.profile.empty(), p.rom_count});
+                           !p.profile.empty(), p.rom_count, false, ""});
+    }
     else
         for (const Collection &c : app.collections())
             out.push_back({Scope::collection(c), c.name, "",
                            !c.owner.empty()         ? "by " + c.owner
                            : c.description.empty() ? std::string(c.kind == "virtual" ? "" : "Collection")
                                                    : c.description,
-                           false, c.rom_count, section_of(c)});
+                           false, c.rom_count, false, section_of(c)});
     return out;
 }
 
@@ -408,6 +432,9 @@ std::string LibraryPage::scope_name(App &app, const Scope &scope)
 {
     if (scope.in_collection())
     {
+        const Collection fav = app.favorites_collection();
+        if (scope.collection_kind == fav.kind && scope.collection_id == fav.id)
+            return fav.name;
         const Collection *c = app.collection_by_id(scope.collection_kind, scope.collection_id);
         return c ? c->name : "Collection";
     }
@@ -474,6 +501,14 @@ bool LibraryPage::update(App &app, const hui::InputFrame &input, float dt, hui::
 
 void LibraryPage::update_platforms(App &app, const hui::InputFrame &pad, hui::ui::Feedback &feedback)
 {
+    if (browse_ == kByPlatform)
+    {
+        const std::vector<Tile> now = tiles(app);
+        const bool has = !now.empty() && now[0].favorites;
+        if (has != had_favorites_ && (tile_ > 0 || !has))
+            tile_ = std::max(0, tile_ + (has ? 1 : -1));
+        had_favorites_ = has;
+    }
     hui::InputFrame input = pad;
     if (browse_ == kByCollection)
         app.want_collections(); // the first time they're looked at, or after pairing again
@@ -546,8 +581,11 @@ void LibraryPage::update_platforms(App &app, const hui::InputFrame &pad, hui::ui
     case Direction::up:
     case Direction::down:
     {
-        const int next = ntiles ? on_row(row + (input.nav == Direction::down ? 1 : -1)) : -1;
-        if (next >= 0)
+        int next = ntiles ? on_row(row + (input.nav == Direction::down ? 1 : -1)) : -1;
+        // Off the top or the bottom: round to the other end, same column.
+        if (next < 0 && ntiles && !repeat)
+            next = on_row(input.nav == Direction::down ? 0 : at.row[static_cast<std::size_t>(ntiles - 1)]);
+        if (next >= 0 && next != tile_)
         {
             tile_ = next;
             feedback.play(Cue::focus);
@@ -653,8 +691,7 @@ void split_maker(const std::string &name, std::string *maker, std::string *model
 
 // A tile's name: the maker small and upper case, the model under it in up to
 // two lines, a little smaller when its longest word wouldn't fit. On the
-// focused tile, a model that still doesn't fit scrolls: it rests, slides to
-// its end, rests, and slides back.
+// focused tile, a model that still doesn't fit scrolls round (marquee).
 void LibraryPage::draw_tile_name(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app,
                                  const std::string &name, float x, float top, int focused) const
 {
@@ -679,7 +716,9 @@ void LibraryPage::draw_tile_name(hui::gfx::DrawList &list, const hui::ui::Fonts 
         start = end + 1;
     }
     const std::vector<std::string> lines = fonts.semibold.font->wrap(model, size, width);
-    const bool fits = lines.size() <= 2 && fonts.semibold.font->measure(lines.empty() ? "" : lines[0], size) <= width;
+    bool fits = lines.size() <= 2; // and neither line wider than the tile (a word that long isn't wrapped)
+    for (std::size_t i = 0; fits && i < lines.size(); ++i)
+        fits = fonts.semibold.font->measure(lines[i], size) <= width;
     if (fits || focused < 0)
     {
         // At most two lines, each cut short with an ellipsis rather than
@@ -698,16 +737,7 @@ void LibraryPage::draw_tile_name(hui::gfx::DrawList &list, const hui::ui::Fonts 
         marquee_tile_ = focused;
         marquee_since_ = app.clock();
     }
-    const float overflow = fonts.semibold.font->measure(model, size) - width;
-    const float rest = 1.2f, speed = 60.0f, slide = overflow / speed;
-    const float t = std::fmod(static_cast<float>(app.clock() - marquee_since_), 2.0f * (rest + slide));
-    const float shift = t < rest ? 0.0f
-                        : t < rest + slide ? (t - rest) * speed
-                        : t < 2.0f * rest + slide ? overflow
-                                                  : overflow - (t - 2.0f * rest - slide) * speed;
-    list.push_clip({x, y - size - 6, width, size + 16});
-    ui::text(list, fonts.semibold, model, x - shift, y, size, look.panel_text);
-    list.pop_clip();
+    marquee(list, fonts.semibold, model, x, y, size, width, look.panel_text, app.clock() - marquee_since_);
 }
 #endif
 
@@ -723,12 +753,17 @@ void LibraryPage::draw_platforms(hui::gfx::DrawList &list, const hui::ui::Fonts 
     list.push_opacity(in);
     char label[64];
     std::snprintf(label, sizeof label, "%s  \xC2\xB7  %d", browse_ == kByPlatform ? "Platforms" : "Collections",
-                  static_cast<int>(all.size()));
+                  static_cast<int>(all.size()) - (!all.empty() && all[0].favorites ? 1 : 0));
     ui::text(list, fonts.semibold, label, kMargin, top, 24, look.text);
     if (all.empty())
     {
-        const bool failed = browse_ == kByCollection && !app.collections_error().empty();
+        bool failed = browse_ == kByCollection && !app.collections_error().empty();
         std::string empty = "Loading your platforms";
+        // RomM away: what the background service says of it, which is the whole story.
+        if (browse_ == kByPlatform && !app.status().server_trouble.empty())
+            empty = app.status().server_trouble, failed = true;
+        else if (browse_ == kByPlatform && !app.platforms_error().empty())
+            empty = "Couldn't load your platforms: " + app.platforms_error(), failed = true;
         if (browse_ == kByCollection)
             empty = !app.collections_loaded() ? "Loading your collections"
                     : failed                  ? "Couldn't load your collections: " + app.collections_error()
@@ -784,12 +819,39 @@ void LibraryPage::draw_platforms(hui::gfx::DrawList &list, const hui::ui::Fonts 
             draw_cover(list, fonts, look, app, g, c, 1.0f - 0.15f * static_cast<float>(k), 10, false);
         }
         // The system's logo, small, in the corner under the covers.
-        if (!p.slug.empty())
+        if (p.favorites)
+            draw_heart(list, r.x + r.w - 28 - 15, r.y + 187, 14, Color::rgb(0xff5c7a));
+        else if (!p.slug.empty())
             draw_logo(list, app, p.slug, {r.x + r.w - 28 - 30, r.y + 172, 30, 30}, 0.9f);
 #if defined(ROMMPS_DECK)
         draw_tile_name(list, fonts, look, app, p.name, r.x + 28, r.y, on ? i : -1);
 #else
-        ui::paragraph(list, fonts.semibold, p.name, r.x + 28, r.y + 56, 28, 165, 34, look.panel_text, 2);
+        {
+            // Two lines; a name that needs more is cut short, and on the
+            // focused tile what follows its first line scrolls instead.
+            const std::vector<std::string> lines = fonts.semibold.font->wrap(p.name, 28, 165);
+            bool fits = lines.size() <= 2;
+            for (std::size_t l = 0; fits && l < lines.size(); ++l)
+                fits = fonts.semibold.font->measure(lines[l], 28) <= 165;
+            if (fits || !on || lines.empty())
+                ui::paragraph(list, fonts.semibold, p.name, r.x + 28, r.y + 56, 28, 165, 34, look.panel_text, 2);
+            else
+            {
+                if (marquee_tile_ != i)
+                {
+                    marquee_tile_ = i;
+                    marquee_since_ = clock;
+                }
+                const bool first = fonts.semibold.font->measure(lines[0], 28) <= 165 &&
+                                   p.name.compare(0, lines[0].size(), lines[0]) == 0;
+                std::string rest = first ? p.name.substr(lines[0].size()) : p.name;
+                rest.erase(0, rest.find_first_not_of(' '));
+                if (first)
+                    ui::text(list, fonts.semibold, lines[0], r.x + 28, r.y + 56, 28, look.panel_text);
+                marquee(list, fonts.semibold, rest, r.x + 28, r.y + 56 + (first ? 34.0f : 0.0f), 28, 165, look.panel_text,
+                        clock - marquee_since_);
+            }
+        }
 #endif
         char count[48];
         std::snprintf(count, sizeof count, p.count == 1 ? "%d game" : "%d games", p.count);
@@ -980,7 +1042,10 @@ void LibraryPage::move_in_grid(App &app, const hui::InputFrame &pad, hui::ui::Fe
             int next = letter_ + step;
             while (next >= 0 && next < kSlots && slots[static_cast<std::size_t>(next)] < 0)
                 next += step;
-            if (next >= 0 && next < kSlots)
+            if ((next < 0 || next >= kSlots) && !repeat)
+                for (next = step > 0 ? 0 : kSlots - 1; next >= 0 && next < kSlots && slots[static_cast<std::size_t>(next)] < 0;)
+                    next += step;
+            if (next >= 0 && next < kSlots && next != letter_)
             {
                 letter_ = next;
                 feedback.play(Cue::focus, 1.0f, 0.0f, 0.6f);
@@ -1040,6 +1105,13 @@ void LibraryPage::move_in_grid(App &app, const hui::InputFrame &pad, hui::ui::Fe
             index_ -= cols;
             feedback.play(Cue::focus);
         }
+        else if (!repeat && total > cols)
+        {
+            // Off the top: the same column on the last row, or the last game
+            // when that row's too short to have one.
+            index_ = std::min((total - 1) / cols * cols + index_ % cols, total - 1);
+            feedback.play(Cue::focus);
+        }
         else if (!repeat)
             refuse(feedback);
         break;
@@ -1052,6 +1124,11 @@ void LibraryPage::move_in_grid(App &app, const hui::InputFrame &pad, hui::ui::Fe
         else if (index_ / cols < (total - 1) / cols)
         {
             index_ = total - 1;
+            feedback.play(Cue::focus);
+        }
+        else if (!repeat && total > cols)
+        {
+            index_ %= cols; // off the bottom: the same column on the first row
             feedback.play(Cue::focus);
         }
         else if (!repeat)

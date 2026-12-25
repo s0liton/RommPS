@@ -156,10 +156,20 @@ jobs:
           name: rommps
           path: dist
 
+      # RommPS replaces itself with this zip (src/update.c), if it's signed.
+      - name: Sign RommPS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          make tools
+          build/host/release-sign manifest "$TAG" dist/PPSA76677.zip > dist/manifest-app.json
+          build/host/release-sign sign dist/manifest-app.json > dist/manifest-app.sig
+          build/host/release-sign check dist/manifest-app.json dist/manifest-app.sig
+
       - name: Publish release
         run: |
           for file in romm-sync.elf manifest.json manifest.sig romm-sync-ps4.elf romm-sync-ps4.pkg \
-                      manifest-ps4.json manifest-ps4.sig PPSA76677.zip; do
+                      manifest-ps4.json manifest-ps4.sig PPSA76677.zip manifest-app.json manifest-app.sig; do
             [ -s "dist/$file" ] || { echo "::error::dist/$file is missing"; exit 1; }
           done
           (cd dist && sha256sum * > SHA256SUMS)
@@ -191,7 +201,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: platform/ps4/docker
-          tags: romm-sync-ps4sdk:v0.9-crt1352-oo0.5.4
+          tags: romm-sync-ps4sdk:v0.9-crt1402-oo0.5.4
           load: true
           cache-from: type=gha,scope=ps4
           cache-to: type=gha,mode=max,scope=ps4,ignore-error=true

@@ -19,6 +19,10 @@ So here's RommPS for the Steam Deck. I guess we'll call it... **RommDeck**. Yeah
   - Settings > Diagnostic bundle saves the logs for a bug report, with your server, names and addresses left out.
 - **Interactive library**
   - Browse your RomM library, download games and BIOS files straight into the folders your emulators read (SD card included), and resolve save conflicts.
+  - Games you download show up in ES-DE with their artwork already there: RomM's cover, plus the back cover, 3D box, disc, wheel, fanart, mix image, title screen and a screenshot when RomM keeps them from ScreenScraper. Artwork ES-DE scraped itself, or that you put there, is never touched, and ours leaves with the game. Settings > Artwork for ES-DE turns it off.
+  - Favorites: see RomM's in the Library, and add or remove a game from its page. A Deck paired before this has to pair again once (Settings > Server connection). Nothing is lost.
+- **Play from RommDeck**
+  - Start a game from its page, in whichever emulator you have for it. Left and right pick another one, saves are brought down first, and RommDeck is back when you quit. In Game Mode it's all one Steam game, so your controller layout stays.
 - **BIOS and system files**
   - Get the BIOS files and firmware your emulators need: Switch keys and firmware straight into Eden, PS3 and Vita firmware ready to install.
 - **Built for the Deck**
@@ -88,6 +92,8 @@ journalctl --user -u romm-sync -f     # what's it doing?
 Settings and pairing live in `~/.local/share/romm-sync`.
 
 ## Updates
+
+Settings > Updates installs a new version, tells you about it, or does it all by itself while RommDeck is closed, whichever you pick there. That works for the AppImage, wherever you keep it (the installer's too). By hand:
 
 - **Installer:** run it again and pick **Update**. Your settings and pairing stay put.
 - **AppImage:** download the new one and run it. It updates the background service on launch.

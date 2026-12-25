@@ -570,6 +570,30 @@ int gameid_dreamcast(const char *path, char *out, size_t n) {
     return rc;
 }
 
+/* ---- Saturn ----
+ * A disc's product number ("MK-81086", "T-12705H") from the system ID in
+ * track 1's first sector: .chd, .cue, .bin or .iso. YmirStation names each
+ * game's own backup memory by it, spaces trimmed and anything but letters,
+ * digits and "-" made "_" (its FileKey). */
+int gameid_saturn(const char *path, char *out, size_t n) {
+    psx_disc d;
+    unsigned char s[SECTOR];
+    int rc = -1;
+    if (psx_open(&d, path) == 0 && psx_sector(&d, 0, s) == 0 && !memcmp(s, "SEGA SEGASATURN ", 16)) {
+        const unsigned char *p = s + 0x20;
+        size_t len = 10;
+        while (len && *p == ' ') p++, len--;
+        while (len && p[len - 1] == ' ') len--;
+        if (len && len < n) {
+            for (size_t i = 0; i < len; i++) out[i] = isalnum(p[i]) || p[i] == '-' ? (char)p[i] : '_';
+            out[len] = 0;
+            rc = 0;
+        }
+    }
+    psx_close(&d);
+    return rc;
+}
+
 int gameid_from_list(const char *list, const char *app_root, const char *path, char *out, size_t n) {
     char *txt = read_file(list, NULL);
     if (!txt) return -1;
@@ -980,34 +1004,116 @@ int gameid_vita(const char *path, const char *apps, char *title_id, size_t tn, c
     return read_sfo ? 0 : 1;
 }
 
-int gameid_ps4(const char *path, char *out, size_t n) {
-    char file[PATH_MAX_LEN], id[64];
-    if (n < 10) return -1;
-    if (dir_exists(path)) {
-        /* An installed game's folder: sce_sys/param.sfo, the folder itself
-         * or one inside it. */
-        for (int depth = 0; depth <= 2; depth++) {
-            if (vita_sfo_in(path, depth, file, sizeof file) != 0 || sfo_file_get(file, "TITLE_ID", id, sizeof id) != 0) continue;
-            clean_id(id);
-            if (strlen(id) == 9) {
-                str_copy(out, n, id);
-                return 0;
-            }
-        }
-        return -1;
+/* sce_sys/param.json in a folder, or in the folders depth levels down. */
+static int ps_json_in(const char *dir, int depth, char *out, size_t n) {
+    if (depth == 0) {
+        path_join(out, n, dir, "sce_sys/param.json");
+        return file_exists(out) ? 0 : -1;
     }
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    int rc = -1;
+    while (d && rc && (de = readdir(d))) {
+        char sub[PATH_MAX_LEN];
+        if (de->d_name[0] == '.' || !strcmp(de->d_name, "sce_sys")) continue;
+        path_join(sub, sizeof sub, dir, de->d_name);
+        if (dir_exists(sub)) rc = ps_json_in(sub, depth - 1, out, n);
+    }
+    if (d) closedir(d);
+    return rc;
+}
+
+/* A PS5 game's param.json: "titleId": "PPSA01234". */
+static int ps_json_title(const char *file, char *id, size_t n) {
+    char *txt = read_file(file, NULL);
+    const char *at = txt ? strstr(txt, "\"titleId\"") : NULL;
+    const char *q = at ? strchr(at + 9, '"') : NULL;
+    const char *end = q ? strchr(q + 1, '"') : NULL;
+    int rc = -1;
+    if (end && (size_t)(end - q - 1) < n) {
+        memcpy(id, q + 1, (size_t)(end - q - 1));
+        id[end - q - 1] = 0;
+        clean_id(id);
+        rc = strlen(id) == 9 ? 0 : -1;
+    }
+    free(txt);
+    return rc;
+}
+
+/* A title id in a name, set off from the rest: "Game [CUSA12345] v1.02",
+ * "PPSA01234-app". Four capitals and five digits. */
+static int ps_name_title(const char *name, char *out, size_t n) {
+    for (const char *p = name; *p; p++) {
+        if (p != name && isalnum((unsigned char)p[-1])) continue;
+        int ok = 1;
+        for (int i = 0; i < 9 && ok; i++) ok = i < 4 ? p[i] >= 'A' && p[i] <= 'Z' : isdigit((unsigned char)p[i]);
+        if (!ok || isalnum((unsigned char)p[9])) continue;
+        snprintf(out, n, "%.9s", p);
+        return 0;
+    }
+    return -1;
+}
+
+/* A game folder's title id: sce_sys/param.sfo (PS4) or param.json (PS5),
+ * the folder's own or one inside it. */
+static int ps_folder_title(const char *path, char *out, size_t n) {
+    char file[PATH_MAX_LEN], id[64];
+    for (int depth = 0; depth <= 2; depth++) {
+        if ((vita_sfo_in(path, depth, file, sizeof file) == 0 && sfo_file_get(file, "TITLE_ID", id, sizeof id) == 0 &&
+             (clean_id(id), strlen(id) == 9)) ||
+            (ps_json_in(path, depth, file, sizeof file) == 0 && ps_json_title(file, id, sizeof id) == 0)) {
+            str_copy(out, n, id);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int gameid_ps4(const char *path, char *out, size_t n) {
+    char id[64];
+    if (n < 10) return -1;
+    if (dir_exists(path)) return ps_folder_title(path, out, n) == 0 ? 0 : ps_name_title(path_basename(path), out, n);
     /* A .pkg: "\x7FCNT", then the content id at 0x40, "UP0001-CUSA00001_00-...". */
     unsigned char h[0x64];
     FILE *f = fopen(path, "rb");
     const int got = f && fread(h, 1, sizeof h, f) == sizeof h;
     if (f) fclose(f);
-    if (!got || memcmp(h, "\x7F" "CNT", 4) != 0 || h[0x46] != '-' || h[0x50] != '_') return -1;
-    memcpy(id, h + 0x47, 9);
-    id[9] = 0;
-    clean_id(id);
-    if (strlen(id) != 9) return -1;
-    str_copy(out, n, id);
-    return 0;
+    if (got && memcmp(h, "\x7F" "CNT", 4) == 0 && h[0x46] == '-' && h[0x50] == '_') {
+        memcpy(id, h + 0x47, 9);
+        id[9] = 0;
+        clean_id(id);
+        if (strlen(id) == 9) {
+            str_copy(out, n, id);
+            return 0;
+        }
+    }
+    /* Anything else (a PS5 package, a disk image) only its name can say. A
+     * Vita package says nothing here: its header is its own. */
+    if (got && memcmp(h, "\x7F" "PKG", 4) == 0) return -1;
+    return ps_name_title(path_basename(path), out, n);
+}
+
+int gameid_ps_image(const char *path, const char *mounts, char *out, size_t n) {
+    char list[512], stem[256], *save = NULL;
+    if (n < 10 || dir_exists(path)) return -1;
+    path_stem(stem, sizeof stem, path_basename(path));
+    const size_t sl = strlen(stem);
+    str_copy(list, sizeof list, mounts ? mounts : "");
+    for (char *t = strtok_r(list, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        DIR *d = opendir(t);
+        struct dirent *de;
+        int rc = -1;
+        while (d && rc && (de = readdir(d))) {
+            char dir[PATH_MAX_LEN];
+            /* "<image name>_<hash>", with the image's extension or without. */
+            if (strncmp(de->d_name, stem, sl) != 0 || (de->d_name[sl] != '_' && de->d_name[sl] != '.')) continue;
+            path_join(dir, sizeof dir, t, de->d_name);
+            if (dir_exists(dir)) rc = ps_folder_title(dir, out, n);
+        }
+        if (d) closedir(d);
+        if (rc == 0) return 0;
+    }
+    return -1;
 }
 
 /* A ScummVM target out of a line: "scumm:monkey" is "monkey", spaces off. */

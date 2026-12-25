@@ -11,6 +11,8 @@
 #include "deck_life.hpp"
 #include "deck_prelude.h"
 #include "deck_touch.hpp"
+#include "launch.hpp"
+#include "rommps_api.hpp"
 
 #include "app/concept.hpp"
 #include "gfx/draw_list.hpp"
@@ -21,6 +23,9 @@
 #include <SDL3/SDL_main.h>
 
 #include <cstdarg>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace ps5ui
@@ -404,6 +409,107 @@ void come_forward(SDL_Window *window)
     SDL_RaiseWindow(window);
 }
 
+// A game: its emulator runs as this app's child, so Steam sees one game from
+// start to end, and the app sits still meanwhile. No drawing, no sound, and
+// what the gamepad does is none of its business.
+void run_game(const rommps::Launch &game, deck::Kit &kit, SDL_Window *window)
+{
+    std::vector<char *> argv;
+    for (const std::string &a : game.argv)
+        argv.push_back(const_cast<char *>(a.c_str()));
+    argv.push_back(nullptr);
+    say("starting %s: %s", game.emulator.c_str(), game.argv.back().c_str());
+    const double began = now_seconds();
+    const pid_t pid = fork();
+    if (pid == 0)
+    {
+        // AppImages believe an APPDIR that's already set, and it's ours.
+        for (const char *name : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"})
+            unsetenv(name);
+        if (chdir(game.cwd.c_str()) != 0 && chdir("/") != 0)
+            _exit(127);
+        for (int fd = 3; fd < 1024; ++fd)
+            close(fd);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    int status = 0;
+    if (pid > 0)
+    {
+        kit.set_background(true);
+        SDL_Event e;
+        while (waitpid(pid, &status, WNOHANG) == 0)
+        {
+            deck::knocked(); // still here, for a second copy that asks
+            for (bool got = SDL_WaitEventTimeout(&e, 200); got; got = SDL_PollEvent(&e))
+            {
+                if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                    deck::leave(kit, "closed while a game ran");
+                kit.event(e);
+            }
+        }
+        SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
+        kit.input(); // whatever was pressed on the way out
+        kit.set_background(false);
+        SDL_RaiseWindow(window);
+    }
+    const bool bad = pid < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    say("%s closed after %d seconds%s", game.emulator.c_str(), static_cast<int>(now_seconds() - began),
+        bad ? ", with an error" : "");
+    rommps::launch_over(bad && now_seconds() - began < 5.0);
+}
+
+// The AppImage this runs from, or nothing. $APPIMAGE alone won't do: started
+// from another AppImage (a launcher, a terminal), it's that one's, and the
+// update would go right over it.
+std::string own_appimage()
+{
+    const char *image = getenv("APPIMAGE"), *dir = getenv("APPDIR");
+    char exe[PATH_MAX], root[PATH_MAX];
+    if (!image || image[0] != '/' || !dir || !realpath("/proc/self/exe", exe) || !realpath(dir, root))
+        return "";
+    const size_t n = std::strlen(root);
+    return n > 1 && !std::strncmp(exe, root, n) && exe[n] == '/' ? image : "";
+}
+
+// The AppImage this runs from, for the service to replace when there's a new
+// version (src/update.c). The tarball's app has none, and says that too.
+void tell_appimage()
+{
+    const std::string path = rommps::service_dir() + "/appimage", part = path + ".part";
+    const std::string image = own_appimage();
+    if (image.empty())
+    {
+        unlink(path.c_str());
+        return;
+    }
+    mkdir(rommps::service_dir().c_str(), 0755); // the first launch can be ahead of the service
+    if (std::FILE *f = std::fopen(part.c_str(), "w"))
+    {
+        std::fprintf(f, "%s\n", image.c_str());
+        if (std::fclose(f) == 0)
+            std::rename(part.c_str(), path.c_str());
+    }
+}
+
+// The new AppImage, in this one's place: the same process, so Steam doesn't
+// see the app close.
+void start_over(char **argv)
+{
+    const std::string image = own_appimage();
+    if (image.empty())
+        return;
+    say("starting over, from the new %s", image.c_str());
+    for (const char *name : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"})
+        unsetenv(name);
+    argv[0] = const_cast<char *>(image.c_str());
+    for (int fd = 3; fd < 1024; ++fd)
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    execv(image.c_str(), argv);
+    say("couldn't: %s", std::strerror(errno));
+    setenv("APPIMAGE", image.c_str(), 1);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -411,6 +517,7 @@ int main(int argc, char **argv)
     deck::catch_quit_signals();
     if (!deck::first_instance())
         return 0;
+    tell_appimage();
     const bool game_mode = in_game_mode();
     bool fullscreen = game_mode;
     for (int i = 1; i < argc; i++)
@@ -549,6 +656,14 @@ int main(int argc, char **argv)
         options_held = (input.held & hui::action_bit(hui::Action::menu)) ? options_held + dt : 0.0f;
         if (options_held >= 1.0f)
             deck::leave(kit, "the menu button was held");
+        if (rommps::take_restart())
+            start_over(argv);
+        if (rommps::Launch game; rommps::take_launch(game))
+        {
+            run_game(game, kit, window);
+            last = SDL_GetTicksNS();
+            continue;
+        }
         telemetry.push(dt * 1000.0f);
         screen->update(input, dt, feedback);
         if (context.settings_changed)
@@ -589,5 +704,11 @@ int main(int argc, char **argv)
             deck::leave(kit, "the frame is saved");
         }
         SDL_GL_SwapWindow(window);
+        if (scripted)
+        {
+            // Without a display nothing else paces it, and the frames pile up.
+            glFinish();
+            SDL_Delay(12);
+        }
     }
 }

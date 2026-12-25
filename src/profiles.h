@@ -93,6 +93,14 @@
  * "sync" is the user's choice for the emulator: "all" (saves and states, the
  * default), "saves" (no states) or "off" (games only).
  *
+ * "wiiu_accounts" names the emulator's own list of which Cemu account each
+ * PS5 account plays as (PS5-ECAM's ps5cemu.json: accountPerUser,
+ * accountsByUser), read instead of Cemu's settings.xml (see wiiu_account).
+ *
+ * "console_games": true makes the profile the console's own games (see
+ * profile_map.console_games), with "ps_users" the folder its users' homes
+ * are in, "ps_user" one of them by name, "image_mounts" and "manual_list".
+ *
  * "no_saves" (a preset's, on a platform entry or the profile) says the system
  * itself keeps no saves, an Atari 2600 or a ZX Spectrum: nothing of its syncs,
  * and the UI says so instead of offering save sync. Not for saves that exist
@@ -224,7 +232,8 @@ typedef struct {
      * "<path>\t<id>" lines; PSFlyCast's), read before the disc: {game_id}. */
     char game_ids[PATH_MAX_LEN];
     /* Which disc header {game_id} is read from when no list has it
-     * ("disc_id": "dreamcast": IP.BIN's product number). */
+     * ("disc_id": "dreamcast": IP.BIN's product number; "saturn": the system
+     * ID's, from a playlist's or a folder's first disc). */
     char disc_id[16];
     /* Its memory cards ("cards"): the default and the modes it can keep
      * ("per_game", "shared"), where the user switches, how to tell which is
@@ -256,6 +265,27 @@ typedef struct {
      * profile's "x360_user", else the emulator's player 1 ("x360_users", its
      * local-players.txt). */
     char xuid[20];
+    /* wiiu: the Cemu account the console's account plays as, when the
+     * emulator gives each PS5 account one of its own ("wiiu_accounts":
+     * PS5-ECAM's ps5cemu.json, accountsByUser): "" to go by Cemu's
+     * settings.xml, the account that played last, as before. */
+    char wiiu_account[16];
+    /* The console's own games ("console_games": PS4 and PS5 games on a PS5):
+     * each is an app, its title id the game id, and its save data the
+     * console's, images only it can read. They sync as they are, only while
+     * the game is closed, and RomM's only goes over one the console already
+     * has. ps_user is the console user whose saves sync ({ps_user} in
+     * bundle_dirs): the profile's "ps_user", else the first one made, of the
+     * folders in "ps_users". image_mounts is where disk images show up
+     * mounted (gameid_ps_image). */
+    int console_games;
+    char ps_user[16];
+    char image_mounts[256];
+    /* ShadowMountPlus's list of games outside the folders it scans
+     * ("manual_list": /data/shadowmount/manual.lst, a folder or disk image a
+     * line): a game folder or image downloaded gets a line, and loses it
+     * when it's deleted. */
+    char manual_list[PATH_MAX_LEN];
     /* ps2: "pcsx2_cards" (above). Folders are filled in, the game's names
      * ({rom_stem}, {serial}, {crc}) are left for each game. */
     char pc_dirs[512], pc_game_ini[PATH_MAX_LEN], pc_global_ini[PATH_MAX_LEN];
@@ -272,8 +302,44 @@ typedef struct {
     char ra_cfg_dir[PATH_MAX_LEN];
     int explicit_dir[2];
     int base_sync_saves;
+    /* How this emulator tells people apart (users.h): USERS_MOVE, it doesn't,
+     * and its saves are moved for it; USERS_OWN, by the console's account;
+     * USERS_FIRST, neither way is known, and only the first account's sync. */
+    int users;
+    int own_player; /* switch_user is this account's own, the emulator says */
+    /* When each account's saves are kept apart: the Switch users that are
+     * other accounts' (comma-separated), and the file that says who's picked (for
+     * an Xbox 360 emulator: who's signed in). */
+    char others_players[600], players_file[PATH_MAX_LEN];
+    /* The players here that wait for the first turn of the account they were
+     * given to: "<player>=<account>", comma-separated. */
+    char waiting_players[900];
+    char own_dir[PATH_MAX_LEN]; /* nxslot: that player's folder */
     char req_key[64], req_value[64], req_default[64], req_hint[200];
 } profile_map;
+
+enum { USERS_MOVE, USERS_OWN, USERS_FIRST };
+
+/* The players an emulator with its own has: [{"id", "name", "dir"}], a name only
+ * where one can be read. NULL when it has none of its own. */
+cJSON *profile_players(const profile_map *m);
+/* Where a player's own files are, whether they're there or not, up to max: a
+ * set that's put away is found by them. 0 when that can't be said. */
+int profile_player_paths(const profile_map *m, const char *id, char (*out)[PATH_MAX_LEN], int max);
+/* nxslot: a numbered player's folder, and its name in what's at config (its
+ * config.ini, here or put away). */
+#define PLAYER_SLOTS 8
+void profile_slot_name(const char *config, char *out, size_t n);
+/* What Mariachii keeps in its own folder for player 0, NULL at the end. */
+extern const char *const profile_slot0[];
+/* Has a Switch emulator open as this account's player, not as whoever played
+ * last. Only while it's closed. 1: changed, the file as it was kept beside it
+ * the first time; 0: nothing to change; -1: it couldn't be. */
+int profile_pick_player(const profile_map *m);
+
+/* Where a save layout's folders are when "bundle_dirs" doesn't say, as
+ * templates ({save_path}, {save_root}, {bios}, {root}); "" for none. */
+const char *profile_bundle_defaults(const char *layout);
 
 /* Save rules for one game after RetroArch's per-core, per-folder and per-game
  * overrides (config/<core>/<name>.cfg and .opt). */
@@ -306,6 +372,11 @@ const char *profiles_system_key(const cJSON *entry);
  * footer on an "nds-raw" save): those share one save. */
 const char *profiles_save_family(const char *format);
 int profiles_excludes(const cJSON *profile, const char *key);
+/* The platform entries profiles hand to another emulator ("exclude"), each
+ * as a profile of its own playing only those. Nothing syncs from them, but
+ * the saves in them are still whoever plays (users.h): PS5-ECAM's Switch
+ * saves next to ProsperoEden's, say. Free it. */
+cJSON *profiles_excluded(const cJSON *profiles);
 
 /* One entry per enabled profile and platform, with paths resolved.
  * Returns the count; profiles_free(*out). */

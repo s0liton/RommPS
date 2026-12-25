@@ -26,9 +26,11 @@
 #include "romm.h"
 #include "events.h"
 #include "firmware.h"
+#include "saveswap.h"
 #include "state.h"
 #include "statefmt.h"
 #include "switchid.h"
+#include "users.h"
 #include "util.h"
 #include "zip.h"
 
@@ -145,6 +147,7 @@ static cJSON *g_roots;         /* folders scanned by the last sync, guarded by s
 static cJSON *g_roots_next, *g_bundle_roots_next;
 static cJSON *g_bundle_roots;  /* bundle folders, watched for any file, guarded by state_lock */
 static volatile int g_game_running;
+static volatile int g_stop; /* sync_stop() */
 static volatile int g_sync_count;
 
 static void set_phase(const char *p) { str_copy(g_phase, sizeof g_phase, p); }
@@ -1344,7 +1347,20 @@ static void scan_file_dir(scan_ctx *c, const char *dir, int depth, int states) {
                     /* A blank card (an emulator made a fresh one under another
                      * name) never beats one with saves on it. */
                     int fo = psx_card_saves(r->map, f.path), oo = psx_card_saves(r->map, o->path);
-                    int take = fo == 0 && oo > 0 ? 0 : oo == 0 && fo > 0 ? 1 : f.mtime > o->mtime;
+                    /* Same second (a save shared from the other emulator gets the
+                     * time of the one it came from): the one already tracked stays,
+                     * or a fresh one reads as a conflict. Neither tracked, the
+                     * nanoseconds decide, since utimes left the copy whole seconds.
+                     * Anything but readdir order, which differs by filesystem. */
+                    int newer = f.mtime > o->mtime;
+                    if (f.mtime == o->mtime) {
+                        state_lock();
+                        const int ft = cJSON_GetObjectItemCaseSensitive(state_section("saves"), f.path) != NULL,
+                                  ot = cJSON_GetObjectItemCaseSensitive(state_section("saves"), o->path) != NULL;
+                        state_unlock();
+                        newer = ft != ot ? ft : f.mtime_ns > o->mtime_ns;
+                    }
+                    int take = fo == 0 && oo > 0 ? 0 : oo == 0 && fo > 0 ? 1 : newer;
                     if (take) {
                         hash_cached("saves", &f);
                         *o = f;
@@ -1431,6 +1447,7 @@ static void nx_settle(const profile_map *maps, int n);
 static int g_forgot, g_matched;
 
 static int scan_prepare(scan_ctx *c) {
+    saveswap_audit(); /* whatever's back in place of the one who left goes before it's seen */
     memset(c, 0, sizeof *c);
     g_nfresh = 0;
     config_lock();
@@ -1594,7 +1611,6 @@ static void record_save(const local_file *f, int save_id, const char *hash, cons
 
 static const local_file *find_save(const scan_ctx *c, int rom_id, const char *slot);
 
-#define Z32 "00000000000000000000000000000000" /* Azahar's SD card and console ids */
 
 /* ---- PS2 memory cards (pcsx2_cards in profiles.h) ---- */
 
@@ -1810,27 +1826,12 @@ static int bundle_bases(const local_rom *r, char bases[][PATH_MAX_LEN], int max)
         free(t);
         return max > 0;
     }
-    static const char *defaults[][3] = {
-        /* {save_path} follows RetroArch's sorting. {save_root} is the bare save
-         * folder, because Dolphin ignores sort-by-core entirely and drops
-         * dolphin-emu/User right in savefiles/. Thanks, Dolphin. */
-        {"psp", "{save_path}/PSP/SAVEDATA,{save_root}/PPSSPP/PSP/SAVEDATA,{bios}/PPSSPP/PSP/SAVEDATA", NULL},
-        /* RPCS3's own folders, as vfs.yml has them by default. */
-        {"ps3", "{root}/dev_hdd0/home/00000001/savedata", NULL},
-        {"gci", "{save_root}/dolphin-emu/User/GC,{save_path}/User/GC,{save_path}/dolphin-emu/User/GC,{bios}/dolphin-emu/User/GC", NULL},
-        {"wii", "{save_root}/dolphin-emu/User/Wii,{save_path}/User/Wii,{save_path}/dolphin-emu/User/Wii,{bios}/dolphin-emu/User/Wii", NULL},
-        /* RetroArch's Azahar keeps its user folder in savefiles/Azahar, or
-         * in system/Azahar without a save folder. */
-        {"3ds", "{save_root}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title,{bios}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title", NULL},
-    };
-    const char *tpl = r->map->bundle_dirs[0] ? r->map->bundle_dirs : NULL;
-    for (size_t i = 0; !tpl && i < sizeof defaults / sizeof defaults[0]; i++)
-        if (!strcmp(defaults[i][0], r->map->save_layout)) tpl = defaults[i][1];
-    if (!tpl) return 0;
+    const char *tpl = r->map->bundle_dirs[0] ? r->map->bundle_dirs : profile_bundle_defaults(r->map->save_layout);
+    if (!tpl[0]) return 0;
     char save_path[PATH_MAX_LEN], list[2048], *save = NULL;
     if (!expected_dir(r, 0, save_path, sizeof save_path)) str_copy(save_path, sizeof save_path, r->rules.save_dir);
     const char *vars[] = {"save_path", save_path, "save_root", r->rules.save_dir, "bios", r->map->bios_dir, "root", r->map->root,
-                          "switch_user", r->map->switch_user, "xuid", r->map->xuid, NULL};
+                          "switch_user", r->map->switch_user, "player_dir", r->map->own_dir, "xuid", r->map->xuid, NULL};
     /* {game_id} stays as it is: bundle_open fills it in, and the folder it
      * names may not be there yet (bundle.h). */
     str_template(list, sizeof list, tpl, vars);
@@ -1885,6 +1886,26 @@ static void save_ids_learn(const char *game_id, const char *ids) {
     state_unlock();
 }
 
+/* The console's own games: whether the game is open, its save data the
+ * console's to write. Unknown counts as open while any game runs. */
+static int console_game_open(const local_rom *r, const char *game_id) {
+    if (!r->map->console_games) return 0;
+    const int alive = plat_app_alive(game_id);
+    return alive > 0 || (alive < 0 && g_game_running);
+}
+
+/* Whether a zip holds a console save image ("<title id>/sdimg_<name>"). */
+static int image_entry(const char *name, size_t nl) {
+    size_t at = nl;
+    while (at > 0 && name[at - 1] != '/') at--;
+    return nl - at > 6 && !strncmp(name + at, "sdimg_", 6);
+}
+static int image_stop(void *ctx, const unsigned char *p, size_t n) {
+    (void)ctx, (void)p, (void)n;
+    return 1;
+}
+static int zip_has_save_image(const char *zip) { return zip_stream_first(zip, image_entry, image_stop, NULL) != 1; }
+
 static int bundle_for_rom(const local_rom *r, const char *game_id, bundle *b) {
     char bases[6][PATH_MAX_LEN], also[64] = "";
     int n = bundle_bases(r, bases, 6);
@@ -1894,6 +1915,7 @@ static int bundle_for_rom(const local_rom *r, const char *game_id, bundle *b) {
         g_disk_busy = 1;
     }
     if (!strcmp(r->map->save_layout, "psp") || !strcmp(r->map->save_layout, "ps3")) save_ids_of(game_id, also, sizeof also);
+    if (!strcmp(r->map->save_layout, "wiiu")) str_copy(also, sizeof also, r->map->wiiu_account);
     return n ? bundle_open(b, r->map->save_layout, game_id, also, bases, n) : -1;
 }
 
@@ -2302,6 +2324,36 @@ static size_t folder_game_name(const char *path, char *out, size_t n) {
     return strlen(name);
 }
 
+/* The disc a Saturn game's product number is read from, as YmirStation picks
+ * it: a playlist's first disc; in a folder, its playlist's, else the first
+ * disc image by name ("(Disc 1)"). "" when there's none. */
+static void saturn_first_disc(const char *path, char *out, size_t n) {
+    char pick[PATH_MAX_LEN];
+    str_copy(pick, sizeof pick, path);
+    if (dir_exists(path)) {
+        char best[256] = "";
+        int best_list = 0;
+        DIR *d = opendir(path);
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            const int list = str_ends_with_ci(de->d_name, ".m3u");
+            if (de->d_name[0] == '.' || (!list && !ext_in_list(de->d_name, ".chd,.cue,.iso")) || list < best_list) continue;
+            if (best[0] && list == best_list && strcmp(de->d_name, best) >= 0) continue;
+            str_copy(best, sizeof best, de->d_name);
+            best_list = list;
+        }
+        if (d) closedir(d);
+        pick[0] = 0;
+        if (best[0]) path_join(pick, sizeof pick, path, best);
+    }
+    if (str_ends_with_ci(pick, ".m3u")) {
+        char first[PATH_MAX_LEN];
+        if (duck_m3u_first(pick, first, sizeof first) != 0) first[0] = 0;
+        str_copy(pick, sizeof pick, first);
+    }
+    str_copy(out, n, pick);
+}
+
 /* The game's id: from the disc image, RomM (title_id, 5.3+), or its PSP saves. */
 static int rom_game_id(const local_rom *r, char *out, size_t n) {
     out[0] = 0;
@@ -2316,11 +2368,15 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
     if (out[0]) return 0;
 
     /* A front end that lists its games' ids (PSFlyCast), then the disc
-     * ("disc_id": "dreamcast"). RomM has no title id for these, so it isn't asked. */
-    if (r->map->game_ids[0] || !strcmp(r->map->disc_id, "dreamcast")) {
+     * ("disc_id": "dreamcast" or "saturn"). RomM has no title id for these, so
+     * it isn't asked. */
+    const int saturn = !strcmp(r->map->disc_id, "saturn");
+    if (r->map->game_ids[0] || !strcmp(r->map->disc_id, "dreamcast") || saturn) {
         char disc[PATH_MAX_LEN] = "";
         int ok = r->map->game_ids[0] && gameid_from_list(r->map->game_ids, r->map->root, r->path, out, n) == 0;
-        if (!ok && dir_exists(r->path)) {
+        if (!ok && saturn) {
+            saturn_first_disc(r->path, disc, sizeof disc);
+        } else if (!ok && dir_exists(r->path)) {
             DIR *d = opendir(r->path);
             struct dirent *de;
             while (d && (de = readdir(d)) && !disc[0])
@@ -2329,7 +2385,7 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
         } else if (!ok) {
             str_copy(disc, sizeof disc, r->path);
         }
-        if (!ok && (!disc[0] || gameid_dreamcast(disc, out, n) != 0)) {
+        if (!ok && (!disc[0] || (saturn ? gameid_saturn(disc, out, n) : gameid_dreamcast(disc, out, n)) != 0)) {
             out[0] = 0;
             return -1;
         }
@@ -2352,7 +2408,7 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
         if (d) closedir(d);
     }
     const char *layout = r->map->save_layout;
-    const int title = !strcmp(layout, "3ds") || !strcmp(layout, "wiiu"), nx = !strcmp(layout, "switch") || !strcmp(layout, "ryujinx"),
+    const int title = !strcmp(layout, "3ds") || !strcmp(layout, "wiiu"), nx = !strcmp(layout, "switch") || !strcmp(layout, "ryujinx") || !strcmp(layout, "nxslot"),
               x360 = !strcmp(layout, "x360"), xbox = x360 || !strcmp(layout, "xbox");
     int ok = 0, settled = 1;
     if (x360) { /* a GOD or STFS package has no XEX to read: RomM's save_target */
@@ -2375,7 +2431,11 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
          * (game_file_problem says why). */
         ok = folder_game_name(r->path, out, n) < n && out[0];
     } else if (!strcmp(layout, "ps4")) {
-        ok = gameid_ps4(r->path, out, n) == 0;
+        /* A disk image says nothing until the console has it mounted: its
+         * name's word (or RomM's) is asked again until then. */
+        const int image = r->map->console_games && gameid_ps_image(r->path, r->map->image_mounts, out, n) == 0;
+        ok = image || gameid_ps4(r->path, out, n) == 0;
+        if (r->map->console_games && !image && !dir_exists(r->path) && !str_ends_with_ci(r->path, ".pkg")) settled = 0;
     } else if (!strcmp(layout, "scummvm")) {
         /* ScummVM's target for it: ES-DE's .scummvm file, else scummvm.ini's entry for its folder. */
         char ini[PATH_MAX_LEN];
@@ -2723,7 +2783,8 @@ static void fill_bundle_file(local_file *f, const scan_ctx *c, const local_rom *
         ps2_hash_for_romm(r, identity, f->hash);
     } else if (!strcmp(r->map->save_layout, "psp") || !strcmp(r->map->save_layout, "ps3")) {
         snprintf(f->upload_name, sizeof f->upload_name, "%s.zip", b->game_id);
-    } else if (!strcmp(r->map->save_layout, "switch") || !strcmp(r->map->save_layout, "ryujinx") || !strcmp(r->map->save_layout, "xbox") ||
+    } else if (!strcmp(r->map->save_layout, "switch") || !strcmp(r->map->save_layout, "ryujinx") || !strcmp(r->map->save_layout, "nxslot") ||
+               !strcmp(r->map->save_layout, "xbox") ||
                !strcmp(r->map->save_layout, "x360") || !strcmp(r->map->save_layout, "psvita") ||
                !strcmp(r->map->save_layout, "ps4") || !strcmp(r->map->save_layout, "folder") ||
                !strcmp(r->map->save_layout, "scummvm")) {
@@ -2775,6 +2836,10 @@ static void scan_bundles(scan_ctx *c) {
         bundle b;
         if (rom_game_id(r, id, sizeof id) != 0) continue;
         ps2_own_card(r, id);
+        if (console_game_open(r, id)) {
+            LOGD("%s is open: its save data waits until it's closed", id);
+            continue;
+        }
         if (bundle_for_rom(r, id, &b) != 0) continue;
         /* An Xbox image's save folder is our own copy: the sync once xemu closes sees its changes. */
         if (strcmp(r->map->save_layout, "xbox") != 0 || dir_exists(b.base)) {
@@ -2972,7 +3037,9 @@ static void say_unreadable(const local_rom *r) {
 static void say_save_waits(const local_rom *r) {
     static struct { int rom_id; char profile[64]; time_t at; } told[32];
     static int next;
-    LOGI("%s: its save comes down once %s is closed", path_basename(r->path), r->map->profile_name);
+    /* The console's own games have nothing to close but themselves. */
+    const char *what = r->map->console_games ? "the game" : r->map->profile_name;
+    LOGI("%s: its save comes down once %s is closed", path_basename(r->path), what);
     const time_t now = time(NULL);
     for (int i = 0; i < 32; i++)
         if (told[i].rom_id == r->rom_id && !strcmp(told[i].profile, r->map->profile_id) && now - told[i].at < 15 * 60) return;
@@ -2983,7 +3050,7 @@ static void say_save_waits(const local_rom *r) {
     if (!notify_on()) return;
     char name[256];
     game_name(r, name, sizeof name);
-    plat_notify("%s: %s\nIts newer save comes down once %s is closed", plat_product(), name, r->map->profile_name);
+    plat_notify("%s: %s\nIts newer save comes down once %s is closed", plat_product(), name, what);
 }
 
 /* A save that waits for its game to run once in the emulator (Ryujinx): said
@@ -2995,6 +3062,13 @@ static void say_start_once(const local_rom *r) {
     if (ntold < 64) told[ntold++] = r->rom_id;
     char name[256];
     game_name(r, name, sizeof name);
+    if (r->map->console_games) {
+        /* The console makes a game's save data, and keeps count of it: RomM's
+         * only ever goes over one it made. */
+        LOGI("%s: RomM's save waits until the game has saved once on this console", name);
+        if (notify_on()) plat_notify("%s: save once in %s\nThen RomM's save comes down", plat_product(), name);
+        return;
+    }
     LOGI("%s: RomM's save waits until %s has run it once", name, r->map->profile_name);
     if (notify_on()) plat_notify("%s: start %s once in %s\nThen its save comes down", plat_product(), name, r->map->profile_name);
 }
@@ -3122,6 +3196,10 @@ static int do_download_bundle(const scan_ctx *c, int save_id, const local_rom *r
         say_save_waits(r);
         return -1;
     }
+    if (rom_game_id(r, id, sizeof id) == 0 && console_game_open(r, id)) {
+        say_save_waits(r); /* the console writes its save data while the game runs */
+        return -1;
+    }
     if (rom_game_id(r, id, sizeof id) != 0 || bundle_for_rom(r, id, &b) != 0) {
         LOGE("no game id for %s, cannot place its save", path_basename(r->path));
         return -1;
@@ -3162,6 +3240,19 @@ static int do_download_bundle(const scan_ctx *c, int save_id, const local_rom *r
     int rc = -1;
     if (romm_download(api, zip, NULL, NULL, &resp) != 0) {
         LOGE("download of save %d failed: %s", save_id, resp.error);
+        goto out;
+    }
+    if (r->map->console_games && !zip_has_save_image(zip)) {
+        /* Another kind of save under the same title id (an emulator's, files
+         * out in the open): the console can't read it, and it would take the
+         * place of one it can. */
+        LOGE("save %d isn't the console's own save data for %s: left on RomM", save_id, id);
+        if (record) {
+            state_lock();
+            jset_str(state_entry_ensure("unplaced", unplaced), "save", version);
+            state_unlock();
+        }
+        rc = -2;
         goto out;
     }
     char other[64];
@@ -3437,8 +3528,8 @@ static void say_too_big(const local_file *f) {
     char name[256];
     game_name(f->rom, name, sizeof name);
     /* RomM's limit is a setting, which is worth knowing; a proxy's isn't ours to name. */
-    if (limit) plat_notify("RommPS: %s\nIts save is over RomM's %lld MB upload limit (MAX_ASSET_UPLOAD_SIZE_BYTES)", name, limit >> 20);
-    else plat_notify("RommPS: %s\nIts save is too big for the server", name);
+    if (limit) plat_notify("%s: %s\nIts save is over RomM's %lld MB upload limit", plat_product(), name, limit >> 20);
+    else plat_notify("%s: %s\nIts save is too big for the server", plat_product(), name);
 }
 
 /* Where a downloaded save goes when the game has no local save yet. */
@@ -4473,6 +4564,7 @@ static int sync_states_down(scan_ctx *c, int only_rom) {
 typedef struct {
     int uploaded, downloaded, conflicts, skipped, failed, states_up, states_down, noop, deferred, cards, cards_down;
     int unreachable; /* failed because the server never answered */
+    int server_error; /* RomM answered with a 5xx: usually a hiccup, gone by the next try */
     char error[256];
 } sync_result;
 
@@ -4615,9 +4707,11 @@ static void server_id(char *out, size_t n) {
     config_unlock();
 }
 
-static void forget_server_records(void) {
+/* keep_roms: other accounts here are paired with the same RomM, so the games
+ * found on it are still those games. */
+static void forget_server_records(int keep_roms) {
     static const char *const sections[] = {"roms", "saves", "states", "conflicts", "memcards", "too_big"};
-    for (size_t i = 0; i < sizeof sections / sizeof sections[0]; i++) {
+    for (size_t i = keep_roms ? 1 : 0; i < sizeof sections / sizeof sections[0]; i++) {
         cJSON *sec = state_section(sections[i]);
         while (sec->child) cJSON_Delete(cJSON_DetachItemViaPointer(sec, sec->child));
     }
@@ -4629,12 +4723,15 @@ static void forget_server_records(void) {
 void sync_new_pairing(void) {
     char id[700];
     server_id(id, sizeof id);
+    config_lock();
+    const int others = config_others_paired();
+    config_unlock();
     state_lock();
-    forget_server_records();
+    forget_server_records(others);
     jset_str(state_section("server"), "id", id);
     state_save();
     state_unlock();
-    LOGI("new pairing: the games are matched again");
+    LOGI("new pairing: %s", others ? "what this account syncs starts over" : "the games are matched again");
 }
 
 /* Not while a sync runs: it would find the new address with the old id and
@@ -4676,7 +4773,7 @@ static void forget_other_server(void) {
     cJSON *meta = state_section("server");
     const char *was = jget_str(meta, "id", NULL);
     if (was && strcmp(was, id) != 0) {
-        forget_server_records();
+        forget_server_records(0);
         LOGI("paired with another RomM server: matching the games again");
     }
     jset_str(meta, "id", id);
@@ -4759,9 +4856,16 @@ static void n64_split_pass(const scan_ctx *c) {
 /* only_rom limits the transfers to one game; the rest wait for the next sync. */
 static void run_sync(const char *reason, int only_rom, sync_result *res) {
     memset(res, 0, sizeof *res);
+    /* Some of the saves in place may be another person's: nothing moves until
+     * they're back where they were (users_tick). */
+    if (saveswap_pending()) {
+        snprintf(res->error, sizeof res->error, "saves are being put back in place");
+        return;
+    }
     g_shared_to[0] = 0;
     g_shared = g_shared_bundles = 0;
     forget_other_server();
+    library_settle_installs(); /* before the scan: a game uninstalled on the console isn't one of ours any more */
     scan_ctx c;
     set_phase("scanning local files");
     int ready = scan_prepare(&c) == 0;
@@ -4772,14 +4876,23 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         ready = scan_prepare(&c) == 0;
     }
     if (!ready) {
-        snprintf(res->error, sizeof res->error, "%s",
-                 c.server_status == 0 && http_out_of_memory() ? "out of memory" : "cannot reach RomM server");
+        if (c.server_status == 0 && http_out_of_memory()) snprintf(res->error, sizeof res->error, "out of memory");
+        else if (romm_trouble(res->error, sizeof res->error) != LINK_OK) LOGD("no sync: %s", res->error);
+        else if (c.server_status) snprintf(res->error, sizeof res->error, "RomM answered with an error (HTTP %ld)", c.server_status);
+        else snprintf(res->error, sizeof res->error, "cannot reach RomM server");
         res->unreachable = c.server_status == 0;
+        res->server_error = c.server_status >= 500;
         scan_free(&c);
         return;
     }
     romm_update_device_name();
-    romm_update_user_id();
+    const int who = romm_check_user();
+    if (who) {
+        snprintf(res->error, sizeof res->error, who == -1 ? "This pairing belongs to another RomM user, so nothing synced" : "RomM didn't say whose pairing this is, so nothing synced");
+        res->unreachable = who == -2;
+        scan_free(&c);
+        return;
+    }
     n64_split_pass(&c);
     share_saves(&c);
     scan_saves(&c);
@@ -4811,6 +4924,7 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         romm_error_detail(neg, d, sizeof d);
         snprintf(res->error, sizeof res->error, "negotiate failed (HTTP %ld) %s", st, d);
         res->unreachable = st == 0;
+        res->server_error = st >= 500;
         cJSON_Delete(neg);
         scan_free(&c);
         return;
@@ -4818,7 +4932,8 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
     int session_id = (int)jget_num(neg, "session_id", 0);
     /* A running game would overwrite a downloaded save, so downloads wait until
      * it closes. The sync right after launch still downloads. */
-    int upload_only = g_game_running && strcmp(reason, "game started") != 0 && !only_rom;
+    int upload_only = (g_game_running && strcmp(reason, "game started") != 0 && !only_rom) ||
+                      !strcmp(reason, SYNC_LEAVING); /* their saves are about to be put away */
 
     const cJSON *op;
     int nops = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(neg, "operations")), k = 0;
@@ -4832,6 +4947,10 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         int save_id = (int)jget_num(op, "save_id", 0);
         const char *slot = jget_str(op, "slot", "");
         if (only_rom && rom_id != only_rom) continue;
+        if (g_stop) {
+            res->deferred++;
+            continue;
+        }
         if (!our_slot(&c, slot)) continue; /* another device's slot: its saves stay its own */
         const local_file *f = find_save(&c, rom_id, slot);
 
@@ -4986,6 +5105,11 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
             if (r->map->save_layout[0] && rom_game_id(r, gid, sizeof gid) != 0) {
                 say_unreadable(r); /* once; failing again every sync mends nothing */
                 res->skipped++;
+                continue;
+            }
+            if (r->map->save_layout[0] && console_game_open(r, gid)) {
+                say_save_waits(r);
+                res->deferred++; /* not onto save data the console has open */
                 continue;
             }
             char dest[PATH_MAX_LEN];
@@ -5163,7 +5287,13 @@ static void run_and_record(const char *reason, int only_rom, sync_result *r) {
     pthread_mutex_lock(&g_run_lock);
     events_set_sync(reason);
     g_running = 1;
-    run_sync(reason, only_rom, r);
+    char whose[200];
+    if (users_verify(whose, sizeof whose)) {
+        memset(r, 0, sizeof *r);
+        str_copy(r->error, sizeof r->error, whose);
+    } else {
+        run_sync(reason, only_rom, r);
+    }
     g_running = 0;
     g_last_run = time(NULL);
     set_phase("idle");
@@ -5215,6 +5345,36 @@ static int notify_on(void) {
 static volatile time_t g_retry_at;
 static int g_retries, g_disk_retries;
 
+/* One notification an outage, not one a failed sync (every game start and
+ * exit asks for one, and the clock does every few minutes): the user is told
+ * once that syncing fails, and once more if it turns out to need them. A sync
+ * that works ends the outage. One the user asked for always says how it went. */
+enum { TOLD_NOTHING, TOLD_FAILING, TOLD_NEEDS_THEM };
+static volatile int g_told;
+
+/* Paired again, with another server or at another address: what was said of
+ * the one before says nothing of this one. */
+void sync_outage_over(void) { g_told = TOLD_NOTHING; }
+
+static void notify_failed(romm_link link, const sync_result *r) {
+    char why[256], ip[64] = "";
+    if (link != LINK_SIGNED_OUT) {
+        plat_notify("%s: couldn't sync\n%s", plat_product(),
+                    romm_trouble(why, sizeof why) ? why : r->unreachable ? "Check your connection" : r->error);
+        return;
+    }
+    if (plat_app_installed()) {
+        plat_notify("%s: RomM signed this %s out\nPair it again in Settings", plat_product(), plat_here());
+        return;
+    }
+    config_lock();
+    const int port = g_cfg.web_port;
+    config_unlock();
+    plat_local_ip(ip, sizeof ip);
+    plat_notify("%s: RomM signed this %s out\nPair it again at http://%s:%d", plat_product(), plat_here(),
+                ip[0] ? ip : "127.0.0.1", port);
+}
+
 int sync_retry_due(void) {
     time_t at = g_retry_at;
     if (!at || time(NULL) < at) return 0;
@@ -5254,8 +5414,13 @@ static void *worker(void *arg) {
         run_and_record(reason, 0, &r);
 
         int retry_in = 0;
-        if (r.error[0] && r.unreachable && g_retries < MAX_RETRIES) {
-            retry_in = RETRY_FIRST_SEC << g_retries++;
+        /* A 5xx gets the same quiet tries as no answer at all. RomM throws the
+         * odd 500 for no reason it ever tells us, and it's gone a second later:
+         * not worth a "couldn't sync" on screen unless it sticks around. */
+        if (r.error[0] && (r.unreachable || r.server_error) && g_retries < MAX_RETRIES) {
+            /* ROMM_SYNC_RETRY_SEC shortens the wait in tests. */
+            const char *env = getenv("ROMM_SYNC_RETRY_SEC");
+            retry_in = (env && atoi(env) > 0 ? atoi(env) : RETRY_FIRST_SEC) << g_retries++;
             g_retry_at = time(NULL) + retry_in;
         } else if (g_disk_busy && !g_game_running && g_disk_retries < MAX_DISK_RETRIES) {
             g_disk_retries++;
@@ -5268,12 +5433,18 @@ static void *worker(void *arg) {
         }
 
         int notify = notify_on();
-        if (r.error[0] && retry_in) {
-            LOGE("sync failed: %s; trying again in %ds", r.error, retry_in);
-        } else if (r.error[0]) {
-            LOGE("sync failed: %s", r.error);
-            if (notify) plat_notify("%s: couldn't sync\n%s", plat_product(), r.unreachable ? "Check your connection" : r.error);
+        if (r.error[0]) {
+            if (retry_in) LOGE("sync failed: %s; trying again in %ds", r.error, retry_in);
+            else LOGE("sync failed: %s", r.error);
+            const romm_link link = romm_link_state();
+            const int tell = link == LINK_NOT_ROMM || link == LINK_SIGNED_OUT ? TOLD_NEEDS_THEM : TOLD_FAILING;
+            /* Nothing while it's still being tried again, unless the user asked. */
+            if ((!retry_in && tell > g_told) || !strcmp(reason, "manual")) {
+                if (notify) notify_failed(link, &r);
+                if (tell > g_told) g_told = tell;
+            }
         } else {
+            g_told = TOLD_NOTHING;
             /* Issue #10 - Added notification and log file for memory card operations. */
             LOGI("sync done: %d up, %d down, %d conflicts, %d failed, %d states, %d cards up, %d cards down; largest free block %d MB",
                  r.uploaded, r.downloaded, r.conflicts, r.failed, r.states_up, r.cards, r.cards_down, mem_largest_mb());
@@ -5287,16 +5458,16 @@ static void *worker(void *arg) {
     return NULL;
 }
 
-/* What a sync did, for its notification: "2 saves up, 1 state down, 1
+/* What a sync did, for its notification: "2 saves uploaded, 1 state downloaded, 1
  * conflict to resolve". 0 when it did nothing worth telling. */
 static int sync_summary(const sync_result *r, char *out, size_t n) {
     /* Saves handed from one emulator to another aren't from RomM: said as
      * where they went. */
     const int down = r->downloaded - g_shared_bundles;
     struct { int count; const char *one, *many; } parts[] = {
-        {r->uploaded, "save up", "saves up"},       {down, "save down", "saves down"},
-        {r->states_up, "state up", "states up"},    {r->states_down, "state down", "states down"},
-        {r->cards, "memory card up", "memory cards up"},       {r->cards_down, "memory card down", "memory cards down"},
+        {r->uploaded, "save uploaded", "saves uploaded"},       {down, "save downloaded", "saves downloaded"},
+        {r->states_up, "state uploaded", "states uploaded"},    {r->states_down, "state downloaded", "states downloaded"},
+        {r->cards, "memory card uploaded", "memory cards uploaded"}, {r->cards_down, "memory card downloaded", "memory cards downloaded"},
         {r->conflicts, "conflict to resolve", "conflicts to resolve"}, {r->failed, "failed", "failed"}};
     size_t o = 0;
     out[0] = 0;
@@ -5367,6 +5538,17 @@ int sync_game(int rom_id, const char *name, const char *system, const char *prob
     return 0;
 }
 
+void sync_before_game(int rom_id) {
+    config_lock();
+    const int ready = g_cfg.setup_complete && g_cfg.save_sync;
+    config_unlock();
+    if (!config_is_paired() || !ready) return;
+    sync_result r;
+    run_and_record("game about to start", rom_id, &r);
+    LOGI("saves before the game: %d up, %d down, %d conflicts%s%s", r.uploaded, r.downloaded, r.conflicts,
+         r.error[0] ? ", " : "", r.error);
+}
+
 void sync_request(const char *reason) {
     pthread_mutex_lock(&g_req_lock);
     if (!g_req_reason[0]) str_copy(g_req_reason, sizeof g_req_reason, reason);
@@ -5376,6 +5558,7 @@ void sync_request(const char *reason) {
 
 int sync_is_running(void) { return g_running; }
 
+void sync_stop(int on) { g_stop = on; }
 void sync_pause(void) { pthread_mutex_lock(&g_run_lock); }
 void sync_resume(void) { pthread_mutex_unlock(&g_run_lock); }
 time_t sync_last_run(void) { return g_last_run; }

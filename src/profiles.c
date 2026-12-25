@@ -16,6 +16,7 @@
 #include "events.h"
 #include "library.h"
 #include "platform.h"
+#include "saveswap.h"
 #include "state.h"
 #include "switchid.h"
 #include "sync.h"
@@ -47,7 +48,8 @@ static const char *DEFAULT_PROFILES_JSON =
     "{\"romm\":[\"gamegear\",\"gg\"],\"dir\":\"gamegear\",\"emulator\":\"genesis_plus_gx\",\"core_name\":\"Genesis Plus GX\"},"
     "{\"romm\":[\"segacd\",\"sega-cd\"],\"dir\":\"segacd\",\"emulator\":\"genesis_plus_gx\",\"core_name\":\"Genesis Plus GX\"},"
     "{\"romm\":[\"sg1000\"],\"dir\":\"sg1000\",\"emulator\":\"genesis_plus_gx\",\"core_name\":\"Genesis Plus GX\"},"
-    "{\"romm\":[\"arcade\",\"fbneo\",\"neogeoaes\",\"neogeomvs\",\"cps1\",\"cps2\",\"cps3\"],\"dir\":\"fbneo\",\"emulator\":\"fbneo\",\"core_name\":\"FinalBurn Neo\"},"
+    "{\"romm\":[\"arcade\",\"fbneo\",\"cps1\",\"cps2\",\"cps3\"],\"dir\":\"fbneo\",\"emulator\":\"fbneo\",\"core_name\":\"FinalBurn Neo\"},"
+    "{\"romm\":[\"neogeomvs\",\"neogeoaes\"],\"dir\":\"neogeomvs\",\"emulator\":\"fbneo\",\"core_name\":\"FinalBurn Neo\"},"
     /* Saves made of several files, synced as one zip per game. */
     "{\"romm\":[\"ps2\"],\"dir\":\"ps2\",\"emulator\":\"pcsx2\",\"core_name\":\"LRPS2\",\"save_exts\":\".ps2\","
     "\"memcards\":\"{bios}/pcsx2/memcards/Mcd001.ps2,{bios}/pcsx2/memcards/Mcd002.ps2\","
@@ -86,6 +88,26 @@ static const char *DEFAULT_PROFILES_JSON =
     "\"platforms\":[{\"romm\":[\"ps2\"],\"emulator\":\"ps2-classics\"}]}"
     "]";
 
+
+#define Z32 "00000000000000000000000000000000" /* Azahar's SD card and console ids */
+const char *profile_bundle_defaults(const char *layout) {
+    static const char *defaults[][2] = {
+        /* {save_path} follows RetroArch's sorting. {save_root} is the bare save
+         * folder, because Dolphin ignores sort-by-core entirely and drops
+         * dolphin-emu/User right in savefiles/. Thanks, Dolphin. */
+        {"psp", "{save_path}/PSP/SAVEDATA,{save_root}/PPSSPP/PSP/SAVEDATA,{bios}/PPSSPP/PSP/SAVEDATA"},
+        /* RPCS3's own folders, as vfs.yml has them by default. */
+        {"ps3", "{root}/dev_hdd0/home/00000001/savedata"},
+        {"gci", "{save_root}/dolphin-emu/User/GC,{save_path}/User/GC,{save_path}/dolphin-emu/User/GC,{bios}/dolphin-emu/User/GC"},
+        {"wii", "{save_root}/dolphin-emu/User/Wii,{save_path}/User/Wii,{save_path}/dolphin-emu/User/Wii,{bios}/dolphin-emu/User/Wii"},
+        /* RetroArch's Azahar keeps its user folder in savefiles/Azahar, or
+         * in system/Azahar without a save folder. */
+        {"3ds", "{save_root}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title,{bios}/Azahar/sdmc/Nintendo 3DS/" Z32 "/" Z32 "/title"},
+    };
+    for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; i++)
+        if (!strcmp(defaults[i][0], layout)) return defaults[i][1];
+    return "";
+}
 
 static const char *jstr(const cJSON *a, const cJSON *b, const char *key, const char *def) {
     const cJSON *v = b ? cJSON_GetObjectItemCaseSensitive(b, key) : NULL;
@@ -482,6 +504,24 @@ static int profile_lists(const cJSON *profile, const char *list, const char *key
 
 int profiles_excludes(const cJSON *profile, const char *key) { return profile_lists(profile, "exclude", key); }
 
+cJSON *profiles_excluded(const cJSON *profiles) {
+    cJSON *out = cJSON_CreateArray();
+    const cJSON *p, *e;
+    cJSON_ArrayForEach(p, profiles) {
+        if (!jbool(p, NULL, "enabled", 1) || !cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(p, "exclude"))) continue;
+        cJSON *d = cJSON_Duplicate(p, 1), *keep = cJSON_CreateArray();
+        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(p, "platforms"))
+            if (profiles_excludes(p, profiles_system_key(e))) cJSON_AddItemToArray(keep, cJSON_Duplicate(e, 1));
+        /* Only what it hands over, as if it were the main one for those. */
+        cJSON_DeleteItemFromObjectCaseSensitive(d, "exclude");
+        cJSON_DeleteItemFromObjectCaseSensitive(d, "extra");
+        cJSON_ReplaceItemInObjectCaseSensitive(d, "platforms", keep);
+        if (cJSON_GetArraySize(keep)) cJSON_AddItemToArray(out, d);
+        else cJSON_Delete(d);
+    }
+    return out;
+}
+
 /* Where an app folder's path is inside the app's sandbox: a folder in
  * <homebrew>/<title>/ is <sandbox>/app0/... ("PPSA99248", "app0/games"). */
 static int app0_path(const char *dir, char *title, size_t tn, char *into, size_t in) {
@@ -750,9 +790,116 @@ static int yuzu_user(const char *path, char *out, size_t n) {
     return found;
 }
 
+/* That player is here only until account's first turn. */
+static void add_waiting(profile_map *m, const char *player, const char *account) {
+    const size_t at = strlen(m->waiting_players);
+    if (!strcmp(account, g_cfg.account)) return;
+    snprintf(m->waiting_players + at, sizeof m->waiting_players - at, "%s%s=%s", at ? "," : "", player, account);
+}
+
+/* The players the setup matched: this account's own (mine), and the others',
+ * added to others_players. */
+static void picked_players(profile_map *m, char *mine, size_t n) {
+    const cJSON *u;
+    if (!g_cfg.multi_user) return;
+    const char *own = config_player(m->profile_id, g_cfg.account);
+    if (own[0]) str_copy(mine, n, own);
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
+        const size_t at = strlen(m->others_players);
+        if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, g_cfg.account) || !strcmp(u->valuestring, mine)) continue;
+        snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+        if (!config_player_had(m->profile_id, u->string)) add_waiting(m, u->valuestring, u->string);
+    }
+}
+/* The setup says whose that player is, whatever the emulator does. */
+static int player_picked(const profile_map *m, const char *player) {
+    const cJSON *u;
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id))
+        if (cJSON_IsString(u) && !strcmp(u->valuestring, player)) return 1;
+    return 0;
+}
+
+/* Mariachii numbers its players: 0 in the emulator's own folder, 1 to 7 in
+ * profiles/<number>. A number says nothing about who it is: once somebody's
+ * player 1 went away with them, the next one made here is player 1 again.
+ * So another account's pick only stands for what's here until its first turn. */
+const char *const profile_slot0[] = {"config.ini", "play-diary.txt", "save", "backups", NULL};
+
+static void slot_dir(const profile_map *m, const char *slot, char *out, size_t n) {
+    if (!strcmp(slot, "0")) str_copy(out, n, m->root);
+    else snprintf(out, n, "%s/profiles/%s", m->root, slot);
+}
+static int slot_there(const profile_map *m, const char *slot) {
+    char dir[PATH_MAX_LEN], ini[PATH_MAX_LEN];
+    slot_dir(m, slot, dir, sizeof dir);
+    path_join(ini, sizeof ini, dir, "config.ini");
+    return file_exists(ini);
+}
+
+static void slot_user_for(profile_map *m) {
+    const cJSON *u;
+    const char *own = g_cfg.multi_user ? config_player(m->profile_id, g_cfg.account) : "";
+    path_join(m->players_file, sizeof m->players_file, m->root, "active-player");
+    if (g_cfg.multi_user)
+        cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(g_cfg.players, m->profile_id)) {
+            const size_t at = strlen(m->others_players);
+            if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, g_cfg.account) || config_player_had(m->profile_id, u->string)) continue;
+            snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+            add_waiting(m, u->valuestring, u->string);
+        }
+    if (own[0]) {
+        if (!strstr(m->others_players, own) && (!strcmp(own, "0") || slot_there(m, own))) str_copy(m->switch_user, sizeof m->switch_user, own);
+    } else {
+        /* Nobody said: the first player, or the first that isn't waiting for
+         * somebody else. Never whoever played last. */
+        for (int i = 0; i < PLAYER_SLOTS && !m->switch_user[0]; i++) {
+            const char slot[2] = {(char)('0' + i), 0};
+            if (!strstr(m->others_players, slot) && (!i || slot_there(m, slot))) str_copy(m->switch_user, sizeof m->switch_user, slot);
+            if (!g_cfg.multi_user) break;
+        }
+    }
+    if (!m->switch_user[0]) {
+        m->sync_saves = m->base_sync_saves = 0;
+        snprintf(m->off_note, sizeof m->off_note, "No player of yours in %s: make one there, then pick it in Settings, Users.", m->profile_name);
+        str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
+        return;
+    }
+    slot_dir(m, m->switch_user, m->own_dir, sizeof m->own_dir);
+}
+
+void profile_slot_name(const char *config, char *out, size_t n) {
+    char *txt = read_file(config, NULL);
+    out[0] = 0;
+    if (txt) cfgvars_lookup(txt, "ini", "", "player", out, n);
+    free(txt);
+    if (!out[0]) str_copy(out, n, "Player"); /* what it calls one nobody named */
+}
+
+int profile_player_paths(const profile_map *m, const char *id, char (*out)[PATH_MAX_LEN], int max) {
+    int n = 0;
+    if (!strcmp(m->save_layout, "nxslot")) {
+        char dir[PATH_MAX_LEN];
+        slot_dir(m, id, dir, sizeof dir);
+        if (strcmp(id, "0") != 0) {
+            if (max > 0) str_copy(out[n++], PATH_MAX_LEN, dir);
+        } else {
+            for (int i = 0; profile_slot0[i] && n < max; i++) path_join(out[n++], PATH_MAX_LEN, dir, profile_slot0[i]);
+        }
+    } else if (!strcmp(m->save_layout, "x360")) {
+        char dirs[sizeof m->bundle_dirs], *save = NULL;
+        str_copy(dirs, sizeof dirs, m->bundle_dirs);
+        for (char *t = strtok_r(dirs, ",", &save); t && n < max; t = strtok_r(NULL, ",", &save)) {
+            const char *vars[] = {"save_root", m->save_dir, "bios", m->bios_dir, "root", m->root, "xuid", id, NULL};
+            if (strstr(t, "/{xuid}")) str_template(out[n++], PATH_MAX_LEN, t, vars);
+        }
+    }
+    return n;
+}
+
 static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
-    char path[PATH_MAX_LEN];
+    char path[PATH_MAX_LEN], picked[sizeof m->switch_user] = "";
     str_copy(m->switch_user, sizeof m->switch_user, jstr(p, e, "switch_user", ""));
+    picked_players(m, picked, sizeof picked);
     str_template(path, sizeof path, jstr(p, e, "switch_users", ""), vars);
     const int dat = str_ieq(path_ext(path), ".dat");
     if (!m->switch_user[0] && dat) {
@@ -769,10 +916,35 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
             }
             str_copy(m->switch_user, sizeof m->switch_user, first ? first : "");
         } else {
+            /* "users": each console account's own user, by the account's id in
+             * decimal. Another account never falls back on the first's. */
+            if (g_cfg.multi_user) {
+                char key[24];
+                const cJSON *mine;
+                snprintf(key, sizeof key, "%lu", strtoul(g_cfg.account, NULL, 16));
+                mine = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(list, "users"), key);
+                if (cJSON_IsString(mine) && !player_picked(m, mine->valuestring)) str_copy(m->switch_user, sizeof m->switch_user, mine->valuestring);
+                if (picked[0]) str_copy(m->switch_user, sizeof m->switch_user, picked);
+                m->own_player = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(list, "users"));
+                str_copy(m->players_file, sizeof m->players_file, path);
+                cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(list, "users")) {
+                    const size_t at = strlen(m->others_players);
+                    if (!cJSON_IsString(u) || !u->valuestring[0] || !strcmp(u->string, key) || !strcmp(u->valuestring, m->switch_user) ||
+                        player_picked(m, u->valuestring))
+                        continue;
+                    snprintf(m->others_players + at, sizeof m->others_players - at, "%s%s", at ? "," : "", u->valuestring);
+                    char owner[24];
+                    snprintf(owner, sizeof owner, "%08lx", strtoul(u->string, NULL, 10));
+                    if (!saveswap_left(owner)) add_waiting(m, u->valuestring, owner);
+                }
+            }
             /* ProsperoEden's: "first" is the user made the first time it ran,
              * the one that's been playing. "current" follows whichever PS5
              * account played last: another player's saves never sync. */
-            str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
+            if (!m->switch_user[0] && (!m->own_player || !strcmp(g_cfg.account, g_cfg.first_account)))
+                str_copy(m->switch_user, sizeof m->switch_user, jget_str(list, "first", ""));
+            /* The first player can be somebody else's. */
+            if (m->switch_user[0] && strstr(m->others_players, m->switch_user)) m->switch_user[0] = 0;
         }
         cJSON_Delete(cfg);
     }
@@ -796,6 +968,35 @@ static void switch_user_for(profile_map *m, const cJSON *p, const cJSON *e, cons
             str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
         }
     cJSON_Delete(own);
+}
+
+/* PS5-ECAM gives every PS5 account a Cemu account of its own (accountPerUser,
+ * accountsByUser: {"0x1cca6f81": "80000001"}) and writes it into Cemu's
+ * settings.xml only as it starts. So settings.xml names whoever played last,
+ * which after an account change is the wrong person's folder. Its own list
+ * says it right. An account it hasn't given one to yet gets one the first
+ * time it opens: nothing to sync until then. */
+static void wiiu_account_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
+    const cJSON *spec = cJSON_GetObjectItemCaseSensitive(e, "wiiu_accounts");
+    if (!spec) spec = cJSON_GetObjectItemCaseSensitive(p, "wiiu_accounts");
+    if (!spec) spec = catalog_setting(p, e, "wiiu_accounts", NULL); /* set up before the key existed */
+    if (!cJSON_IsString(spec) || !g_cfg.account[0]) return;
+    char path[PATH_MAX_LEN], key[24];
+    str_template(path, sizeof path, spec->valuestring, vars);
+    cJSON *cfg = read_json(path);
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, "accountPerUser"))) {
+        snprintf(key, sizeof key, "0x%s", g_cfg.account);
+        const char *id = jget_str(cJSON_GetObjectItemCaseSensitive(cfg, "accountsByUser"), key, "");
+        if (strlen(id) == 8 && strspn(id, "0123456789abcdefABCDEF") == 8) {
+            for (int i = 0; i < 8; i++) m->wiiu_account[i] = (char)tolower((unsigned char)id[i]);
+            m->wiiu_account[8] = 0;
+        } else {
+            m->sync_saves = m->base_sync_saves = 0;
+            snprintf(m->off_note, sizeof m->off_note, "Open %s once as this account: it makes this account a Wii U user of its own then.", m->profile_name);
+            str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
+        }
+    }
+    cJSON_Delete(cfg);
 }
 
 /* A player's XUID: 16 hex digits, not all zeros, put in capitals. */
@@ -870,21 +1071,196 @@ static int x360_only_profile(const cJSON *p, const cJSON *e, const char **vars, 
  * Never another player's. */
 static void x360_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
     char list[1024], xuid[20] = "", *save = NULL;
-    const char *named = jstr(p, e, "x360_user", "");
+    /* The player named is the first account's; another's is the one signed in. */
+    const int first = !g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account);
+    const char *named = first ? jstr(p, e, "x360_user", "") : "";
+    char picked[20] = "";
+    picked_players(m, picked, sizeof picked);
+    if (picked[0]) named = picked;
     if (named[0] && !x360_xuid(named, strlen(named), xuid)) LOGW("%s: x360_user %s isn't a XUID", m->profile_name, named);
     str_template(list, sizeof list, jstr(p, e, "x360_users", ""), vars);
     for (char *t = strtok_r(list, ",", &save); t && !xuid[0]; t = strtok_r(NULL, ",", &save)) {
+        /* A list of who's signed in, not a settings file with it inside. */
+        if (g_cfg.multi_user && str_ieq(path_ext(t), ".txt")) str_copy(m->players_file, sizeof m->players_file, t);
         char *txt = read_file(t, NULL);
         if (txt) x360_signed_in(txt, xuid);
         free(txt);
     }
     if (!xuid[0]) x360_only_profile(p, e, vars, xuid);
+    if (xuid[0] && strstr(m->others_players, xuid)) xuid[0] = 0; /* signed in, but somebody else's */
     str_copy(m->xuid, sizeof m->xuid, xuid);
     if (!m->xuid[0]) {
         m->sync_saves = m->base_sync_saves = 0;
         snprintf(m->off_note, sizeof m->off_note, "No player profile in %s yet: sign in to a profile in it.", m->profile_name);
         str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
     }
+}
+
+/* The console user whose saves sync, for the console's own games: the one
+ * the profile names ("ps_user", a folder of "ps_users"), else the first one
+ * made, whose folder has the lowest number ("10000000"). Never another's. */
+static void ps_user_for(profile_map *m, const cJSON *p, const cJSON *e, const char **vars) {
+    char homes[PATH_MAX_LEN], first[sizeof m->ps_user] = "";
+    str_template(homes, sizeof homes, jstr(p, e, "ps_users", ""), vars);
+    str_copy(m->ps_user, sizeof m->ps_user, jstr(p, e, "ps_user", ""));
+    if (g_cfg.multi_user) str_copy(m->ps_user, sizeof m->ps_user, g_cfg.account);
+    DIR *d = m->ps_user[0] ? NULL : opendir(homes);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        char dir[PATH_MAX_LEN];
+        const size_t l = strlen(de->d_name);
+        if (l != 8 || strspn(de->d_name, "0123456789abcdefABCDEF") != l) continue;
+        path_join(dir, sizeof dir, homes, de->d_name);
+        if (dir_exists(dir) && (!first[0] || strcasecmp(de->d_name, first) < 0)) str_copy(first, sizeof first, de->d_name);
+    }
+    if (d) closedir(d);
+    if (!m->ps_user[0]) str_copy(m->ps_user, sizeof m->ps_user, first);
+    if (!m->ps_user[0]) {
+        m->sync_saves = m->base_sync_saves = 0;
+        snprintf(m->off_note, sizeof m->off_note, "No console user found in %s: its saves can't sync.", homes);
+        str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
+        return;
+    }
+    /* {ps_home} in bundle_dirs: that user's folder. */
+    char home[PATH_MAX_LEN], dirs[sizeof m->bundle_dirs];
+    path_join(home, sizeof home, homes, m->ps_user);
+    const char *hv[] = {"ps_home", home, "ps_user", m->ps_user, NULL};
+    str_template(dirs, sizeof dirs, m->bundle_dirs, hv);
+    str_copy(m->bundle_dirs, sizeof m->bundle_dirs, dirs);
+}
+
+static void add_player(cJSON *list, const char *base, const char *id, const char *name) {
+    char dir[PATH_MAX_LEN];
+    cJSON *p, *o;
+    cJSON_ArrayForEach(o, list) if (!strcmp(jget_str(o, "id", ""), id)) return;
+    p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "id", id);
+    cJSON_AddStringToObject(p, "name", name);
+    path_join(dir, sizeof dir, base, id);
+    cJSON_AddStringToObject(p, "dir", dir);
+    cJSON_AddItemToArray(list, p);
+}
+
+cJSON *profile_players(const profile_map *m) {
+    char base[PATH_MAX_LEN], dirs[sizeof m->bundle_dirs], *save = NULL;
+    const int nx = !strcmp(m->save_layout, "switch"), x360 = !strcmp(m->save_layout, "x360"), slots = !strcmp(m->save_layout, "nxslot");
+    if (!nx && !x360 && !slots) return NULL;
+    cJSON *list = cJSON_CreateArray();
+    for (int i = 0; slots && i < PLAYER_SLOTS; i++) {
+        const char slot[2] = {(char)('0' + i), 0};
+        char name[64], ini[PATH_MAX_LEN];
+        if (!slot_there(m, slot)) continue;
+        slot_dir(m, slot, base, sizeof base);
+        path_join(ini, sizeof ini, base, "config.ini");
+        profile_slot_name(ini, name, sizeof name);
+        add_player(list, base, slot, name);
+    }
+    if (slots) return list;
+    str_copy(dirs, sizeof dirs, m->bundle_dirs);
+    for (char *t = strtok_r(dirs, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        const char *vars[] = {"save_root", m->save_dir, "bios", m->bios_dir, "root", m->root, NULL};
+        str_template(base, sizeof base, t, vars);
+        char *user = strstr(base, nx ? "/{switch_user}" : "/{xuid}");
+        if (!user) continue;
+        *user = 0;
+        if (nx) {
+            /* <nand>/user/save/<16 zeros>/<user>; their names in <nand>/system/save/.../profiles.dat. */
+            char *nand = strstr(base, "/user/save/0000000000000000"), dat[PATH_MAX_LEN];
+            size_t len = 0;
+            if (!nand) continue;
+            char saves[PATH_MAX_LEN];
+            str_copy(saves, sizeof saves, base);
+            *nand = 0;
+            path_join(dat, sizeof dat, base, "system/save/8000000000000010/su/avators/profiles.dat");
+            unsigned char *d = (unsigned char *)read_file(dat, &len);
+            for (size_t off = 0x10; d && off + 0xC8 <= len; off += 0xC8) {
+                char id[33], name[33];
+                int empty = 1;
+                for (int k = 0; k < 16; k++) {
+                    empty &= d[off + k] == 0;
+                    snprintf(id + 2 * k, 3, "%02X", d[off + 15 - k]);
+                }
+                memcpy(name, d + off + 0x28, 32);
+                name[32] = 0;
+                if (!empty) add_player(list, saves, id, name);
+            }
+            free(d);
+            continue;
+        }
+        DIR *d = opendir(base);
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            char xuid[20], dir[PATH_MAX_LEN];
+            path_join(dir, sizeof dir, base, de->d_name);
+            if (x360_xuid(de->d_name, strlen(de->d_name), xuid) && dir_exists(dir)) add_player(list, base, xuid, "");
+        }
+        if (d) closedir(d);
+    }
+    return list;
+}
+
+/* The 32 digits after "current" in "profiles", changed where they are: the
+ * rest of the file stays as the emulator wrote it. */
+int profile_pick_player(const profile_map *m) {
+    size_t len = 0;
+    if (!strcmp(m->save_layout, "nxslot")) {
+        /* The number alone, and no file for player 0. One it can't open would
+         * leave Mariachii without any player: only one that's there. */
+        const char *own = config_player(m->profile_id, g_cfg.account);
+        char line[8];
+        if (!own[0] || strcmp(own, m->switch_user) != 0) return 0;
+        char *was = read_file(m->players_file, NULL);
+        const int same = was ? atoi(was) == atoi(own) : !strcmp(own, "0");
+        free(was);
+        if (same) return 0;
+        snprintf(line, sizeof line, "%s\n", own);
+        return write_file_atomic(m->players_file, line, strlen(line)) ? -1 : 1;
+    }
+    if (strcmp(m->save_layout, "switch") != 0 || !m->players_file[0] || strlen(m->switch_user) != 32) return 0;
+    char *txt = read_file(m->players_file, &len);
+    cJSON *j = txt ? cJSON_Parse(txt) : NULL;
+    const char *now = jget_str(cJSON_GetObjectItemCaseSensitive(j, "profiles"), "current", "");
+    char *at = txt ? strstr(txt, "\"profiles\"") : NULL;
+    int rc = 0;
+    if (strlen(now) == 32 && strcmp(now, m->switch_user) != 0 && at && (at = strstr(at, "\"current\"")) && (at = strstr(at, now)) &&
+        strcspn(strstr(strstr(txt, "\"profiles\""), "\"current\"") + 9, now) < 8) {
+        char kept[PATH_MAX_LEN];
+        snprintf(kept, sizeof kept, "%s.rommps-kept", m->players_file);
+        memcpy(at, m->switch_user, 32);
+        cJSON *check = cJSON_Parse(txt);
+        if (!check || strcmp(jget_str(cJSON_GetObjectItemCaseSensitive(check, "profiles"), "current", ""), m->switch_user) != 0) rc = -1;
+        else if (!file_exists(kept) && copy_file(m->players_file, kept)) rc = -1;
+        else rc = write_file_atomic(m->players_file, txt, len) ? -1 : 1;
+        cJSON_Delete(check);
+    }
+    cJSON_Delete(j);
+    free(txt);
+    return rc;
+}
+
+/* Whose saves these are when each account's are kept apart (users.h). An
+ * emulator nobody can be told apart in keeps syncing the first account's
+ * alone: another's RomM user must never get them. */
+static void for_account(profile_map *m) {
+    static const char *const moved[] = {"", "psp", "ps3", "gci", "wii", "3ds", "wiiu", "ps2", "xbox", "folder", "switch", "x360", "nxslot"};
+    char dirs[sizeof m->bundle_dirs], *save = NULL;
+    m->users = USERS_FIRST;
+    for (size_t i = 0; i < sizeof moved / sizeof *moved; i++)
+        if (!strcmp(m->save_layout, moved[i])) m->users = USERS_MOVE;
+    if (!strcmp(m->save_layout, "xbox")) {
+        /* A hard disk image is the console's too: only one kept as folders. */
+        m->users = USERS_FIRST;
+        str_copy(dirs, sizeof dirs, m->bundle_dirs);
+        for (char *t = strtok_r(dirs, ",", &save); t; t = strtok_r(NULL, ",", &save))
+            if (dir_exists(t)) m->users = USERS_MOVE;
+    } else if (!strcmp(m->save_layout, "folder") && strstr(m->bundle_dirs, "{game_id}")) {
+        m->users = USERS_FIRST; /* a Wine prefix a game, the game in it */
+    }
+    if (m->console_games) m->users = USERS_OWN;
+    if (!g_cfg.multi_user || !strcmp(g_cfg.account, g_cfg.first_account) || m->users != USERS_FIRST) return;
+    m->sync_saves = m->base_sync_saves = m->sync_states = 0;
+    snprintf(m->off_note, sizeof m->off_note, "%s keeps one player's saves for everyone: only the first account's sync.", m->profile_name);
+    str_copy(m->sync_note, sizeof m->sync_note, m->off_note);
 }
 
 /* The folder an emulator's own file says one of o's keys is in ("named_in":
@@ -1481,12 +1857,19 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             /* Platform-wide answer, for the UI; games can override it. */
             check_requirement(m, NULL, NULL, &m->sync_saves, m->sync_note, sizeof m->sync_note);
             if (!strcmp(m->save_layout, "switch") || !strcmp(m->save_layout, "ryujinx")) switch_user_for(m, p, e, vars);
+            if (!strcmp(m->save_layout, "nxslot")) slot_user_for(m);
             if (!strcmp(m->save_layout, "x360")) x360_user_for(m, p, e, vars);
+            if (!strcmp(m->save_layout, "wiiu")) wiiu_account_for(m, p, e, vars);
+            m->console_games = jbool(p, e, "console_games", 0);
+            str_template(m->image_mounts, sizeof m->image_mounts, jstr(p, e, "image_mounts", ""), vars);
+            str_template(m->manual_list, sizeof m->manual_list, jstr(p, e, "manual_list", ""), vars);
+            if (m->console_games) ps_user_for(m, p, e, vars);
             if (m->sync_off) str_copy(m->sync_note, sizeof m->sync_note, "Save sync is off for this platform.");
             cnt++;
         }
         cJSON_Delete(plats);
     }
+    for (int i = 0; i < cnt; i++) for_account(&maps[i]);
     /* An extra shares the main emulator's save only when both keep it in the
      * same known format (a PS1 card's "save_format", or one save layout: PS2
      * cards, Switch, PSP... folders); otherwise it syncs under a slot of its

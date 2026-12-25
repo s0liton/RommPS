@@ -6,6 +6,8 @@
 #   - nothing moves either way while the emulator runs, resting included
 #   - RomM's copy comes down, interleaved dumps too
 #   - one Ymir would format (wrong size, no header) is never written
+# Then a YmirStation-like one: each game's own backup memory, named after the
+# disc's product number ("disc_id": "saturn"), syncs as that game's save.
 #   make host && tests/saturn_e2e.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,6 +47,7 @@ python3 "$ROOT/tests/mock_romm.py" $MOCK_PORT 2>"$T/mock.log" &
 for _ in $(seq 1 40); do curl -sf "$MOCK/api/heartbeat" >/dev/null && break; sleep 0.25; done
 ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/none" ROMM_SYNC_FS_ROOTS="$T" \
   ROMM_SYNC_CATALOG="$T/catalog.json" "$ROOT/build/host/romm-sync" >"$T/daemon.log" 2>&1 &
+DAEMON=$!
 for _ in $(seq 1 40); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.25; done
 sleep 2   # let the (unpaired, skipped) startup sync pass
 
@@ -122,5 +125,54 @@ syncnow
 [[ "$(md5 "$BUP")" == "$(md5 "$T/wide.bin")" ]] || fail "an interleaved card didn't come down"
 syncnow
 [[ "$(md5 "$BUP")" == "$(md5 "$T/wide.bin")" ]] || fail "it kept moving"
+
+echo "7. YmirStation-like: a game's own backup memory goes up and comes down under its disc's product number"
+kill "$DAEMON"; wait "$DAEMON" 2>/dev/null || true
+S="$T/YmirStation"
+mkdir -p "$S/games/Saga (USA)" "$S/saves/backup" "$S/bios"
+python3 "$ROOT/tests/make_disc.py" saturn "$S/games/Nights (USA).iso" MK-81020
+python3 "$ROOT/tests/make_disc.py" saturn "$S/games/Saga (USA)/Saga (USA) (Disc 2).iso" T-4502G
+python3 "$ROOT/tests/make_disc.py" saturn "$S/games/Saga (USA)/Saga (USA) (Disc 1).iso" "T-4501G/1"
+mk saturn "$S/saves/backup/MK-81020.bup" 2 nights
+mk saturn "$S/saves/backup/MK-81020-cartridge.bup" 1 cart
+mk saturn "$S/saves/ymir_internal.bup" 3 shared
+mk saturn "$T/saga.bup" 1 saga
+curl -sf -X POST "$MOCK/_admin/platform" -d '{"id":97,"slug":"saturn","name":"Saturn"}' >/dev/null
+curl -sf -X POST "$MOCK/_admin/rom" -d '{"id":970,"platform_id":97,"name":"Nights","fs_name":"Nights (USA).iso"}' >/dev/null
+curl -sf -X POST "$MOCK/_admin/rom" -d '{"id":971,"platform_id":97,"name":"Saga","fs_name":"Saga (USA)","files":[
+  {"id":9711,"file_name":"Saga (USA) (Disc 1).iso","content":"one"},{"id":9712,"file_name":"Saga (USA) (Disc 2).iso","content":"two"}]}' >/dev/null
+curl -sf -X POST "$MOCK/_admin/save" -d "{\"rom_id\":971,\"slot\":\"autosave\",\"file_name\":\"T-4501G_1.bup\",\"emulator\":\"stationlike\",
+  \"content_b64\":\"$(base64 -w0 "$T/saga.bup")\"}" >/dev/null
+STATION='{"root": "'"$S"'", "rom_dir": "{root}/games", "bios_dir": "{root}/bios",
+          "save_dir": "{root}/saves/backup", "save_exts": ".bup", "disc_id": "saturn",
+          "save_stems": "{game_id}", "save_name": "{game_id}{ext}", "state_exts": "",
+          "memcards": "{root}/saves/ymir_internal.bup", "memcards_closed": true,
+          "platforms": [{"romm": ["saturn"], "dir": "saturn", "cards": {"default": "per_game", "modes": "per_game,shared",
+                         "setting": {"file": "{root}/YmirStation.ini", "key": "saturn_bup_shared", "per_game": "0", "shared": "1"}}}]}'
+python3 - "$STATION" "$T/catalog.json" "$T/data/config.json" <<'PY'
+import json, sys
+p = json.loads(sys.argv[1])
+json.dump([{"id": "stationlike", "name": "Station-like", "title_ids": ["TEST00003"], "profile": p}], open(sys.argv[2], "w"))
+cfg = json.load(open(sys.argv[3]))
+cfg["profiles"] = [dict(p, id="stationlike", name="Station-like", enabled=True)]
+json.dump(cfg, open(sys.argv[3], "w"))
+PY
+ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/none" ROMM_SYNC_FS_ROOTS="$T" \
+  ROMM_SYNC_CATALOG="$T/catalog.json" "$ROOT/build/host/romm-sync" >>"$T/daemon.log" 2>&1 &
+for _ in $(seq 1 40); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.25; done
+wait_sync 1
+syncnow
+own=$(curl -sf "$MOCK/_admin/dump" | python3 -c "
+import json,sys; print(sorted((s['rom_id'], s['file_name'].split(' [')[0]) for s in json.load(sys.stdin)['saves'] if s['rom_id'] in (970, 971)))")
+[[ "$own" == *"(970, 'MK-81020')"* ]] || fail "a game's own backup memory didn't go up under its product number: $own"
+[[ "$own" != *cartridge* ]] || fail "a cartridge's memory went up as the game's save: $own"
+[[ "$(md5 "$S/saves/backup/T-4501G_1.bup" 2>/dev/null)" == "$(md5 "$T/saga.bup")" ]] \
+  || fail "RomM's save didn't land under the first disc's product number: $(ls "$S/saves/backup")"
+stcards() { curl -sf "$MOCK/_admin/dump" | python3 -c "
+import json,sys; print([(c['name'], c['versions']) for c in json.load(sys.stdin)['cards'] if c['name'] == 'ymir_internal.bup'])"; }
+[[ "$(stcards)" == "[]" ]] || fail "the shared memory synced while each game has its own: $(stcards)"
+printf 'language=0\nsaturn_bup_shared=1\n' > "$S/YmirStation.ini"
+syncnow
+[[ "$(stcards)" == "[('ymir_internal.bup', 1)]" ]] || fail "the shared memory didn't go up once YmirStation shares it: $(stcards)"
 
 echo "PASS"

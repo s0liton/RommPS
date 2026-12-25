@@ -1,6 +1,5 @@
-// RommPS: the Settings tab, in sections: when and what it syncs, downloads,
-// the look and notifications, emulators, updates and the RomM connection; an
-// About panel beside them.
+// RommPS: the Settings tab, in sections: the RomM connection and who plays,
+// saves, games, the app itself, updates and help; an About panel beside them.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
@@ -30,11 +29,25 @@ class SettingsPage
         emulators_asked_ = false;
         return asked;
     }
-    // True once after Update Server Connection was chosen: the screen opens the address.
+    // True once after Server connection was chosen: the screen opens its page.
     bool take_server_request()
     {
         const bool asked = server_asked_;
         server_asked_ = false;
+        return asked;
+    }
+    // True once after Users was chosen: the screen opens that page.
+    bool take_people_request()
+    {
+        const bool asked = people_asked_;
+        people_asked_ = false;
+        return asked;
+    }
+    // True once after Release notes was chosen: the screen opens them.
+    bool take_notes_request()
+    {
+        const bool asked = notes_asked_;
+        notes_asked_ = false;
         return asked;
     }
     // The Codec call behind the author's portrait; the screen draws it over everything.
@@ -47,22 +60,19 @@ class SettingsPage
         kSaveSync,
         kLook,
         kSounds,
-        kInterval,
-        kOnExit,
-        kOnStart,
-        kOnChange,
+        kTimes, // when saves sync
         kStates,
         kPolicy,
         kConcurrency,
         kNotify,
         kUpdateCheck,
-        kCovers,
+        kEsde, // the Deck only
         kUpdate,
+        kNotes,
         kEmulators,
-        kMove,
-        kSetup,
-        kForget,
+        kConnection,
         kDiagnostics,
+        kAccounts, // PS5 only: the payload says if it can
         kCount,
         kHeader = -1 // a section's name
     };
@@ -73,12 +83,12 @@ class SettingsPage
     bool on_credits_ = false;
     bool emulators_asked_ = false; // the focus is on the author's portrait, below the rows
     bool server_asked_ = false;
+    bool people_asked_ = false;
+    bool notes_asked_ = false;
     CodecCall call_;
     // The diagnostic bundle: 0 not asked, 1 being made, 2 saved (where_), 3 failed.
     int diag_ = 0;
     std::string diag_where_;
-    int armed_ = -1; // a row that does something lasting, waiting for its second press
-    float armed_age_ = 0.0f;
 };
 
 } // namespace rommps

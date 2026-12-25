@@ -32,6 +32,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_wake = PTHREAD_COND_INITIALIZER;
 static int g_prune; /* the cache went past its limit */
 static long long g_cached_bytes = -1; /* -1 until counted */
+static int g_cached_files;
 
 /* Covers to fetch soon (the pages being looked at), newest first. */
 static char g_warm[WARM_SLOTS][512];
@@ -126,6 +127,7 @@ struct age_scan {
     long long total, bins[AGE_BINS];
     time_t oldest, newest;
     int pass, cutoff; /* cutoff: the newest slice deleted */
+    int files;
 };
 
 static int age_bin(const struct age_scan *a, time_t t) {
@@ -138,12 +140,14 @@ static void age_visit(const char *path, const struct stat *st, void *ud) {
     struct age_scan *a = ud;
     if (a->pass == 0) {
         a->total += st->st_size;
+        a->files++;
         if (!a->oldest || st->st_mtime < a->oldest) a->oldest = st->st_mtime;
         if (st->st_mtime > a->newest) a->newest = st->st_mtime;
     } else if (a->pass == 1) {
         a->bins[age_bin(a, st->st_mtime)] += st->st_size;
     } else if (age_bin(a, st->st_mtime) <= a->cutoff && unlink(path) == 0) {
         a->total -= st->st_size;
+        a->files--;
     }
 }
 
@@ -167,6 +171,7 @@ static long long cache_scan(int prune) {
     }
     pthread_mutex_lock(&g_lock);
     g_cached_bytes = a.total;
+    g_cached_files = a.files;
     pthread_mutex_unlock(&g_lock);
     return a.total;
 }
@@ -175,6 +180,7 @@ static void cache_store(const char *path, const void *body, size_t len) {
     char tmp[PATH_MAX_LEN + 32];
     snprintf(tmp, sizeof tmp, "%s.%lx.tmp", path, (unsigned long)pthread_self());
     mkdir_parent(path);
+    const int fresh = access(path, F_OK) != 0;
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
     int ok = fwrite(body, 1, len, f) == len;
@@ -184,6 +190,7 @@ static void cache_store(const char *path, const void *body, size_t len) {
     }
     pthread_mutex_lock(&g_lock);
     if (g_cached_bytes >= 0) g_cached_bytes += (long long)len;
+    g_cached_files += fresh;
     if (g_cached_bytes > cache_limit()) g_prune = 1; /* the planner prunes, not a request's thread */
     pthread_mutex_unlock(&g_lock);
 }
@@ -200,8 +207,49 @@ static int have(const char *p) {
     return miss && time(NULL) - miss < MISSING_SEC;
 }
 
+/* An asset's URL on RomM, and the header that lets us fetch it. */
+static void asset_url(const char *p, char *url, size_t un, char *auth, size_t an) {
+    char base[512];
+    config_lock();
+    str_copy(base, sizeof base, g_cfg.server_url);
+    snprintf(auth, an, "Bearer %s", g_cfg.token);
+    config_unlock();
+    /* Cover paths come with literal spaces in them ("?ts=2026-08-03 07:20:30"),
+     * which libcurl refuses: they get encoded. */
+    size_t o = (size_t)snprintf(url, un, "%s", base);
+    for (const unsigned char *c = (const unsigned char *)p; *c && o + 4 < un; c++) {
+        if (*c <= 0x20 || *c >= 0x7f || *c == '"' || *c == '<' || *c == '>' || *c == '\\' || *c == '^' ||
+            *c == '`' || *c == '{' || *c == '|' || *c == '}')
+            o += (size_t)snprintf(url + o, un - o, "%%%02X", *c);
+        else
+            url[o++] = (char)*c;
+    }
+    url[o] = 0;
+}
+
+int covers_get(const char *p, char **out, size_t *out_len) {
+    char auth[300], url[3200];
+    *out = NULL;
+    if (!valid_path(p)) return -2;
+    asset_url(p, url, sizeof url, auth, sizeof auth);
+    http_resp resp;
+    if (http_request("GET", url, auth, NULL, NULL, 0, &resp) != 0 || resp.status != 200) {
+        const int gone = resp.status == 404;
+        http_resp_free(&resp);
+        return gone ? 1 : -1;
+    }
+    *out = malloc(resp.len + 1);
+    if (*out) {
+        memcpy(*out, resp.body, resp.len);
+        (*out)[resp.len] = 0;
+        *out_len = resp.len;
+    }
+    http_resp_free(&resp);
+    return *out ? 0 : -1;
+}
+
 int covers_fetch(const char *p, char **out, size_t *out_len, const char **type) {
-    char base[512], auth[300], url[3200], cached[PATH_MAX_LEN], missing[PATH_MAX_LEN];
+    char auth[300], url[3200], cached[PATH_MAX_LEN], missing[PATH_MAX_LEN];
     if (!valid_path(p)) return -2;
     *type = image_type(p);
     cache_path(p, "", cached, sizeof cached);
@@ -215,21 +263,7 @@ int covers_fetch(const char *p, char **out, size_t *out_len, const char **type) 
     }
     time_t miss = file_mtime(missing);
     if (miss && time(NULL) - miss < MISSING_SEC) return 1;
-    config_lock();
-    str_copy(base, sizeof base, g_cfg.server_url);
-    snprintf(auth, sizeof auth, "Bearer %s", g_cfg.token);
-    config_unlock();
-    /* Cover paths come with literal spaces in them ("?ts=2026-08-03 07:20:30"),
-     * which libcurl refuses: they get encoded. */
-    size_t o = (size_t)snprintf(url, sizeof url, "%s", base);
-    for (const unsigned char *c = (const unsigned char *)p; *c && o + 4 < sizeof url; c++) {
-        if (*c <= 0x20 || *c >= 0x7f || *c == '"' || *c == '<' || *c == '>' || *c == '\\' || *c == '^' ||
-            *c == '`' || *c == '{' || *c == '|' || *c == '}')
-            o += (size_t)snprintf(url + o, sizeof url - o, "%%%02X", *c);
-        else
-            url[o++] = (char)*c;
-    }
-    url[o] = 0;
+    asset_url(p, url, sizeof url, auth, sizeof auth);
     http_resp resp;
     if (http_request("GET", url, auth, NULL, NULL, 0, &resp) != 0 || resp.status != 200) {
         int gone = resp.status == 404;
@@ -282,7 +316,7 @@ void covers_refresh(void) {
 
 static int enabled(void) {
     config_lock();
-    int on = g_cfg.cover_cache && config_is_paired() && g_cfg.setup_complete;
+    int on = config_is_paired() && g_cfg.setup_complete;
     config_unlock();
     return on;
 }
@@ -598,7 +632,16 @@ static void *worker(void *arg) {
             size_t len = 0;
             const char *type;
             char why[160];
-            if (covers_fetch(p, &body, &len, &type) == 0) {
+            if (romm_trouble(why, sizeof why) && !romm_no_answer(why, sizeof why)) {
+                /* Signed out of RomM, or it isn't RomM there: no cover comes
+                 * until that's over, and a cover's own fetch can't tell when. */
+                covers_warm(p);
+                pthread_mutex_lock(&g_lock);
+                str_copy(g_state, sizeof g_state, "waiting");
+                pthread_mutex_unlock(&g_lock);
+                romm_check_back();
+                sleep(10);
+            } else if (covers_fetch(p, &body, &len, &type) == 0) {
                 free(body);
             } else if (http_out_of_memory()) {
                 /* No room for it now: it goes first again once some is free,
@@ -690,13 +733,11 @@ void covers_init(void) {
 
 cJSON *covers_status(void) {
     cJSON *j = cJSON_CreateObject();
-    config_lock();
-    cJSON_AddBoolToObject(j, "enabled", g_cfg.cover_cache);
-    config_unlock();
     pthread_mutex_lock(&g_lock);
     cJSON_AddStringToObject(j, "state", g_state);
     cJSON_AddNumberToObject(j, "done", g_done);
     cJSON_AddNumberToObject(j, "total", g_total);
+    cJSON_AddNumberToObject(j, "kept", g_cached_files);
     cJSON_AddNumberToObject(j, "cached_mb", g_cached_bytes > 0 ? (double)(g_cached_bytes / (1024 * 1024)) : 0);
     pthread_mutex_unlock(&g_lock);
     cJSON_AddNumberToObject(j, "limit_mb", (double)(cache_limit() / (1024 * 1024)));

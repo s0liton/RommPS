@@ -1,6 +1,7 @@
 #include "library.h"
 #include "sync.h"
 #include "covers.h"
+#include "esde.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -16,15 +17,18 @@
 #include "config.h"
 #include "events.h"
 #include "firmware.h"
+#include "detect.h"
 #include "gameid.h"
 #include "http.h"
 #include "platform.h"
 #include "presets.h"
 #include "profiles.h"
 #include "romm.h"
+#include "saveswap.h"
 #include "state.h"
 #include "switchid.h"
 #include "util.h"
+#include "web.h"
 
 #define MAX_WORKERS 8
 #define MAX_JOBS    50
@@ -76,7 +80,10 @@ static double mono_now(void) {
 
 /* A game came or went through us: the installed fingerprint (library_installed_sig) is worked out again. */
 static volatile int g_sig_stale = 1;
-static void installed_changed(void) { g_sig_stale = 1; }
+static void installed_changed(void) {
+    g_sig_stale = 1;
+    esde_wake();
+}
 
 static int progress_cb(void *ud, int64_t done, int64_t total) {
     job *j = ud;
@@ -149,6 +156,8 @@ static const struct {
     {"ps3", "Sony PlayStation 3"},
     {"psp", "Sony PlayStation Portable"},
     {"psvita", "Sony PlayStation Vita"},
+    {"ps4", "Sony PlayStation 4"},
+    {"ps5", "Sony PlayStation 5"},
     {"xbox", "Microsoft Xbox"},
     {"xbox360", "Microsoft Xbox 360"},
     {"nes,famicom", "Nintendo Entertainment System"},
@@ -1040,6 +1049,353 @@ static const char *games_dir(const profile_map *m, const char *name, char *buf, 
     return m->rom_dir;
 }
 
+/* The console's own games: packages are the console's to install, the rest
+ * (game folders, disk images) ShadowMountPlus's to find where they land. */
+#define MAX_PACKAGES 32
+#define ROM_PLACES 8 /* one per emulator that has it, a few at most */
+
+static int by_name(const void *a, const void *b) { return strcmp(a, b); }
+
+/* A game's packages: the file itself, or every .pkg of its folder. */
+static void packages_in(const char *path, int depth, char (*out)[PATH_MAX_LEN], int *n) {
+    if (!dir_exists(path)) {
+        if (str_ends_with_ci(path, ".pkg") && *n < MAX_PACKAGES) str_copy(out[(*n)++], PATH_MAX_LEN, path);
+        return;
+    }
+    DIR *d = depth <= 2 ? opendir(path) : NULL;
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        char sub[PATH_MAX_LEN];
+        if (de->d_name[0] == '.') continue;
+        path_join(sub, sizeof sub, path, de->d_name);
+        packages_in(sub, depth + 1, out, n);
+    }
+    if (d) closedir(d);
+}
+
+/* Hands a game's packages to the console's installer, in name order: a
+ * game's own comes before its update and add-ons the way they're usually
+ * named ("...-A0100-V0100" before "-A0101-V0105"), and the console sorts
+ * out the rest. How many it took; 0 for a game with no package in it; -1
+ * with why when the console turned one down. j, when given, shows it. */
+static int install_packages(job *j, const char *game, const char *name, char *err, size_t en) {
+    char (*pkgs)[PATH_MAX_LEN] = malloc(sizeof *pkgs * MAX_PACKAGES);
+    int n = 0, rc = 0;
+    if (!pkgs) return 0;
+    packages_in(game, 0, pkgs, &n);
+    qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
+    /* The console's installer throws out the copy it has before it reads the
+     * new one, and when it then turns the new one down the user has neither. */
+    char have[16];
+    if (n > 0 && gameid_ps4(pkgs[0], have, sizeof have) == 0 && detect_app_installed(have)) {
+        snprintf(err, en, "%s is installed already: uninstall it first", have);
+        free(pkgs);
+        return -1;
+    }
+    for (int i = 0; i < n && rc >= 0; i++) {
+        if (j) {
+            pthread_mutex_lock(&g_q_lock);
+            if (n > 1) snprintf(j->note, sizeof j->note, "Installing %d of %d", i + 1, n);
+            else str_copy(j->note, sizeof j->note, "Installing");
+            pthread_mutex_unlock(&g_q_lock);
+        }
+        rc = plat_install_package(pkgs[i], n > 1 ? path_basename(pkgs[i]) : name, err, en) == 0 ? rc + 1 : -1;
+    }
+    free(pkgs);
+    if (rc > 0) {
+        state_lock();
+        cJSON *e = state_entry("roms", game);
+        if (e) jset_num(e, "install_sent", (double)time(NULL));
+        state_save();
+        state_unlock();
+        LOGI("%s: %d package%s handed to the console to install", name, rc, rc == 1 ? "" : "s");
+    }
+    return rc;
+}
+
+/* What ShadowMountPlus mounts: a disk image, or a folder with a game's
+ * sce_sys in it. */
+static int smp_image(const char *path) { return ext_in_list(path, ".ffpkg,.exfat,.ffpfs,.ffpfsc") && file_exists(path); }
+static int smp_folder(const char *path) {
+    char p[PATH_MAX_LEN];
+    path_join(p, sizeof p, path, "sce_sys/param.json");
+    if (file_exists(p)) return 1;
+    path_join(p, sizeof p, path, "sce_sys/param.sfo");
+    return file_exists(p);
+}
+
+static void smp_sources(const char *path, int depth, cJSON *out) {
+    if (smp_image(path) || (dir_exists(path) && smp_folder(path))) {
+        cJSON_AddItemToArray(out, cJSON_CreateString(path));
+        return;
+    }
+    DIR *d = depth < 2 && dir_exists(path) ? opendir(path) : NULL;
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        char sub[PATH_MAX_LEN];
+        if (de->d_name[0] == '.') continue;
+        path_join(sub, sizeof sub, path, de->d_name);
+        smp_sources(sub, depth + 1, out);
+    }
+    if (d) closedir(d);
+}
+
+/* ShadowMountPlus's list with these lines added (add) or taken out, every
+ * other line as it was. 0 when the list holds what it should. */
+static int smp_list_edit(const char *list, const cJSON *lines, int add) {
+    char *txt = read_file(list, NULL);
+    size_t room = (txt ? strlen(txt) : 0) + 2, o = 0;
+    const cJSON *l;
+    cJSON_ArrayForEach(l, lines) room += strlen(l->valuestring) + 1;
+    char *out = malloc(room);
+    int changed = 0;
+    if (!out) {
+        free(txt);
+        return -1;
+    }
+    cJSON *have = cJSON_CreateArray();
+    for (const char *p = txt; p && *p;) {
+        const size_t ll = strcspn(p, "\n"), tl = ll && p[ll - 1] == '\r' ? ll - 1 : ll;
+        int ours = 0;
+        cJSON_ArrayForEach(l, lines)
+            if (strlen(l->valuestring) == tl && !strncmp(p, l->valuestring, tl)) {
+                ours = 1;
+                cJSON_AddItemToArray(have, cJSON_CreateString(l->valuestring));
+            }
+        if (ours && !add) {
+            changed = 1;
+        } else {
+            memcpy(out + o, p, ll);
+            o += ll;
+            out[o++] = '\n';
+        }
+        p += ll + (p[ll] == '\n');
+    }
+    cJSON_ArrayForEach(l, (add ? lines : NULL)) {
+        const cJSON *h;
+        int there = 0;
+        cJSON_ArrayForEach(h, have) there |= !strcmp(h->valuestring, l->valuestring);
+        if (there) continue;
+        /* room was sized for every line, but CodeQL can't count, so spell it out. */
+        const size_t ll = strlen(l->valuestring);
+        if (o + ll + 1 >= room) break;
+        memcpy(out + o, l->valuestring, ll);
+        o += ll;
+        out[o++] = '\n';
+        changed = 1;
+    }
+    cJSON_Delete(have);
+    const int rc = changed ? write_file_atomic(list, out, o) : 0;
+    free(out);
+    free(txt);
+    return rc;
+}
+
+/* A game folder or disk image that came down, put on ShadowMountPlus's list
+ * so it mounts it from a folder it doesn't scan. The lines are kept with the
+ * game's record, to take off again when it's deleted. Without
+ * ShadowMountPlus (its folder isn't there, and isn't ours to make) the game
+ * is on the console and nothing shows it: said once a download. */
+static void smp_list_game(const profile_map *m, const char *game, const char *name) {
+    char dir[PATH_MAX_LEN];
+    if (!m->manual_list[0]) return;
+    cJSON *lines = cJSON_CreateArray();
+    smp_sources(game, 0, lines);
+    if (!cJSON_GetArraySize(lines)) {
+        cJSON_Delete(lines);
+        return;
+    }
+    str_copy(dir, sizeof dir, m->manual_list);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0;
+    config_lock();
+    const int notify = g_cfg.notify;
+    config_unlock();
+    if (!dir_exists(dir)) {
+        LOGW("%s: ShadowMountPlus isn't on this console (no %s), so nothing mounts it", name, dir);
+        if (notify) plat_notify("%s: %s is downloaded\nIt needs ShadowMountPlus to show up", plat_product(), name);
+    } else if (smp_list_edit(m->manual_list, lines, 1) != 0) {
+        LOGW("%s: could not add it to %s", name, m->manual_list);
+    } else {
+        LOGI("%s: on ShadowMountPlus's list (%s)", name, m->manual_list);
+        state_lock();
+        cJSON *e = state_entry("roms", game);
+        if (e) {
+            jset_str(e, "smp_list", m->manual_list);
+            cJSON_DeleteItemFromObjectCaseSensitive(e, "smp_lines");
+            cJSON_AddItemToObject(e, "smp_lines", lines);
+            lines = NULL;
+        }
+        state_save();
+        state_unlock();
+    }
+    cJSON_Delete(lines);
+}
+
+/* Whether a game RomM lists is a package: its one file, or one of its folder's. */
+static int rom_is_package(const cJSON *rom) {
+    const cJSON *f;
+    if (str_ends_with_ci(jget_str(rom, "fs_name", ""), ".pkg")) return 1;
+    cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(rom, "files"))
+        if (str_ends_with_ci(jget_str(f, "file_name", ""), ".pkg")) return 1;
+    return 0;
+}
+
+/* The RomM platforms whose games are the console's own (a profile with
+ * "console_games"), comma separated; looked up at most every few seconds,
+ * for the lists that ask about every game on a page. */
+static int console_platform(const char *slug, const char *fs_slug) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static char slugs[256];
+    static double at;
+    char mine[sizeof slugs];
+    pthread_mutex_lock(&lock);
+    const int fresh = at && mono_now() - at < 5;
+    str_copy(mine, sizeof mine, slugs);
+    pthread_mutex_unlock(&lock);
+    if (!fresh) {
+        profile_map *maps = NULL;
+        const int n = load_maps(&maps);
+        size_t o = 0;
+        mine[0] = 0;
+        for (int i = 0; i < n; i++)
+            if (maps[i].console_games && o + strlen(maps[i].romm_slugs) + 2 < sizeof mine) {
+                if (o) mine[o++] = ',';
+                str_copy(mine + o, sizeof mine - o, maps[i].romm_slugs);
+                o += strlen(mine + o);
+            }
+        profiles_free(maps);
+        pthread_mutex_lock(&lock);
+        str_copy(slugs, sizeof slugs, mine);
+        at = mono_now();
+        pthread_mutex_unlock(&lock);
+    }
+    return (slug && slug[0] && slug_in(mine, slug)) || (fs_slug && fs_slug[0] && slug_in(mine, fs_slug));
+}
+
+/* A game here that's a package: where it is, and whether the console has it
+ * installed (its title id's app is there). 0 when it isn't here, or holds
+ * no package. */
+static int package_here(int rom_id, char *path, size_t pn, int *app) {
+    char paths[ROM_PLACES][PATH_MAX_LEN], ids[ROM_PLACES][16];
+    int n = 0;
+    const cJSON *e;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms"))
+        if ((int)jget_num(e, "rom_id", -1) == rom_id && n < ROM_PLACES) {
+            str_copy(ids[n], sizeof ids[n], jget_str(e, "game_id", ""));
+            str_copy(paths[n++], PATH_MAX_LEN, e->string);
+        }
+    state_unlock();
+    for (int i = 0; i < n; i++) {
+        char (*pkgs)[PATH_MAX_LEN] = malloc(sizeof *pkgs * MAX_PACKAGES);
+        int k = 0;
+        if (pkgs) packages_in(paths[i], 0, pkgs, &k);
+        free(pkgs);
+        if (!k) continue;
+        if (!ids[i][0]) gameid_ps4(paths[i], ids[i], sizeof ids[i]);
+        if (path) str_copy(path, pn, paths[i]);
+        if (app) *app = detect_app_installed(ids[i]);
+        return 1;
+    }
+    return 0;
+}
+
+/* A package the console has finished installing is twice on its drive: the
+ * one that came down goes, and an empty file of its name stays where it
+ * was, so the game is still one of this console's (its saves sync, the
+ * library has it) while its app is there. Once the app is gone (uninstalled
+ * here or from the console's own menus) the empty file goes after it.
+ *
+ * "Finished" is the console's copy at the package's size, and the console
+ * having fetched all of it from us and gone quiet; after a restart, which
+ * forgets what was fetched, its copy untouched for half an hour. One file
+ * a game: a folder of packages (a game and its update) keeps them. */
+#define INSTALL_QUIET_SEC 20
+#define INSTALL_STALE_SEC 1800
+void library_settle_installs(void) {
+    typedef struct { char path[PATH_MAX_LEN], id[16]; int stand_in; } sent;
+    sent *all = NULL;
+    int n = 0, cap = 0, changed = 0;
+    const cJSON *e;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms")) {
+        const int stand_in = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "installed_app"));
+        if (!stand_in && jget_num(e, "install_sent", 0) <= 0) continue;
+        if (n == cap) {
+            sent *grown = realloc(all, sizeof *all * (size_t)(cap ? cap * 2 : 8));
+            if (!grown) break;
+            all = grown;
+            cap = cap ? cap * 2 : 8;
+        }
+        str_copy(all[n].path, sizeof all[n].path, e->string);
+        str_copy(all[n].id, sizeof all[n].id, jget_str(e, "game_id", ""));
+        all[n++].stand_in = stand_in;
+    }
+    state_unlock();
+    for (int i = 0; i < n; i++) {
+        sent *s = &all[i];
+        if (s->stand_in) {
+            if (detect_app_installed(s->id)) continue;
+            LOGI("%s: uninstalled on the %s, so it's off the library's installed games", path_basename(s->path), plat_here());
+            if (file_size(s->path) == 0) remove_file(s->path);
+            state_lock();
+            cJSON_DeleteItemFromObjectCaseSensitive(state_section("roms"), s->path);
+            state_unlock();
+            changed++;
+            continue;
+        }
+        if (!str_ends_with_ci(s->path, ".pkg") || dir_exists(s->path)) continue;
+        if (!s->id[0] && gameid_ps4(s->path, s->id, sizeof s->id) != 0) continue;
+        const int64_t size = file_size(s->path);
+        time_t written = 0, last = 0;
+        long long fetched = 0;
+        if (size <= 0 || detect_app_package(s->id, &written) != size) continue;
+        const time_t now = time(NULL);
+        const int done = web_offer_progress(s->path, &fetched, &last) == 0 ? fetched >= size && now - last >= INSTALL_QUIET_SEC
+                                                                           : now - written >= INSTALL_STALE_SEC;
+        if (!done) continue;
+        FILE *f = fopen(s->path, "wb"); /* emptied where it is: the name is the game's record */
+        if (!f) continue;
+        fclose(f);
+        LOGI("%s is installed (%s): the package it came from is deleted", path_basename(s->path), s->id);
+        state_lock();
+        cJSON *r = state_entry("roms", s->path);
+        if (r) {
+            jset_str(r, "game_id", s->id);
+            cJSON_DeleteItemFromObjectCaseSensitive(r, "installed_app");
+            cJSON_AddBoolToObject(r, "installed_app", 1);
+        }
+        state_unlock();
+        changed++;
+    }
+    free(all);
+    if (changed) {
+        state_lock();
+        state_save();
+        state_unlock();
+        installed_changed();
+    }
+}
+
+int library_install_rom(int rom_id, char *err, int en) {
+    char game[PATH_MAX_LEN], name[256] = "";
+    if (rom_id <= 0 || !package_here(rom_id, game, sizeof game, NULL)) {
+        snprintf(err, (size_t)en, "no package of this game on the %s to install", plat_here());
+        return -1;
+    }
+    state_lock();
+    str_copy(name, sizeof name, jget_str(state_entry("roms", game), "name", ""));
+    const int stand_in = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(state_entry("roms", game), "installed_app"));
+    state_unlock();
+    if (stand_in) {
+        snprintf(err, (size_t)en, "it's installed already");
+        return -1;
+    }
+    if (!name[0]) str_copy(name, sizeof name, path_basename(game));
+    return install_packages(NULL, game, name, err, (size_t)en) > 0 ? 0 : -1;
+}
+
 static void run_rom_job(job *j) {
     char path[2048], dest[PATH_MAX_LEN];
     snprintf(path, sizeof path, "/api/roms/%d", j->target_id);
@@ -1230,7 +1586,14 @@ static void run_rom_job(job *j) {
             }
         }
         vita_ready(m, game, j->name);
-        finish_download(j, maps, n, rom, m, game);
+        char why[160] = "";
+        if (m->console_games) smp_list_game(m, game, j->name);
+        if (m->console_games && install_packages(j, game, j->name, why, sizeof why) < 0) {
+            /* It's here either way: Install tries again without the download. */
+            job_end(j, JOB_ERROR, "Downloaded, but not installed: %s", why);
+        } else {
+            finish_download(j, maps, n, rom, m, game);
+        }
     } else {
         if (cancelled(j) && !(multi && had)) discard_partial(dest, multi);
         if (wrap && !had) rmdir(game); /* only when empty */
@@ -1604,6 +1967,22 @@ int library_delete_rom(int rom_id, char *err, int en) {
         snprintf(err, (size_t)en, "no game given");
         return -1;
     }
+    /* One of the console's own games, installed: uninstalled first, and
+     * nothing of it removed here when the console won't. */
+    char app[16] = "";
+    int is_app = 0;
+    if (package_here(rom_id, NULL, 0, &is_app) && is_app) {
+        const cJSON *x;
+        state_lock();
+        cJSON_ArrayForEach(x, state_section("roms"))
+            if ((int)jget_num(x, "rom_id", -1) == rom_id && jget_str(x, "game_id", "")[0]) str_copy(app, sizeof app, jget_str(x, "game_id", ""));
+        state_unlock();
+        char why[128] = "";
+        if (app[0] && plat_uninstall_app(app, why, sizeof why) != 0) {
+            snprintf(err, (size_t)en, "Couldn't uninstall it: %s", why);
+            return -1;
+        }
+    }
     int removed = 0;
     state_lock();
     cJSON *roms = state_section("roms"), *e = roms ? roms->child : NULL;
@@ -1612,6 +1991,10 @@ int library_delete_rom(int rom_id, char *err, int en) {
         /* A Switch game's update and DLC go with it. */
         if ((int)jget_num(e, "rom_id", -1) == rom_id || (int)jget_num(e, "with", 0) == rom_id) {
             LOGI("removing %s (saves are kept)", e->string);
+            /* Off ShadowMountPlus's list too: it has nothing left to mount. */
+            const char *list = jget_str(e, "smp_list", "");
+            if (list[0] && smp_list_edit(list, cJSON_GetObjectItemCaseSensitive(e, "smp_lines"), 0) != 0)
+                LOGW("could not take %s off %s", e->string, list);
             remove_tree(e->string);
             cJSON_DeleteItemFromObjectCaseSensitive(roms, e->string);
             removed++;
@@ -1706,7 +2089,7 @@ cJSON *library_platforms(char *err, int en) {
     long st = 0;
     cJSON *plats = romm_call("GET", "/api/platforms", NULL, &st);
     if (st != 200 || !cJSON_IsArray(plats)) {
-        if (st || !romm_no_answer(err, en)) snprintf(err, (size_t)en, "could not load platforms (HTTP %ld)", st);
+        if (!romm_trouble(err, en)) snprintf(err, (size_t)en, "could not load platforms (HTTP %ld)", st);
         cJSON_Delete(plats);
         return NULL;
     }
@@ -1727,6 +2110,19 @@ cJSON *library_platforms(char *err, int en) {
         if (m) {
             cJSON_AddStringToObject(o, "profile", m->profile_name);
             cJSON_AddStringToObject(o, "rom_dir", m->rom_dir);
+            /* Every emulator that plays it, the main one first, each once. */
+            cJSON *all = cJSON_AddArrayToObject(o, "profiles");
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < n; i++) {
+                    const cJSON *had;
+                    int dup = 0;
+                    if (maps[i].extra != pass || !maps[i].profile_name[0] ||
+                        !profile_map_handles(&maps[i], jget_str(p, "slug", ""), jget_str(p, "fs_slug", "")))
+                        continue;
+                    cJSON_ArrayForEach(had, all) dup |= !strcmp(had->valuestring, maps[i].profile_name);
+                    if (!dup) cJSON_AddItemToArray(all, cJSON_CreateString(maps[i].profile_name));
+                }
+            if (m->console_games) cJSON_AddBoolToObject(o, "native", 1); /* the console plays them itself */
         }
         cJSON_AddItemToArray(out, o);
     }
@@ -1807,7 +2203,7 @@ static int collections_of(collection_kind kind, const char *me, cJSON ***all, in
             snprintf(err, (size_t)en, "RomM didn't allow reading collections: pair %s again to grant it", plat_product());
             *refused = 1;
         }
-        else if (st || !romm_no_answer(err, en))
+        else if (!romm_trouble(err, en))
             snprintf(err, (size_t)en, "could not load collections (HTTP %ld)", st);
         cJSON_Delete(list);
         return -1;
@@ -1910,17 +2306,179 @@ static void record_link(const char *from, const char *to, const profile_map *x) 
     state_unlock();
 }
 
+/* Newest modification time of a file, or of anything inside a folder. */
+static time_t newest_in(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return st.st_mtime;
+    time_t best = 0;
+    DIR *d = opendir(path);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char sub[PATH_MAX_LEN];
+        path_join(sub, sizeof sub, path, de->d_name);
+        const time_t t = newest_in(sub);
+        if (t > best) best = t;
+    }
+    if (d) closedir(d);
+    return best;
+}
+
+static int same_file(const char *a, const char *b) {
+    size_t la = 0, lb = 0;
+    char *x = read_file(a, &la), *y = read_file(b, &lb);
+    const int same = x && y && la == lb && !memcmp(x, y, la);
+    free(x);
+    free(y);
+    return same;
+}
+
+/* One save of the extra's own folder ("rel" under it) into the main one's.
+ * Not there: it moves. The same file: the extra's copy goes. Different: the
+ * newer one is kept, the other goes to backups. Returns 1 if the main one's
+ * folder changed. */
+static int merge_one(const profile_map *x, const char *rel, const char *backups) {
+    char src[PATH_MAX_LEN], dst[PATH_MAX_LEN], old[PATH_MAX_LEN];
+    path_join(src, sizeof src, x->saves_dir, rel);
+    path_join(dst, sizeof dst, x->saves_from, rel);
+    const int is_dir = dir_exists(src);
+    if (!file_exists(dst) && !dir_exists(dst)) {
+        if (mkdir_parent(dst) != 0 || rename(src, dst) != 0) {
+            LOGW("couldn't move %s's %s to %s", x->profile_name, src, dst);
+            return 0;
+        }
+        LOGI("moved %s's own %s to %s, where it plays from now", x->profile_name, src, dst);
+        return 1;
+    }
+    if (!is_dir && same_file(src, dst)) {
+        remove_file(src);
+        return 0;
+    }
+    const int theirs_newer = newest_in(src) > newest_in(dst);
+    const char *loser = theirs_newer ? dst : src;
+    path_join(old, sizeof old, backups, rel);
+    if (mkdir_parent(old) != 0 || rename(loser, old) != 0) {
+        LOGW("couldn't back up %s to %s: left both alone", loser, old);
+        return 0;
+    }
+    if (theirs_newer && rename(src, dst) != 0) {
+        rename(old, dst); /* put the main one's back, at least */
+        LOGW("couldn't move %s to %s", src, dst);
+        return 0;
+    }
+    LOGI("%s and %s differed: kept the newer (%s), the other is in %s", src, dst, theirs_newer ? x->profile_name : "main", old);
+    return theirs_newer;
+}
+
+/* Before 1.5.0 the Dolphin save mount only went on RetroArch's app0 view,
+ * which its Dolphin core never actually looks at. So anything saved in
+ * RetroArch since 1.4.0 sits in its own folder, unsynced, and the mount on
+ * the real folder (update_mounts) would hide it. Move it over to the main
+ * emulator's folder first: GameCube cards' .gci files, and each Wii game's
+ * data folder. They're taken to be whoever plays now, since that's whose
+ * saves are in the main one's folder. Not while the mount's on: then what's
+ * there is the main one's already. */
+static int first_ones_here(void) {
+    config_lock();
+    const int apart = g_cfg.multi_user;
+    char first[24];
+    str_copy(first, sizeof first, g_cfg.first_account);
+    config_unlock();
+    if (!apart) return 1;
+    char here[64];
+    saveswap_here(here, sizeof here);
+    return first[0] && !strcmp(here, first);
+}
+
+static void merge_extra_saves(const profile_map *maps, int n) {
+    for (int i = 0; i < n; i++) {
+        const profile_map *x = &maps[i];
+        if (!x->saves_title[0] || !x->saves_from[0] || !dir_exists(x->saves_dir) || plat_is_mount(x->saves_dir)) continue;
+        /* Not with the app open (it's writing there, mount or no mount), or
+         * mid-swap (whose saves are in the main one's folder is up in the air). */
+        if (plat_app_alive(x->saves_title) != 0 || saveswap_pending()) continue;
+        /* Saves from before several people played here are the first
+         * account's (users.h). With somebody else's in place, they wait for
+         * the first one to come back, instead of handing Lucas someone's town. */
+        if (!first_ones_here()) continue;
+        char backups[PATH_MAX_LEN], sub[96], ts[32];
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", &tm);
+        snprintf(sub, sizeof sub, "backups/dolphin-%s-%s", x->save_layout, ts);
+        path_join(backups, sizeof backups, plat_data_dir(), sub);
+        const int wii = !strcmp(x->save_layout, "wii");
+        /* GC: <region>/<card>/<file>.gci. Wii: title/<kind>/<game>/data, game
+         * discs (00010000) and their channels (00010004) only, never the system's. */
+        const char *top_dir = wii ? "title" : "";
+        char top[PATH_MAX_LEN];
+        path_join(top, sizeof top, x->saves_dir, top_dir);
+        int changed = 0;
+        DIR *a = opendir(top);
+        struct dirent *ea;
+        while (a && (ea = readdir(a))) {
+            if (ea->d_name[0] == '.') continue;
+            if (wii && strcmp(ea->d_name, "00010000") != 0 && strcmp(ea->d_name, "00010004") != 0) continue;
+            char p1[PATH_MAX_LEN];
+            path_join(p1, sizeof p1, top, ea->d_name);
+            DIR *b = opendir(p1);
+            struct dirent *eb;
+            while (b && (eb = readdir(b))) {
+                if (eb->d_name[0] == '.') continue;
+                char rel[PATH_MAX_LEN], p2[PATH_MAX_LEN];
+                if (wii) {
+                    snprintf(rel, sizeof rel, "title/%s/%s/data", ea->d_name, eb->d_name);
+                    path_join(p2, sizeof p2, x->saves_dir, rel);
+                    if (dir_exists(p2)) changed += merge_one(x, rel, backups);
+                    continue;
+                }
+                path_join(p2, sizeof p2, p1, eb->d_name);
+                DIR *c = opendir(p2);
+                struct dirent *ec;
+                while (c && (ec = readdir(c))) {
+                    const size_t l = strlen(ec->d_name);
+                    if (l < 5 || strcasecmp(ec->d_name + l - 4, ".gci") != 0) continue;
+                    snprintf(rel, sizeof rel, "%s/%s/%s", ea->d_name, eb->d_name, ec->d_name);
+                    changed += merge_one(x, rel, backups);
+                }
+                if (c) closedir(c);
+            }
+            if (b) closedir(b);
+        }
+        if (a) closedir(a);
+        if (changed) {
+            char why[160];
+            snprintf(why, sizeof why, "%d save%s from %s's own folder, which nothing synced", changed, changed == 1 ? "" : "s",
+                     x->profile_name);
+            events_add("save", "moved", 0, x->saves_from, x->profile_name, why);
+            events_save();
+        }
+    }
+}
+
 /* The extras that play the main emulator's games through a mount (see
  * profile_map.mount_games), for the console to put on when they start. */
 static void update_mounts(const profile_map *maps, int n) {
-    plat_mount *want = calloc((size_t)(n > 0 ? 2 * n : 1), sizeof *want);
+    plat_mount *want = calloc((size_t)(n > 0 ? 3 * n : 1), sizeof *want);
     int nw = 0;
     for (int i = 0; want && i < n; i++) {
         const profile_map *x = &maps[i];
-        /* Its games, then its saves (Dolphin's folders). */
-        const char *title[2] = {x->mount_title, x->saves_title}, *from[2] = {x->rom_dir, x->saves_from},
-                   *into[2] = {x->mount_into, x->saves_into}, *dir[2] = {x->own_rom_dir, x->saves_dir};
-        for (int s = 0; s < 2 && nw < 2 * n; s++) {
+        /* Its games, then its saves (Dolphin's folders), then those same saves
+         * on the real folder. RetroArch's Dolphin core says ":/savefiles" and
+         * then goes and reads /data/homebrew/<title>/savefiles anyway, right
+         * past the app0 mount, so it played (and saved into) its own stale
+         * folder the whole time. It gets both now, so whichever path it feels
+         * like using today, it lands on the main emulator's saves. Only
+         * RetroArch: a mount on a real folder is one more thing that has to
+         * come off in time at the exit, and the others read app0 like adults. */
+        const int real = x->ra_cfg_dir[0] && x->saves_title[0] && !strncmp(x->saves_into, "app0/", 5) && x->saves_dir[0] == '/';
+        const char *title[3] = {x->mount_title, x->saves_title, real ? x->saves_title : ""},
+                   *from[3] = {x->rom_dir, x->saves_from, x->saves_from},
+                   *into[3] = {x->mount_into, x->saves_into, x->saves_dir},
+                   *dir[3] = {x->own_rom_dir, x->saves_dir, x->saves_dir};
+        for (int s = 0; s < 3 && nw < 3 * n; s++) {
             if (!title[s][0]) continue;
             int dup = 0;
             for (int k = 0; k < nw && !dup; k++) dup = !strcmp(want[k].title, title[s]) && !strcmp(want[k].into, into[s]);
@@ -2259,6 +2817,7 @@ again:;
         n = load_maps(&maps);
     }
     clear_old_copies(maps, n); /* before the mounts can hide them */
+    merge_extra_saves(maps, n); /* same, for an extra's own Dolphin saves */
     update_mounts(maps, n);
     nx_unfold(maps, n);
     sync_nx_settle(maps, n);
@@ -2371,6 +2930,39 @@ static void join_strings(cJSON *out, const char *key, const cJSON *arr, int max)
     if (buf[0]) cJSON_AddStringToObject(out, key, buf);
 }
 
+/* How many of a game's achievements the user has, from the progress RomM
+ * keeps on their account: asked for at most every five minutes, and only
+ * the counts kept (the list of every badge earned runs to megabytes). */
+static int achievements_earned(int ra_id) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { int id, earned; } *got;
+    static int ngot;
+    static time_t at;
+    int earned = 0;
+    pthread_mutex_lock(&lock);
+    if (!at || time(NULL) - at > 300) {
+        long st = 0;
+        cJSON *me = romm_call("GET", "/api/users/me", NULL, &st);
+        const cJSON *res = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(me, "ra_progression"), "results"), *x;
+        if (st == 200) {
+            free(got);
+            ngot = 0;
+            got = calloc((size_t)cJSON_GetArraySize(res) + 1, sizeof *got);
+            cJSON_ArrayForEach(x, res) {
+                if (!got) break;
+                got[ngot].id = (int)jget_num(x, "rom_ra_id", 0);
+                got[ngot++].earned = (int)jget_num(x, "num_awarded", 0);
+            }
+            at = time(NULL);
+        }
+        cJSON_Delete(me);
+    }
+    for (int i = 0; i < ngot; i++)
+        if (got[i].id == ra_id) earned = got[i].earned;
+    pthread_mutex_unlock(&lock);
+    return earned;
+}
+
 cJSON *library_details(int rom_id, char *err, int en) {
     double now = mono_now();
     pthread_mutex_lock(&g_details_lock);
@@ -2387,7 +2979,7 @@ cJSON *library_details(int rom_id, char *err, int en) {
     long st = 0;
     cJSON *rom = romm_call("GET", path, NULL, &st);
     if (st != 200 || !rom) {
-        if (st || !romm_no_answer(err, en)) snprintf(err, (size_t)en, "could not load the game from RomM (HTTP %ld)", st);
+        if (!romm_trouble(err, en)) snprintf(err, (size_t)en, "could not load the game from RomM (HTTP %ld)", st);
         cJSON_Delete(rom);
         return NULL;
     }
@@ -2485,6 +3077,14 @@ cJSON *library_details(int rom_id, char *err, int en) {
     if (status[0]) cJSON_AddStringToObject(out, "status", status);
     if (jget_num(mine, "completion", 0) > 0) cJSON_AddNumberToObject(out, "completion", jget_num(mine, "completion", 0));
     if (jget_num(mine, "rating", 0) > 0) cJSON_AddNumberToObject(out, "my_rating", jget_num(mine, "rating", 0));
+    /* RetroAchievements, where RomM knows the game there: how many it has,
+     * and how many of them the user's account has earned. */
+    const int ra_id = (int)jget_num(rom, "ra_id", 0);
+    const int ra_all = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(rom, "merged_ra_metadata"), "achievements"));
+    if (ra_id > 0 && ra_all > 0) {
+        cJSON_AddNumberToObject(out, "achievements", ra_all);
+        cJSON_AddNumberToObject(out, "achievements_earned", achievements_earned(ra_id));
+    }
     cJSON_Delete(rom);
 
     /* Play time: the sessions RomM has for the game, from every device. */
@@ -2585,6 +3185,7 @@ static int newest_first(const void *a, const void *b) {
 }
 
 cJSON *library_installed(int limit) {
+    library_settle_installs();
     backfill_installed();
     cJSON *out = cJSON_CreateArray();
     const cJSON *e, *sv;
@@ -2647,7 +3248,6 @@ cJSON *library_installed(int limit) {
 
 /* Whether a game is downloaded: a local file or folder the state maps to it.
  * Looked at after the state lock, like the fingerprint below. */
-#define ROM_PLACES 8 /* one per emulator that has it, a few at most */
 int library_on_console(int id) {
     char paths[ROM_PLACES][PATH_MAX_LEN];
     int n = 0;
@@ -2776,6 +3376,24 @@ static void page_cache_put(const char *key, const cJSON *page) {
     pthread_mutex_unlock(&g_pages_lock);
 }
 
+void library_pages_forget(void) {
+    pthread_mutex_lock(&g_pages_lock);
+    for (int i = 0; i < PAGE_CACHE_SLOTS; i++) {
+        if (!g_pages[i].page || !strstr(g_pages[i].key, "collection_id=")) continue;
+        cJSON_Delete(g_pages[i].page);
+        g_pages[i].page = NULL;
+    }
+    pthread_mutex_unlock(&g_pages_lock);
+}
+
+/* A package's "app_installed", as things are now: there once the package is
+ * here, true once the console has its app. */
+static void package_state(cJSON *o) {
+    int app = 0;
+    cJSON_DeleteItemFromObjectCaseSensitive(o, "app_installed");
+    if (package_here((int)jget_num(o, "id", 0), NULL, 0, &app)) cJSON_AddBoolToObject(o, "app_installed", app);
+}
+
 /* A game's card stands for every version of it: on the console when any is. */
 static int any_on_console(const cJSON *o) {
     if (library_on_console((int)jget_num(o, "id", 0))) return 1;
@@ -2798,6 +3416,65 @@ static nx_kind nx_found_as(int rom_id) {
     }
     state_unlock();
     return k;
+}
+
+/* A game RomM lists as a package whose app the console already has (put
+ * there by RommPS before RomM renamed or rescanned it, or by anything else)
+ * is one of this console's: it gets the empty file and record an install
+ * here leaves (library_settle_installs), so the library has it as installed
+ * and its saves sync. The title id is the one in the file's name. */
+static void adopt_installed(const cJSON *it) {
+    const char *fs = jget_str(it, "fs_name", "");
+    const int rom_id = (int)jget_num(it, "id", 0);
+    char id[16], dest[PATH_MAX_LEN], old[PATH_MAX_LEN] = "", stem[256];
+    if (rom_id <= 0 || !str_ends_with_ci(fs, ".pkg") || strchr(fs, '/') || library_on_console(rom_id)) return;
+    if (gameid_ps4(fs, id, sizeof id) != 0 || !detect_app_installed(id)) return;
+    profile_map *maps = NULL;
+    const int n = load_maps(&maps);
+    const profile_map *m = profile_find_for_platform(maps, n, jget_str(it, "platform_slug", ""), jget_str(it, "platform_fs_slug", ""));
+    if (!m || !m->console_games || !m->rom_dir[0]) {
+        profiles_free(maps);
+        return;
+    }
+    path_join(dest, sizeof dest, m->rom_dir, fs);
+    /* What an earlier name of the same game left: one record a game. */
+    const cJSON *e;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms"))
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "installed_app")) && !strcmp(jget_str(e, "game_id", ""), id) && strcmp(e->string, dest) != 0)
+            str_copy(old, sizeof old, e->string);
+    if (old[0]) cJSON_DeleteItemFromObjectCaseSensitive(state_section("roms"), old);
+    state_unlock();
+    if (old[0] && file_size(old) == 0) remove_file(old);
+    FILE *f = mkdir_p(m->rom_dir) == 0 && !file_exists(dest) ? fopen(dest, "wb") : NULL;
+    if (f) fclose(f);
+    if (file_exists(dest)) {
+        path_stem(stem, sizeof stem, fs);
+        cJSON *stems = cJSON_CreateArray();
+        cJSON_AddItemToArray(stems, cJSON_CreateString(stem));
+        state_lock();
+        cJSON *r = state_entry_ensure("roms", dest);
+        jset_num(r, "rom_id", rom_id);
+        jset_str(r, "profile", m->profile_id);
+        jset_str(r, "platform_dir", m->platform_dir);
+        jset_str(r, "name", jget_str(it, "name", ""));
+        jset_str(r, "fs_name", fs);
+        jset_str(r, "md5", "");
+        jset_num(r, "platform_id", jget_num(it, "platform_id", 0));
+        jset_str(r, "cover", jget_str(it, "path_cover_small", ""));
+        jset_str(r, "game_id", id);
+        cJSON_DeleteItemFromObjectCaseSensitive(r, "stems");
+        cJSON_AddItemToObject(r, "stems", stems);
+        if (file_size(dest) == 0) {
+            cJSON_DeleteItemFromObjectCaseSensitive(r, "installed_app");
+            cJSON_AddBoolToObject(r, "installed_app", 1);
+        }
+        state_save();
+        state_unlock();
+        installed_changed();
+        LOGI("%s is installed on the %s (%s): it's one of the library's installed games, and its saves sync", jget_str(it, "name", fs), plat_here(), id);
+    }
+    profiles_free(maps);
 }
 
 /* Keeps only what the library page shows of each game. */
@@ -2845,7 +3522,15 @@ static int add_library_rom(const cJSON *it, const cJSON *page, int first, void *
         add_version(o, it); /* a Switch game's "versions" are its files: one card */
     }
     cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(out, "items"), o);
+    const int package = rom_is_package(it) && console_platform(jget_str(it, "platform_slug", ""), jget_str(it, "platform_fs_slug", ""));
+    if (package) adopt_installed(it);
     cJSON_AddBoolToObject(o, "installed", any_on_console(o));
+    /* A package for the console's own installer: "Install", not "Download",
+     * and whether the console has it installed once it's here. */
+    if (package) {
+        cJSON_AddBoolToObject(o, "package", 1);
+        package_state(o);
+    }
     return 0;
 }
 
@@ -3034,6 +3719,7 @@ static int group_versions(int platform_id) {
 }
 
 cJSON *library_roms(const library_scope *scope, const char *search, int offset, int limit, char *err, int en) {
+    library_settle_installs();
     char path[3072], filter[2048] = "";
     int o = 0;
     /* Platform 0: every platform (a search across the library, or a
@@ -3063,6 +3749,8 @@ cJSON *library_roms(const library_scope *scope, const char *search, int offset, 
     if (out) {
         cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(out, "items"))
             cJSON_ReplaceItemInObjectCaseSensitive(it, "installed", cJSON_CreateBool(any_on_console(it)));
+        cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(out, "items"))
+            if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "package"))) package_state(it);
         fetch_near_pages(path, scope, search, offset, limit, (int)jget_num(out, "total", 0));
         return out;
     }
@@ -3071,7 +3759,7 @@ cJSON *library_roms(const library_scope *scope, const char *search, int offset, 
     long st = 0;
     if (romm_list(path, offset, limit, add_library_rom, out, &st) < 0) {
         if (st == 200) snprintf(err, (size_t)en, "could not read RomM's list of games (see the log)");
-        else if (st || !romm_no_answer(err, en)) snprintf(err, (size_t)en, "could not load games (HTTP %ld)", st);
+        else if (!romm_trouble(err, en)) snprintf(err, (size_t)en, "could not load games (HTTP %ld)", st);
         cJSON_Delete(out);
         return NULL;
     }

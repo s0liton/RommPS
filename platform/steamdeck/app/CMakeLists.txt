@@ -61,7 +61,7 @@ file(GLOB_RECURSE kit_sources ${KIT_COPY}/src/*.cpp ${KIT_COPY}/src/*.c)
 list(FILTER kit_sources EXCLUDE REGEX "/src/(main\\.cpp|platform/|runtime/|gfx/vk/)")
 set_source_files_properties(${kit_sources} PROPERTIES COMPILE_OPTIONS "-w")
 
-file(GLOB screen_sources ${RPS}/examples/rommps/kit/*.cpp)
+file(GLOB screen_sources CONFIGURE_DEPENDS ${RPS}/examples/rommps/kit/*.cpp)
 set_source_files_properties(${screen_sources} PROPERTIES
 	COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/src/deck_prelude.h")
 
