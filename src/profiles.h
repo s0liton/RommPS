@@ -363,6 +363,11 @@ const char *profiles_system_key(const cJSON *entry);
  * footer on an "nds-raw" save): those share one save. */
 const char *profiles_save_family(const char *format);
 int profiles_excludes(const cJSON *profile, const char *key);
+/* The platform entries profiles hand to another emulator ("exclude"), each
+ * as a profile of its own playing only those. Nothing syncs from them, but
+ * the saves in them are still whoever plays (users.h): PS5-ECAM's Switch
+ * saves next to ProsperoEden's, say. Free it. */
+cJSON *profiles_excluded(const cJSON *profiles);
 
 /* One entry per enabled profile and platform, with paths resolved.
  * Returns the count; profiles_free(*out). */

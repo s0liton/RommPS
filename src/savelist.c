@@ -265,30 +265,41 @@ static void bundles(list *l, const profile_map *m, const char *to, char *via, si
 
 static int by_path(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+/* Everything of one emulator's platform that's whoever plays. Whether it
+ * syncs or not: with sync off it's still someone's. */
+static void map_saves(list *l, const profile_map *m, const char *to, char *via, size_t via_n) {
+    if (m->users != USERS_MOVE) return;
+    char dir[PATH_MAX_LEN], cards[sizeof m->memcards], *save = NULL;
+    if (!m->save_layout[0]) files_in(l, m->in_content[0] ? m->rom_dir : m->save_dir, m->save_exts);
+    files_in(l, m->in_content[1] ? m->rom_dir : m->state_dir, m->state_exts);
+    if (m->n64_split_dir[0]) files_in(l, m->n64_split_dir, ".eep,.sra,.fla,.mpk");
+    if (m->save_layout[0]) bundles(l, m, to, via, via_n);
+    if (m->pc_dirs[0]) {
+        profile_card_dir(m, dir, sizeof dir);
+        if (dir[0]) each(l, dir, ps2_card, NULL);
+    }
+    str_copy(cards, sizeof cards, m->memcards);
+    for (char *t = strtok_r(cards, ",", &save); t; t = strtok_r(NULL, ",", &save))
+        if (t[0] == '/') add(l, t);
+}
+
 int savelist(char ***out, const char *to, char *via, size_t via_n) {
     list l = {0};
-    profile_map *maps = NULL;
+    profile_map *maps = NULL, *handed = NULL;
     via[0] = 0;
     config_lock();
     const int n = profiles_expand(g_cfg.profiles, &maps);
+    cJSON *excluded = profiles_excluded(g_cfg.profiles);
+    const int hn = profiles_expand(excluded, &handed);
     config_unlock();
-    for (int i = 0; i < n; i++) {
-        const profile_map *m = &maps[i];
-        /* Whether they sync or not: with sync off they're still someone's. */
-        if (m->users != USERS_MOVE) continue;
-        char dir[PATH_MAX_LEN], cards[sizeof m->memcards], *save = NULL;
-        if (!m->save_layout[0]) files_in(&l, m->in_content[0] ? m->rom_dir : m->save_dir, m->save_exts);
-        files_in(&l, m->in_content[1] ? m->rom_dir : m->state_dir, m->state_exts);
-        if (m->n64_split_dir[0]) files_in(&l, m->n64_split_dir, ".eep,.sra,.fla,.mpk");
-        if (m->save_layout[0]) bundles(&l, m, to, via, via_n);
-        if (m->pc_dirs[0]) {
-            profile_card_dir(m, dir, sizeof dir);
-            if (dir[0]) each(&l, dir, ps2_card, NULL);
-        }
-        str_copy(cards, sizeof cards, m->memcards);
-        for (char *t = strtok_r(cards, ",", &save); t; t = strtok_r(NULL, ",", &save))
-            if (t[0] == '/') add(&l, t);
-    }
+    cJSON_Delete(excluded);
+    for (int i = 0; i < n; i++) map_saves(&l, &maps[i], to, via, via_n);
+    /* A system handed to another emulator still has the saves people made in
+     * this one before, or since: ECAM's Eden keeps its own next to
+     * ProsperoEden's. Nothing syncs them, so nothing else would ever keep
+     * them apart. */
+    for (int i = 0; i < hn; i++) map_saves(&l, &handed[i], to, via, via_n);
+    profiles_free(handed);
     /* What was synced from folders only a game's own settings name. */
     static const char *const sections[] = {"saves", "states"};
     state_lock();

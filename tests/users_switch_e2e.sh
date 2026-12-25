@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"
-MOCK_PORT=8898 WEB_PORT=8789
+MOCK_PORT=8890 WEB_PORT=8792
 API="http://127.0.0.1:${WEB_PORT}" MOCK="http://127.0.0.1:${MOCK_PORT}"
 trap 'kill $(jobs -p) 2>/dev/null || true; [[ -n "${KEEP_T:-}" ]] || rm -rf "$T"' EXIT
 
@@ -51,6 +51,9 @@ EGL="$T/eglantineps5" EDEN="$T/eden"
 ES="$EGL/user/nand/user/save/0000000000000000" CS="$EDEN/user/nand/user/save/0000000000000000"
 mkdir -p "$T/data" "$T/homebrew" "$EGL/roms" "$T/ps5cemu" "$EDEN/roms" "$ES/$EA/0100" "$ES/$EB/0100" "$CS/$CA/0100" "$CS/$CB/0100"
 touch "$EDEN/.ecam-separated-v2"
+# An emulator that handed its only system to another one: its saves don't sync, and are still Ana's.
+HANDED="$T/handed/saves/Snes9x/Chrono Trigger (USA).srm"
+mkdir -p "$(dirname "$HANDED")" "$T/handed/roms/snes"; echo ana > "$HANDED"
 echo ana > "$ES/$EA/0100/a.bin"; echo ben > "$ES/$EB/0100/a.bin"
 echo ana > "$CS/$CA/0100/a.bin"; echo ben > "$CS/$CB/0100/a.bin"
 profiles_dat "$EGL/user/nand/system/save/8000000000000010/su/avators/profiles.dat" $EA "Ana E" $EB "Ben E"
@@ -69,7 +72,9 @@ cat > "$T/data/config.json" <<JSON
   {"id":"ps5cemu","name":"PS5-ECAM","enabled":true,"root":"$T/ps5cemu",
    "platforms":[{"romm":["switch"],"dir":"switch","emulator":"eden","user_dir":"{root}/eden,$EDEN","user_dir_has":".ecam-separated-v2",
      "rom_dir":"{user_dir}/roms","bios_dir":"{user_dir}","save_layout":"switch",
-     "bundle_dirs":"{user_dir}/user/nand/user/save/0000000000000000/{switch_user}","switch_users":"{user_dir}/config/prosperoeden.json"}]}]}
+     "bundle_dirs":"{user_dir}/user/nand/user/save/0000000000000000/{switch_user}","switch_users":"{user_dir}/config/prosperoeden.json"}]},
+  {"id":"handed","name":"Handed","enabled":true,"root":"$T/handed","exclude":["snes"],
+   "rom_dir":"{root}/roms/{platform}","save_dir":"{root}/saves/Snes9x","save_exts":".srm","platforms":[{"romm":["snes"],"dir":"snes","emulator":"snes9x"}]}]}
 JSON
 python3 "$ROOT/tests/mock_romm.py" $MOCK_PORT 2>"$T/mock.log" &
 until_ok "no mock" curl -sf "$MOCK/api/heartbeat" -o /dev/null
@@ -106,12 +111,14 @@ has_file "$ES/$EB/0100/a.bin" ben && has_file "$CS/$CB/0100/a.bin" ben || fail "
 [[ "$(current "$EDEN/config/prosperoeden.json")" == "$CB" ]] || fail "ECAM's Eden opens as $(current "$EDEN/config/prosperoeden.json")"
 grep -q '"seed": 18446744073709551615' "$EGL/config/eglantineps5.json" || fail "EglantinePS5's settings were rewritten"
 [[ ! -e "$T/ps5cemu/eden" ]] || fail "ECAM's own root got Eden's files"
+[[ ! -e "$HANDED" ]] || fail "Ben has Ana's save from an emulator that handed its system over"
 [[ "$(said /api/users/players '{"players":{"ps5cemu":{"1cca6f82":"'$CA'"}}}')" == *"another account's"* ]] || fail "Ben took Ana's player"
 
 echo "4. Ana is back: hers again, opened as hers"
 turn "1cca6f81 Ana"
 has_file "$ES/$EA/0100/a.bin" ana && has_file "$CS/$CA/0100/a.bin" ana || fail "Ana's saves"
 [[ ! -e "$ES/$EB" && ! -e "$CS/$CB" ]] || fail "Ana has Ben's"
+has_file "$HANDED" ana || fail "Ana's save in the emulator that handed its system over"
 [[ "$(current "$EGL/config/eglantineps5.json")" == "$EA" && "$(current "$EDEN/config/prosperoeden.json")" == "$CA" ]] || fail "doesn't open as Ana"
 [[ ! -e "$T/data/users/kept" ]] || fail "something was set aside: $(find "$T/data/users/kept" -type f)"
 echo "PASS"

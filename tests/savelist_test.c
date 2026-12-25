@@ -115,8 +115,13 @@ static const emu emus[] = {
 static void in_root(char *out, size_t n, const char *root, const char *rel) {
     if (rel[0]) snprintf(out, n, "%s/%s", root, rel);
 }
+/* Nothing handed to another emulator here: users_switch_e2e covers that. */
+cJSON *profiles_excluded(const cJSON *p) { (void)p; return cJSON_CreateArray(); }
 int profiles_expand(const cJSON *p, profile_map **out) {
-    (void)p;
+    if (cJSON_IsArray(p) && !cJSON_GetArraySize(p)) { /* profiles_excluded's */
+        *out = NULL;
+        return 0;
+    }
     profile_map *m = calloc(EMUS, sizeof *m);
     for (size_t i = 0; i < EMUS; i++) {
         const emu *e = &emus[i];

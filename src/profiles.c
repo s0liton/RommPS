@@ -504,6 +504,24 @@ static int profile_lists(const cJSON *profile, const char *list, const char *key
 
 int profiles_excludes(const cJSON *profile, const char *key) { return profile_lists(profile, "exclude", key); }
 
+cJSON *profiles_excluded(const cJSON *profiles) {
+    cJSON *out = cJSON_CreateArray();
+    const cJSON *p, *e;
+    cJSON_ArrayForEach(p, profiles) {
+        if (!jbool(p, NULL, "enabled", 1) || !cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(p, "exclude"))) continue;
+        cJSON *d = cJSON_Duplicate(p, 1), *keep = cJSON_CreateArray();
+        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(p, "platforms"))
+            if (profiles_excludes(p, profiles_system_key(e))) cJSON_AddItemToArray(keep, cJSON_Duplicate(e, 1));
+        /* Only what it hands over, as if it were the main one for those. */
+        cJSON_DeleteItemFromObjectCaseSensitive(d, "exclude");
+        cJSON_DeleteItemFromObjectCaseSensitive(d, "extra");
+        cJSON_ReplaceItemInObjectCaseSensitive(d, "platforms", keep);
+        if (cJSON_GetArraySize(keep)) cJSON_AddItemToArray(out, d);
+        else cJSON_Delete(d);
+    }
+    return out;
+}
+
 /* Where an app folder's path is inside the app's sandbox: a folder in
  * <homebrew>/<title>/ is <sandbox>/app0/... ("PPSA99248", "app0/games"). */
 static int app0_path(const char *dir, char *title, size_t tn, char *into, size_t in) {

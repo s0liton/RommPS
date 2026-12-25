@@ -45,29 +45,34 @@ static int is_app(const profile_map *m, const char *title) {
     return 0;
 }
 
+/* Every emulator whose saves move at a change: the ones set up, and the
+ * systems they handed to another one (savelist.c moves those too). One of
+ * them makes test() say yes. The maps are mmap'd (profiles.c), so no
+ * gluing the two lists together with realloc, tempting as it is. */
+static int any_map(int (*test)(const profile_map *, const char *), const char *title) {
+    profile_map *maps = NULL, *handed = NULL;
+    config_lock();
+    const int n = profiles_expand(g_cfg.profiles, &maps);
+    cJSON *excluded = profiles_excluded(g_cfg.profiles);
+    const int hn = profiles_expand(excluded, &handed);
+    config_unlock();
+    cJSON_Delete(excluded);
+    int yes = 0;
+    for (int i = 0; i < n && !yes; i++) yes = test(&maps[i], title);
+    for (int i = 0; i < hn && !yes; i++) yes = test(&handed[i], title);
+    profiles_free(maps);
+    profiles_free(handed);
+    return yes;
+}
+static int alive_test(const profile_map *m, const char *title) { return app_alive(m); }
+
 /* No emulator has its saves open: none of their processes runs. */
 static int emulators_closed(const char *title) {
     if (title[0] || sync_game_running()) return 0;
-    profile_map *maps = NULL;
-    config_lock();
-    const int n = profiles_expand(g_cfg.profiles, &maps);
-    config_unlock();
-    int closed = 1;
-    for (int i = 0; i < n && closed; i++) closed = !app_alive(&maps[i]);
-    profiles_free(maps);
-    return closed;
+    return !any_map(alive_test, "");
 }
 
-static int is_emulator(const char *title) {
-    profile_map *maps = NULL;
-    config_lock();
-    const int n = profiles_expand(g_cfg.profiles, &maps);
-    config_unlock();
-    int is = 0;
-    for (int i = 0; i < n && !is; i++) is = is_app(&maps[i], title);
-    profiles_free(maps);
-    return is;
-}
+static int is_emulator(const char *title) { return any_map(is_app, title); }
 
 #define PEOPLE 16
 
